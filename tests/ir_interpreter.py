@@ -17,7 +17,7 @@ from zf80.ir import (
 )
 from runtime_models import EXPECTED as ROUTINES
 
-from zf80.labels import data_label
+from zf80.labels import data_label, vector_label, word_named_by
 
 CELL_MASK = 0xFFFF
 DATA_START = 0xA000
@@ -45,11 +45,16 @@ UNARY = {
 Environment = dict[Value, int]
 
 
+def _vector_operands(machine):
+    return {vector_label(name) for name in machine.module.vectors}
+
+
 class _Machine:
     def __init__(self, module: Module) -> None:
         self.module = module
         self.memory: dict[int, int] = {}
         self.addresses: dict[str, int] = {}
+        self.targets: dict[str, str] = {}
         address = DATA_START
         for name, content in module.data.items():
             self.addresses[data_label(name)] = address
@@ -95,10 +100,20 @@ def _execute(machine: _Machine, block: Block, environment: Environment) -> None:
                 at = environment[address]
                 low, high = (machine.memory.get(at + k & CELL_MASK, 0) for k in (0, 1))
                 environment[result] = low | high << 8
+            case Store16(value, address) if environment[address] in _vector_operands(machine):
+                machine.targets[environment[address]] = environment[value]
             case Store16(value, address):
                 at = environment[address]
                 machine.memory[at] = environment[value] & 0xFF
                 machine.memory[at + 1 & CELL_MASK] = environment[value] >> 8
+            case Call(callee, results, passed) if callee in machine.module.vectors:
+                target = word_named_by(machine.targets.get(vector_label(callee)))
+                values = (
+                    (0,) * len(results)
+                    if target is None
+                    else _run(machine, target, tuple(environment[a] for a in passed))
+                )
+                environment.update(zip(results, values, strict=True))
             case Call(callee, results, passed) if callee in ROUTINES:
                 values = ROUTINES[callee](*(environment[a] for a in passed))
                 environment.update(zip(results, values))

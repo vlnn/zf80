@@ -76,6 +76,8 @@ def test_effect_names_every_register_an_instruction_depends_on(mnemonic):
     [
         pytest.param("PUSH BC", "BC", "", id="push-reads-its-pair"),
         pytest.param("POP DE", "", "DE", id="pop-writes-its-pair"),
+        pytest.param("PUSH AF", "A", "", id="push-af-reads-a"),
+        pytest.param("POP AF", "", "A", id="pop-af-writes-a"),
         pytest.param("EX (SP),HL", "HL", "HL", id="exchange-with-the-stack"),
         pytest.param("JP nn", "", "", id="jump-touches-nothing"),
         pytest.param("JP C,nn", "", "", id="condition-is-not-a-register"),

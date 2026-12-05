@@ -1,8 +1,19 @@
 """Naive code generation: every value lives in its own static 16-bit slot."""
 
 from collections.abc import Iterator
+from dataclasses import replace
 
-from zf80.instructions import Bytes, Item, Label, Space, instruction
+from zf80.instructions import (
+    OPCODES,
+    Address,
+    Bank,
+    Bytes,
+    Instruction,
+    Item,
+    Label,
+    Space,
+    instruction,
+)
 from zf80.ir import (
     Binary,
     Block,
@@ -23,14 +34,20 @@ from zf80.ir import (
 )
 from zf80.labels import (
     ENTRY_LABEL,
+    PAGE_IN,
+    PAGE_NOW,
+    UNSET_VECTOR,
+    far_label,
     data_label,
     START_LABEL,
+    vector_label,
     block_label,
     result_slot,
     value_slot,
     word_label,
 )
 from zf80.levels import DEFAULT, Level
+from zf80.machines import PAGE_AT_START, SPECTRUM_48K, Machine
 from zf80.lower import ENTRY
 from zf80.errors import CompileError
 from zf80.placement import placed
@@ -39,6 +56,8 @@ from zf80.regcode import register_code
 from zf80.runtime import COMPACT, ROUTINES, Routine, is_routine
 
 SLOT_SIZE = 2
+JUMP = OPCODES["JP nn"].encoding
+CALL = "CALL nn"
 
 CARRY_FLAG_AS_A_CELL = (
     "SBC A,A",
@@ -60,31 +79,102 @@ COMPUTE_HL_OP_DE = {
 }
 
 
-def generate(module: Module, level: Level = DEFAULT) -> list[Item]:
-    code: list[Item] = []
+def generate(
+    module: Module, level: Level = DEFAULT, machine: Machine = SPECTRUM_48K
+) -> list[Item]:
+    """The whole image: code that is always in memory, then slots and data,
+    then the words placed in RAM pages, page by page."""
+    resident: list[Item] = []
+    paged: dict[int, list[Item]] = {}
     slots: list[Item] = []
     for function in module.functions.values():
-        allocation = placed(function, function.name == ENTRY, level)
-        if allocation is None and function.name != ENTRY:
-            raise CompileError(
-                f"'{function.name}' is recursive and needs more than three "
-                "register pairs at once, which is not supported yet"
-            )
-        if allocation is None:
-            code += _code(function, module)
-            slots += _slots(function)
-        else:
-            code += register_code(allocation, level)
-            slots += _result_slots(function)
-            for slot in allocation.spill_slots:
-                slots += [Label(slot), Space(SLOT_SIZE)]
+        home = module.banks.get(function.name)
+        code, own_slots = _function_code(function, module, level)
+        destination = resident if home is None else paged.setdefault(home, [])
+        destination += _reaching_other_pages(code, home, module.banks)
+        slots += own_slots
     return [
         *_startup(module.functions[ENTRY]),
-        *code,
+        *resident,
         *_routines_called(module, COMPACT if level.compact_routines else ROUTINES),
+        *_vectors(module),
+        *_far_entries(module.banks, machine),
         *slots,
         *_data(module),
+        *(item for page in sorted(paged) for item in (Bank(page), *paged[page])),
     ]
+
+
+def _function_code(
+    function: Function, module: Module, level: Level
+) -> tuple[list[Item], list[Item]]:
+    """A word's code and the memory slots it needs."""
+    allocation = placed(function, function.name == ENTRY, level)
+    if allocation is None and function.name != ENTRY:
+        raise CompileError(
+            f"'{function.name}' stays a call and needs more than three "
+            "register pairs at once, which is not supported yet"
+        )
+    if allocation is None:
+        return list(_code(function, module)), list(_slots(function))
+    slots = list(_result_slots(function))
+    for slot in allocation.spill_slots:
+        slots += [Label(slot), Space(SLOT_SIZE)]
+    return register_code(allocation, level), slots
+
+
+def _reaching_other_pages(
+    code: list[Item], home: int | None, banks: dict[str, int]
+) -> list[Item]:
+    """Sends every reference to a word in a RAM page through that word's
+    entry outside the page. Only a call from the same page goes straight in."""
+    far = {word_label(name): far_label(name) for name in banks}
+    near = {word_label(name) for name, page in banks.items() if page == home}
+
+    def reaching(item: Item) -> Item:
+        if not isinstance(item, Instruction) or item.operand not in far:
+            return item
+        if item.opcode.mnemonic == CALL and item.operand in near:
+            return item
+        return replace(item, operand=far[item.operand])
+
+    return [reaching(item) for item in code]
+
+
+def _far_entries(banks: dict[str, int], machine: Machine) -> Iterator[Item]:
+    """For each word in a RAM page, an entry that brings its page into the
+    window, calls it and puts the caller's page back; then the paging routine
+    they share and the byte that remembers which page is in."""
+    if not banks:
+        return
+    for name, page in sorted(banks.items()):
+        yield Label(far_label(name))
+        yield instruction("LD A,(nn)", PAGE_NOW)
+        yield instruction("PUSH AF")
+        yield instruction("LD A,n", page)
+        yield instruction(CALL, PAGE_IN)
+        yield instruction(CALL, word_label(name))
+        yield instruction("POP AF")
+        yield instruction("JP nn", PAGE_IN)
+    yield Label(PAGE_IN)
+    yield instruction("LD (nn),A", PAGE_NOW)
+    yield from machine.page_in()
+    yield instruction("RET")
+    yield Label(PAGE_NOW)
+    yield Bytes(bytes([PAGE_AT_START]))
+
+
+def _vectors(module: Module) -> Iterator[Item]:
+    """Each vector is a jump whose target IS overwrites. Until then it leads
+    to a plain return."""
+    for name in module.vectors:
+        yield Label(word_label(name))
+        yield Bytes(JUMP)
+        yield Label(vector_label(name))
+        yield Address(UNSET_VECTOR)
+    if module.vectors:
+        yield Label(UNSET_VECTOR)
+        yield instruction("RET")
 
 
 def _routines_called(module: Module, routines: dict[str, Routine]) -> Iterator[Item]:

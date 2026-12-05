@@ -1,5 +1,5 @@
-from collections.abc import Iterable
-from dataclasses import dataclass
+from collections.abc import Iterable, Iterator
+from dataclasses import dataclass, field
 from enum import Enum
 
 MEMORY_SIZE = 0x10000
@@ -75,6 +75,9 @@ def _fixed_rows() -> list[Row]:
         ("XOR (HL)", "ae", Operand.NONE, 7),
         ("OR (HL)", "b6", Operand.NONE, 7),
         ("DI", "f3", Operand.NONE, 4),
+        ("OUT (C),A", "ed79", Operand.NONE, 12),
+        ("PUSH AF", "f5", Operand.NONE, 11),
+        ("POP AF", "f1", Operand.NONE, 10),
         ("HALT", "76", Operand.NONE, 4),
     ]
     return [(name, bytes.fromhex(code), operand, t) for name, code, operand, t in rows]
@@ -180,14 +183,36 @@ class Bytes:
     content: bytes
 
 
-Item = Instruction | Label | Space | Bytes
+@dataclass(frozen=True)
+class Bank:
+    """What follows goes into a RAM page, starting where the paged window
+    starts, or back into memory that is always there when `page` is None."""
+
+    page: int | None
+
+
+@dataclass(frozen=True)
+class Address:
+    """Two bytes holding where a label is."""
+
+    label: str
+
+
+ADDRESS_SIZE = 2
+WINDOW = 0xC000
+Item = Instruction | Label | Space | Bytes | Address | Bank
 
 
 @dataclass(frozen=True)
 class Assembly:
+    """`timing` gives the T-states of the instruction at each address of the
+    image, and `banks` what goes into each RAM page from the window's start."""
+
     org: int
     image: bytes
     symbols: dict[str, int]
+    timing: dict[int, int] = field(default_factory=dict)
+    banks: dict[int, bytes] = field(default_factory=dict)
 
 
 def instruction(mnemonic: str, operand: int | str | None = None) -> Instruction:
@@ -200,13 +225,48 @@ def instruction(mnemonic: str, operand: int | str | None = None) -> Instruction:
 
 def assemble(items: Iterable[Item], org: int) -> Assembly:
     items = tuple(items)
-    symbols = _symbols(items, org)
-    image = b"".join(_encoded(item, symbols) for item in items)
-    if org + len(image) > MEMORY_SIZE:
+    placed = tuple(_placed(items, org))
+    symbols = _symbols(placed)
+    sections: dict[int | None, bytearray] = {None: bytearray()}
+    for page, _, item in placed:
+        sections.setdefault(page, bytearray()).extend(_encoded(item, symbols))
+    image = bytes(sections.pop(None))
+    _check_fits(image, org, MEMORY_SIZE, "memory")
+    for page, content in sections.items():
+        _check_fits(content, WINDOW, MEMORY_SIZE, f"RAM page {page}")
+    banks = {page: bytes(content) for page, content in sections.items() if content}
+    return Assembly(org, image, symbols, _timing(placed), banks)
+
+
+def _check_fits(content: bytes, start: int, end: int, where: str) -> None:
+    if start + len(content) > end:
         raise ValueError(
-            f"image of {len(image)} bytes at {org:#06x} does not fit in memory"
+            f"image of {len(content)} bytes at {start:#06x} does not fit in {where}"
         )
-    return Assembly(org, image, symbols)
+
+
+Placed = tuple[int | None, int, Item]
+
+
+def _placed(items: tuple[Item, ...], org: int) -> Iterator[Placed]:
+    """Each item with the page it goes to and its address there."""
+    counters: dict[int | None, int] = {None: org}
+    page: int | None = None
+    for item in items:
+        if isinstance(item, Bank):
+            page = item.page
+            counters.setdefault(page, WINDOW)
+            continue
+        yield page, counters[page], item
+        counters[page] += _size(item)
+
+
+def _timing(placed: tuple[Placed, ...]) -> dict[int, int]:
+    return {
+        address: item.opcode.ticks
+        for page, address, item in placed
+        if page is None and isinstance(item, Instruction)
+    }
 
 
 def _check_operand(opcode: Opcode, operand: int | str | None) -> None:
@@ -221,15 +281,13 @@ def _check_operand(opcode: Opcode, operand: int | str | None) -> None:
         raise ValueError(f"{opcode.mnemonic} cannot take a label")
 
 
-def _symbols(items: tuple[Item, ...], org: int) -> dict[str, int]:
+def _symbols(placed: tuple[Placed, ...]) -> dict[str, int]:
     symbols: dict[str, int] = {}
-    address = org
-    for item in items:
+    for _, address, item in placed:
         if isinstance(item, Label):
             if item.name in symbols:
                 raise ValueError(f"label '{item.name}' is defined twice")
             symbols[item.name] = address
-        address += _size(item)
     return symbols
 
 
@@ -241,6 +299,8 @@ def _size(item: Item) -> int:
             return size
         case Bytes(content):
             return len(content)
+        case Address():
+            return ADDRESS_SIZE
         case Label():
             return 0
 
@@ -253,6 +313,8 @@ def _encoded(item: Item, symbols: dict[str, int]) -> bytes:
             return bytes(size)
         case Bytes(content):
             return content
+        case Address(label):
+            return _resolved(label, symbols).to_bytes(ADDRESS_SIZE, "little")
         case Label():
             return b""
 
@@ -263,7 +325,11 @@ def _operand_bytes(
     if operand is None:
         return b""
     if isinstance(operand, str):
-        if operand not in symbols:
-            raise ValueError(f"undefined label '{operand}'")
-        operand = symbols[operand]
+        operand = _resolved(operand, symbols)
     return operand.to_bytes(opcode.operand.value, "little")
+
+
+def _resolved(label: str, symbols: dict[str, int]) -> int:
+    if label not in symbols:
+        raise ValueError(f"undefined label '{label}'")
+    return symbols[label]

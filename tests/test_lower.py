@@ -279,3 +279,53 @@ def test_lower_errors_point_at_the_offending_token(source, position):
     assert (raised.value.line, raised.value.column) == position, (
         "CompileError should carry the position of the token at fault"
     )
+
+
+@pytest.mark.parametrize(
+    ("source", "message"),
+    [
+        pytest.param(
+            ": play ; : main play is tick ;",
+            "'tick' is not a vector",
+            id="is-with-a-name-that-is-not-a-vector",
+        ),
+        pytest.param(
+            "vector tick ( -- ) : main play is tick ;",
+            "unknown word 'play'",
+            id="is-with-an-unknown-word",
+        ),
+        pytest.param(
+            "vector tick ( -- ) create buf 2 allot : main buf is tick ;",
+            "'buf' is not a word a vector can lead to",
+            id="is-with-data",
+        ),
+        pytest.param(
+            "vector tick ( -- ) vector tock ( -- ) : main tock is tick ;",
+            "'tock' is not a word a vector can lead to",
+            id="is-with-another-vector",
+        ),
+        pytest.param(
+            "vector tick ( -- ) : play ( n -- ) drop ; : main play is tick ;",
+            "'play' takes 1 value and leaves 0, but 'tick' takes 0 and leaves 0",
+            id="is-with-a-different-signature",
+        ),
+        pytest.param(
+            "vector wide ( a b c d -- ) : main ;",
+            "vector 'wide' passes more than three values one way",
+            id="vector-too-wide",
+        ),
+        pytest.param(
+            "vector tick ( -- ) : tick ; : main ;",
+            "'tick' is already defined",
+            id="vector-and-word-share-a-name",
+        ),
+        pytest.param(
+            "vector tick ( -- ) create tick 1 allot : main ;",
+            "'tick' is already defined",
+            id="vector-and-data-share-a-name",
+        ),
+    ],
+)
+def test_lower_rejects_vectors_used_wrongly(source, message):
+    with pytest.raises(CompileError, match=re.escape(message)):
+        lowered(source)

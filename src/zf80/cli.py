@@ -1,20 +1,28 @@
 import argparse
+import json
 import sys
 from collections.abc import Sequence
 from pathlib import Path
 
-from zf80.compiler import DEFAULT_ORG, compile_source
+from zf80.compiler import DEFAULT_ORG, compile_source, measured_block_counts
 from zf80.errors import CompileError
+from zf80.harness import executed
+from zf80.instructions import WINDOW, Assembly
 from zf80.levels import DEFAULT, LEVELS, Level
-from zf80.snapshot import z80_snapshot
+from zf80.machines import MACHINES, SPECTRUM_48K, Machine
+from zf80.profile import report, word_costs
+from zf80.snapshot import sna_snapshot, z80_snapshot
 
 STACK_TOP = 0x0000
+NOT_MEASURABLE = "a program with words placed in RAM pages cannot be measured yet"
+WRITERS = {"z80": z80_snapshot, "sna": sna_snapshot}
+DEFAULT_FORMAT = "z80"
 
 
 def main(argv: Sequence[str] | None = None) -> int:
     arguments = _parser().parse_args(argv)
     try:
-        snapshot = _compiled_snapshot(arguments.source, arguments.org, LEVELS[arguments.level])
+        assembly = _compiled(arguments)
     except CompileError as error:
         separator = ":" if error.line else ": "
         return _fail(f"{arguments.source}{separator}{error}")
@@ -22,8 +30,40 @@ def main(argv: Sequence[str] | None = None) -> int:
         return _fail(f"{arguments.source}: {error.strerror}")
     except ValueError as error:
         return _fail(f"{arguments.source}: {error}")
-    _output_path(arguments).write_bytes(snapshot)
+    _output_path(arguments).write_bytes(_snapshot(assembly, arguments))
+    if arguments.map:
+        arguments.map.write_text(_symbol_map(assembly))
+    if arguments.profile:
+        print(report(word_costs(assembly, executed(assembly.image, assembly.org))))
     return 0
+
+
+def _compiled(arguments: argparse.Namespace) -> Assembly:
+    source = arguments.source.read_text()
+    level = LEVELS[arguments.level]
+    machine = MACHINES[arguments.machine]
+    measured = _counts(arguments.tune, source, level, machine) if arguments.tune else None
+    assembly = compile_source(
+        source, org=arguments.org, level=level, measured=measured, machine=machine
+    )
+    if arguments.profile and assembly.banks:
+        raise ValueError(NOT_MEASURABLE)
+    _snapshot(assembly, arguments)
+    return assembly
+
+
+def _counts(file: Path, source: str, level: Level, machine: Machine) -> dict[str, int]:
+    """Block counts from the file, measured and written there first if it
+    does not exist yet."""
+    if not file.exists():
+        counts = measured_block_counts(source, level, machine)
+        file.write_text(json.dumps(counts, indent=2))
+    return json.loads(file.read_text())
+
+
+def _symbol_map(assembly: Assembly) -> str:
+    by_address = sorted(assembly.symbols.items(), key=lambda symbol: (symbol[1], symbol[0]))
+    return "".join(f"{address:04X} {name}\n" for name, address in by_address)
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -39,6 +79,31 @@ def _parser() -> argparse.ArgumentParser:
         default=DEFAULT.name,
         help="s for small code, 2 for the default, 3 for speed at any size",
     )
+    parser.add_argument("--map", type=Path, help="write the address of every symbol here")
+    parser.add_argument(
+        "--profile",
+        action="store_true",
+        help="run the program and print each word's calls and T-states",
+    )
+    parser.add_argument(
+        "--tune",
+        type=Path,
+        metavar="FILE",
+        help="weigh blocks by how often they ran; counts are read from FILE, "
+        "or measured and written to it if it does not exist",
+    )
+    parser.add_argument(
+        "--format",
+        choices=sorted(WRITERS),
+        help="snapshot format (default: from the output file's name, else z80)",
+    )
+    parser.add_argument(
+        "--machine",
+        choices=list(MACHINES),
+        default=SPECTRUM_48K.name,
+        help="machine to build for (default: %(default)s); the others have "
+        "RAM pages that BANK can place words in",
+    )
     parser.add_argument(
         "--org",
         type=lambda text: int(text, 0),
@@ -48,18 +113,26 @@ def _parser() -> argparse.ArgumentParser:
     return parser
 
 
-def _compiled_snapshot(source: Path, org: int, level: Level) -> bytes:
-    assembly = compile_source(source.read_text(), org=org, level=level)
-    return z80_snapshot(
+def _snapshot(assembly: Assembly, arguments: argparse.Namespace) -> bytes:
+    machine = MACHINES[arguments.machine]
+    return WRITERS[_format(arguments)](
         assembly.image,
         org=assembly.org,
         start=assembly.symbols["start"],
-        stack_top=STACK_TOP,
+        stack_top=WINDOW if machine.is_paged else STACK_TOP,
+        machine=machine,
+        banks=assembly.banks,
     )
 
 
+def _format(arguments: argparse.Namespace) -> str:
+    """The format asked for, else the one the output file's name implies."""
+    suffix = arguments.output.suffix[1:] if arguments.output else ""
+    return arguments.format or (suffix if suffix in WRITERS else DEFAULT_FORMAT)
+
+
 def _output_path(arguments: argparse.Namespace) -> Path:
-    return arguments.output or arguments.source.with_suffix(".z80")
+    return arguments.output or arguments.source.with_suffix(f".{_format(arguments)}")
 
 
 def _fail(message: str) -> int:

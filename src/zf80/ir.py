@@ -145,6 +145,8 @@ class Function:
 class Module:
     functions: dict[str, Function]
     data: dict[str, bytes] = field(default_factory=dict)
+    vectors: tuple[str, ...] = ()
+    banks: dict[str, int] = field(default_factory=dict)
 
 
 def operands(item: Instruction | Terminator) -> tuple[Value, ...]:

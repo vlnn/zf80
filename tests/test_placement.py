@@ -2,6 +2,7 @@ from dataclasses import replace
 
 import pytest
 
+from zf80.bench import kernel_cost
 from zf80.instructions import Instruction, Label
 from zf80.labels import block_label
 from zf80.loops import loop_depths
@@ -130,4 +131,21 @@ def test_placed_remembers_its_answer_for_a_word():
 
     assert placed(main) is placed(main), (
         "placed should not allocate the same word twice"
+    )
+
+
+@pytest.mark.parametrize(
+    "passes",
+    [pytest.param(200, id="one-byte-count"), pytest.param(480, id="count-in-two-nested-bytes")],
+)
+def test_weighted_ticks_of_a_known_count_loop_is_close_to_what_the_run_takes(passes):
+    source = f"create b 1 allot : main b c@ {passes} times rol8 next ;"
+    main = main_of(source)
+    estimate = weighted_ticks(placed(replace(main, passes=block_weights(main))))
+    measured = kernel_cost(source).ticks
+
+    assert abs(estimate - measured) <= measured // 50, (
+        "the estimate for a loop whose count is known should be within 2% of the "
+        "run, also when the count is kept in two nested bytes whose outer one "
+        "is touched once in 256 passes"
     )

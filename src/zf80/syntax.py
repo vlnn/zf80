@@ -56,7 +56,16 @@ class Begin:
     token: Token = _position()
 
 
-Node = Number | WordRef | Times | Walk | If | Begin
+@dataclass(frozen=True)
+class Is:
+    """word IS vector: from now on the vector leads to the word."""
+
+    target: str
+    vector: str
+    token: Token = _position()
+
+
+Node = Number | WordRef | Times | Walk | If | Begin | Is
 
 
 @dataclass(frozen=True)
@@ -68,9 +77,19 @@ class Data:
 
 @dataclass(frozen=True)
 class Definition:
+    """`bank` is the RAM page the word is to be placed in, if it names one."""
+
     name: str
     signature: Signature | None
     body: tuple[Node, ...]
+    token: Token = _position()
+    bank: int | None = None
+
+
+@dataclass(frozen=True)
+class Vector:
+    name: str
+    signature: Signature
     token: Token = _position()
 
 
@@ -78,3 +97,4 @@ class Definition:
 class Program:
     definitions: tuple[Definition, ...]
     data: tuple[Data, ...] = ()
+    vectors: tuple[Vector, ...] = ()

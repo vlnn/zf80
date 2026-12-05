@@ -1,12 +1,18 @@
-from collections.abc import Callable
-from dataclasses import dataclass, fields
+from collections import Counter
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass, field, fields
 
 from z80 import Z80Machine
 
+from zf80.instructions import WINDOW
+from zf80.machines import PAGE_AT_START, SPECTRUM_48K, Machine
+
 MEMORY_SIZE = 0x10000
+PAGE_SIZE = MEMORY_SIZE - WINDOW
 EXIT_TRAP = 0x0000
 DEFAULT_STACK_TOP = MEMORY_SIZE
 DEFAULT_TICK_BUDGET = 100_000_000
+DEFAULT_INSTRUCTION_BUDGET = 2_000_000
 FLOATING_BUS = 0xFF
 
 PortInput = Callable[[int], int]
@@ -48,10 +54,15 @@ class PortWrite:
 
 @dataclass(frozen=True)
 class Run:
+    """`page` is the RAM page left in the window and `pages` what every page
+    holds; both stay empty on a machine without paging."""
+
     ticks: int
     registers: Registers
     memory: bytes
     port_writes: tuple[PortWrite, ...]
+    page: int = PAGE_AT_START
+    pages: dict[int, bytes] = field(default_factory=dict)
 
     def byte(self, address: int) -> int:
         return self.memory[address]
@@ -69,21 +80,61 @@ def run_image(
     org: int,
     *,
     entry: int | None = None,
-    stack_top: int = DEFAULT_STACK_TOP,
+    stack_top: int | None = None,
     tick_budget: int = DEFAULT_TICK_BUDGET,
     port_input: PortInput = floating_bus,
+    machine: Machine = SPECTRUM_48K,
+    banks: Mapping[int, bytes] | None = None,
 ) -> Run:
-    machine = _machine_with_image(image, org)
-    _call_from_exit_trap(machine, org if entry is None else entry, stack_top)
-    port_writes = _recorded_port_writes(machine)
-    machine.set_input_callback(port_input)
-    ticks = _run_to_exit_trap(machine, tick_budget)
+    """Runs an image until it returns. On a machine with paging the stack
+    starts below the window, since what is in the window comes and goes."""
+    cpu = _machine_with_image(image, org)
+    paging = _Paging(cpu, machine, banks or {})
+    if stack_top is None:
+        stack_top = WINDOW if machine.is_paged else DEFAULT_STACK_TOP
+    _call_from_exit_trap(cpu, org if entry is None else entry, stack_top)
+    port_writes = _recorded_port_writes(cpu, paging)
+    cpu.set_input_callback(port_input)
+    ticks = _run_to_exit_trap(cpu, tick_budget)
     return Run(
         ticks=ticks,
-        registers=_registers(machine),
-        memory=bytes(machine.memory),
+        registers=_registers(cpu),
+        memory=bytes(cpu.memory),
         port_writes=tuple(port_writes),
+        page=paging.page,
+        pages=paging.contents(),
     )
+
+
+class _Paging:
+    """What each RAM page holds, and the swap of the window's contents when a
+    paging port is written."""
+
+    def __init__(self, cpu: Z80Machine, machine: Machine, banks: Mapping[int, bytes]) -> None:
+        self._cpu = cpu
+        self._machine = machine
+        self.page = PAGE_AT_START
+        self._pages = {page: bytearray(PAGE_SIZE) for page in range(machine.pages)}
+        for page, content in banks.items():
+            if page in self._pages:
+                self._pages[page][: len(content)] = content
+        if machine.is_paged:
+            cpu.set_memory_block(WINDOW, bytes(self._pages[self.page]))
+
+    def written(self, port: int, value: int) -> None:
+        page = self._machine.page_after(self.page, port, value)
+        if page != self.page:
+            self._keep_window()
+            self._cpu.set_memory_block(WINDOW, bytes(self._pages[page]))
+            self.page = page
+
+    def contents(self) -> dict[int, bytes]:
+        if self._machine.is_paged:
+            self._keep_window()
+        return {page: bytes(content) for page, content in self._pages.items()}
+
+    def _keep_window(self) -> None:
+        self._pages[self.page][:] = self._cpu.memory[WINDOW:MEMORY_SIZE]
 
 
 def kernel_ticks(with_kernel: Run, without_kernel: Run) -> int:
@@ -108,11 +159,14 @@ def _call_from_exit_trap(machine: Z80Machine, entry: int, stack_top: int) -> Non
     machine.set_breakpoint(EXIT_TRAP)
 
 
-def _recorded_port_writes(machine: Z80Machine) -> list[PortWrite]:
+def _recorded_port_writes(machine: Z80Machine, paging: _Paging) -> list[PortWrite]:
     writes: list[PortWrite] = []
-    machine.set_output_callback(
-        lambda port, value: writes.append(PortWrite(port, value))
-    )
+
+    def written(port: int, value: int) -> None:
+        writes.append(PortWrite(port, value))
+        paging.written(port, value)
+
+    machine.set_output_callback(written)
     return writes
 
 
@@ -133,3 +187,26 @@ def _registers(machine: Z80Machine) -> Registers:
     return Registers(
         **{field.name: getattr(machine, field.name) for field in fields(Registers)}
     )
+
+
+def executed(
+    image: bytes,
+    org: int,
+    *,
+    stack_top: int = DEFAULT_STACK_TOP,
+    most_instructions: int = DEFAULT_INSTRUCTION_BUDGET,
+) -> dict[int, int]:
+    """How often the instruction at each address ran before the program
+    returned, stepping one instruction at a time."""
+    machine = _machine_with_image(image, org)
+    _call_from_exit_trap(machine, org, stack_top)
+    counts: Counter[int] = Counter()
+    while machine.pc != EXIT_TRAP:
+        if counts.total() == most_instructions:
+            raise TickBudgetExceeded(
+                f"program did not return within {most_instructions} instructions"
+            )
+        counts[machine.pc] += 1
+        machine.ticks_to_stop = 1
+        machine.run()
+    return dict(counts)

@@ -27,7 +27,7 @@ from zf80.ir import (
     operands,
     results,
 )
-from zf80.labels import block_label, result_slot, word_label
+from zf80.labels import block_label, result_slot, seldom_label, word_label
 from zf80.levels import DEFAULT, Level
 from zf80.liveness import backwards, live_out
 from zf80.peephole import tidy
@@ -390,6 +390,7 @@ class _RegisterCode:
         yield self._half_applied("CP ", binary.right, LOW, 0)
         if not self._both_bytes(binary):
             yield instruction("JP NZ,nn", differ)
+            yield self._seldom(branch.if_zero)
             yield self._half_to_a(binary.left, HIGH, 8)
             yield self._half_applied("CP ", binary.right, HIGH, 8)
         if following == branch.otherwise:
@@ -397,6 +398,9 @@ class _RegisterCode:
         else:
             yield instruction("JP Z,nn", self._label(branch.otherwise))
             yield from self._goto(branch.if_zero, following)
+
+    def _seldom(self, block: str) -> Label:
+        return Label(seldom_label(self._name, block, next(self._local_labels)))
 
     def _wide_with_constant(self, binary: Binary) -> Iterator[Item]:
         """Adds or subtracts a constant a byte at a time, tying up no other pair."""
@@ -815,6 +819,7 @@ class _RegisterCode:
             pair = self._register(branch.value)
             yield instruction(f"DEC {LOW[pair]}")
             yield instruction("JP NZ,nn", self._label(branch.otherwise))
+            yield self._seldom(target)
             yield instruction(f"DEC {HIGH[pair]}")
             yield from self._branch(branch, following, flags_set=True)
         elif tested in self._allocation.byte_steps:

@@ -4,7 +4,7 @@ from functools import lru_cache
 
 from zf80.instructions import Instruction, Label
 from zf80.ir import Function, Load16, Store16
-from zf80.labels import block_label
+from zf80.labels import PASSES_PER_ARRIVAL, block_label, is_seldom
 from zf80.levels import DEFAULT, Level
 from zf80.loops import natural_loops
 from zf80.regalloc import LOOP_WEIGHT, Allocation, allocate
@@ -60,10 +60,18 @@ def weighted_ticks(allocation: Allocation, level: Level = DEFAULT) -> int:
     weight, total = 1, 0
     for item in register_code(allocation, level):
         if isinstance(item, Label):
-            weight = weights.get(item.name, weight)
+            weight = _weight_from(item.name, weights, weight)
         elif isinstance(item, Instruction):
             total += item.opcode.ticks * weight
     return total
+
+
+def _weight_from(label: str, weights: dict[str, int], so_far: int) -> int:
+    """What code weighs from a label on. A label that is no block's keeps the
+    weight before it, unless it marks code that is seldom reached."""
+    if is_seldom(label):
+        return so_far // PASSES_PER_ARRIVAL
+    return weights.get(label, so_far)
 
 
 def block_weights(function: Function) -> dict[str, int]:

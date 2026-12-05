@@ -67,4 +67,6 @@ def _is_memory(operand: str) -> bool:
 def _named(operand: str) -> frozenset[str]:
     """The registers an operand mentions; an immediate or the stack mentions none."""
     name = operand.strip("()")
+    if name == "AF":
+        return ACCUMULATOR
     return frozenset(name) if name in REGISTER_NAMES else NONE

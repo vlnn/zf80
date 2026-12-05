@@ -1,7 +1,6 @@
 from collections import Counter
 from collections.abc import Callable, Iterable, Iterator
 from dataclasses import replace
-from itertools import filterfalse
 
 from zf80.ir import (
     fresh_ids,
@@ -30,10 +29,10 @@ from zf80.ir import (
     Value,
 )
 from zf80.expansion import expanded
-from zf80.labels import data_label
+from zf80.labels import data_label, inlined_prefix
 from zf80.loops import loop_order
 from zf80.levels import DEFAULT, Level
-from zf80.lower import ENTRY
+from zf80.lower import ENTRY, vectors_used, words_referred_to
 from zf80.placement import placed
 from zf80.runtime import ROUTINES, is_routine
 
@@ -72,21 +71,27 @@ Affine = tuple[Value | None, int]
 def optimize(module: Module, level: Level = DEFAULT) -> Module:
     """Inlines, folds and expands every word reachable from the entry.
 
-    A word stays a call when it calls itself, or when the level finds it too
-    large to copy to each of several call sites. One of the latter that then
-    cannot be given registers is inlined after all.
+    A word stays a call when it calls itself, when it is placed in a RAM
+    page, or when the level finds it too large to copy to each of several
+    call sites. One of the last kind that then cannot be given registers is
+    inlined after all.
     """
-    recursive = _recursive(module)
-    called = _worth_calling(module, level.inline_limit) - recursive
+    kept = _recursive(module) | set(module.banks)
+    called = _worth_calling(module, level.inline_limit) - kept
     while True:
-        functions = _optimized(module, recursive | called)
+        functions = _optimized(module, kept | called)
         unplaced = {
             name
             for name in called.intersection(functions)
             if placed(functions[name], False, level) is None
         }
         if not unplaced:
-            return Module(functions, _data_used(functions.values(), module.data))
+            return replace(
+                module,
+                functions=functions,
+                data=_data_used(functions.values(), module.data),
+                vectors=vectors_used(functions.values(), module.vectors),
+            )
         called -= unplaced
 
 
@@ -98,7 +103,8 @@ def _optimized(module: Module, kept: frozenset[str]) -> dict[str, Function]:
         name = pending.pop()
         if name not in functions:
             functions[name] = tidied(expanded(tidied(inliner.inlined(name))))
-            pending += filterfalse(is_routine, _callees(functions[name]))
+            needed = (*_callees(functions[name]), *words_referred_to(functions[name]))
+            pending += [word for word in needed if word in module.functions]
     return functions
 
 
@@ -142,7 +148,7 @@ def _recursive(module: Module) -> frozenset[str]:
             callee = pending.pop()
             if callee == name:
                 return True
-            if callee not in seen:
+            if callee not in seen and callee in module.functions:
                 seen.add(callee)
                 pending += _callees(module.functions[callee])
         return False
@@ -172,7 +178,8 @@ class _Inliner:
     def inlined(self, name: str) -> Function:
         if name not in self._done:
             function = self._module.functions[name]
-            while (site := _first_call(function, self._recursive)) is not None:
+            kept = self._recursive | set(self._module.vectors)
+            while (site := _first_call(function, kept)) is not None:
                 function = _inlined(function, site, self.inlined(site[2].callee))
             self._done[name] = function
         return self._done[name]
@@ -192,7 +199,7 @@ def _first_call(function: Function, kept: frozenset[str]) -> CallSite | None:
 def _inlined(function: Function, site: CallSite, callee: Function) -> Function:
     block_index, index, call = site
     block = function.blocks[block_index]
-    prefix = f"inline{len(function.blocks)}."
+    prefix = inlined_prefix(callee.name, len(function.blocks))
     after_call = f"{prefix}return"
     before = replace(
         block,
