@@ -1,3 +1,4 @@
+from collections import Counter
 from collections.abc import Callable
 from dataclasses import dataclass, fields
 
@@ -7,6 +8,7 @@ MEMORY_SIZE = 0x10000
 EXIT_TRAP = 0x0000
 DEFAULT_STACK_TOP = MEMORY_SIZE
 DEFAULT_TICK_BUDGET = 100_000_000
+DEFAULT_INSTRUCTION_BUDGET = 2_000_000
 FLOATING_BUS = 0xFF
 
 PortInput = Callable[[int], int]
@@ -133,3 +135,26 @@ def _registers(machine: Z80Machine) -> Registers:
     return Registers(
         **{field.name: getattr(machine, field.name) for field in fields(Registers)}
     )
+
+
+def executed(
+    image: bytes,
+    org: int,
+    *,
+    stack_top: int = DEFAULT_STACK_TOP,
+    most_instructions: int = DEFAULT_INSTRUCTION_BUDGET,
+) -> dict[int, int]:
+    """How often the instruction at each address ran before the program
+    returned, stepping one instruction at a time."""
+    machine = _machine_with_image(image, org)
+    _call_from_exit_trap(machine, org, stack_top)
+    counts: Counter[int] = Counter()
+    while machine.pc != EXIT_TRAP:
+        if counts.total() == most_instructions:
+            raise TickBudgetExceeded(
+                f"program did not return within {most_instructions} instructions"
+            )
+        counts[machine.pc] += 1
+        machine.ticks_to_stop = 1
+        machine.run()
+    return dict(counts)

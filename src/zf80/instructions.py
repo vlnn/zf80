@@ -1,5 +1,5 @@
 from collections.abc import Iterable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from enum import Enum
 
 MEMORY_SIZE = 0x10000
@@ -193,9 +193,12 @@ Item = Instruction | Label | Space | Bytes | Address
 
 @dataclass(frozen=True)
 class Assembly:
+    """`timing` gives the T-states of the instruction at each address."""
+
     org: int
     image: bytes
     symbols: dict[str, int]
+    timing: dict[int, int] = field(default_factory=dict)
 
 
 def instruction(mnemonic: str, operand: int | str | None = None) -> Instruction:
@@ -214,7 +217,17 @@ def assemble(items: Iterable[Item], org: int) -> Assembly:
         raise ValueError(
             f"image of {len(image)} bytes at {org:#06x} does not fit in memory"
         )
-    return Assembly(org, image, symbols)
+    return Assembly(org, image, symbols, _timing(items, org))
+
+
+def _timing(items: tuple[Item, ...], org: int) -> dict[int, int]:
+    timing: dict[int, int] = {}
+    address = org
+    for item in items:
+        if isinstance(item, Instruction):
+            timing[address] = item.opcode.ticks
+        address += _size(item)
+    return timing
 
 
 def _check_operand(opcode: Opcode, operand: int | str | None) -> None:

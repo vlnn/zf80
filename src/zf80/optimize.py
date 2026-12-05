@@ -29,7 +29,7 @@ from zf80.ir import (
     Value,
 )
 from zf80.expansion import expanded
-from zf80.labels import data_label
+from zf80.labels import data_label, inlined_prefix
 from zf80.loops import loop_order
 from zf80.levels import DEFAULT, Level
 from zf80.lower import ENTRY, vectors_used, words_referred_to
@@ -197,7 +197,7 @@ def _first_call(function: Function, kept: frozenset[str]) -> CallSite | None:
 def _inlined(function: Function, site: CallSite, callee: Function) -> Function:
     block_index, index, call = site
     block = function.blocks[block_index]
-    prefix = f"inline{len(function.blocks)}."
+    prefix = inlined_prefix(callee.name, len(function.blocks))
     after_call = f"{prefix}return"
     before = replace(
         block,

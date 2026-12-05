@@ -1,3 +1,5 @@
+import re
+
 from zf80.ir import Value
 
 ENTRY_LABEL = "entry"
@@ -40,3 +42,37 @@ def spill_slot(function: str, value: Value) -> str:
 
 def result_slot(function: str, index: int) -> str:
     return f"slot:{function}.r{index}"
+
+
+INLINED_PREFIX_END = re.compile(r"#\d+\.")
+
+
+def inlined_prefix(word: str, number: int) -> str:
+    """What the blocks of an inlined word are named with, so that code can
+    be traced back to the word it was written in."""
+    return f"{word}#{number}."
+
+
+def word_written_in(
+    function: str, block: str, helpers: frozenset[str] = frozenset()
+) -> str:
+    """The word whose source a block came from: the innermost inlined one
+    that is not a helper, or the function itself."""
+    *inlined, _ = INLINED_PREFIX_END.split(block)
+    written = [word for word in inlined if word not in helpers]
+    return written[-1] if written else function
+
+
+SELDOM = ".seldom"
+PASSES_PER_ARRIVAL = 256
+
+
+def seldom_label(function: str, block: str, number: int) -> str:
+    """Marks code reached about once in 256 passes of what precedes it: the
+    step of the outer of two nested 8-bit counts, or the comparison of high
+    bytes after the low bytes were found equal."""
+    return f"{block_label(function, block)}{SELDOM}{number}"
+
+
+def is_seldom(label: str) -> bool:
+    return SELDOM in label

@@ -156,6 +156,11 @@ def _prelude() -> Program:
     return parse(resources.files("zf80").joinpath("prelude.zf").read_text())
 
 
+@cache
+def prelude_words() -> frozenset[str]:
+    return frozenset(definition.name for definition in _prelude().definitions)
+
+
 def _by_name(definitions: Iterable[Definition]) -> dict[str, Definition]:
     by_name: dict[str, Definition] = {}
     for definition in definitions:

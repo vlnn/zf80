@@ -158,13 +158,13 @@ def unrolled(function: Function, counted: Counted) -> Function:
     blocks = [block for block in function.blocks if block.name in loop.blocks]
     header = next(block for block in blocks if block.name == loop.header)
     ids = fresh_ids(function)
-    prefixes = [f"{header.name}.pass{number}." for number in range(counted.passes)]
-    done = f"{header.name}.done."
-    headers = [prefix + header.name for prefix in (*prefixes, done)]
+    suffixes = [f".pass{number}" for number in range(counted.passes)]
+    done = ".done"
+    headers = [header.name + suffix for suffix in (*suffixes, done)]
     copies = [
         copy
-        for prefix, following in zip(prefixes, headers[1:])
-        for copy in _pass(blocks, header, prefix, following, ids)
+        for suffix, following in zip(suffixes, headers[1:])
+        for copy in _pass(blocks, header, suffix, following, ids)
     ]
     leaving = replace(header, terminator=Jump(header.terminator.if_zero, ()))
     last = _renamed([leaving], done, {}, ids)
@@ -172,19 +172,19 @@ def unrolled(function: Function, counted: Counted) -> Function:
     entering = [_entering(block, header, headers[0]) for block in before]
     rebuilt = (*entering, *copies, *last, *after)
     carried_out = dict(zip(header.params, last[0].params))
-    passes = _passes_of_copies(function, blocks, (*prefixes, done), counted.passes)
+    passes = _passes_of_copies(function, blocks, (*suffixes, done), counted.passes)
     return substituted(replace(function, blocks=rebuilt, passes=passes), carried_out)
 
 
 def _passes_of_copies(
-    function: Function, blocks: list[Block], prefixes: tuple[str, ...], passes: int
+    function: Function, blocks: list[Block], suffixes: tuple[str, ...], passes: int
 ) -> dict[str, int]:
     """Each copy runs as often as the loop used to be entered."""
     if not function.passes:
         return {}
     copied = {
-        prefix + block.name: max(1, function.passes.get(block.name, passes) // passes)
-        for prefix in prefixes
+        block.name + suffix: max(1, function.passes.get(block.name, passes) // passes)
+        for suffix in suffixes
         for block in blocks
     }
     return function.passes | copied
@@ -207,20 +207,21 @@ def _around(function: Function, loop: Loop) -> tuple[list[Block], list[Block]]:
 
 
 def _pass(
-    blocks: list[Block], header: Block, prefix: str, following: str, ids: Iterator[int]
+    blocks: list[Block], header: Block, suffix: str, following: str, ids: Iterator[int]
 ) -> list[Block]:
     """One copy of the loop. Its header goes straight on, since the counter is
     known not to be zero yet, and its way back leads to the next copy."""
     onward = replace(header, terminator=Jump(header.terminator.otherwise, ()))
     this_pass = [onward if block is header else block for block in blocks]
-    return _renamed(this_pass, prefix, {header.name: following}, ids)
+    return _renamed(this_pass, suffix, {header.name: following}, ids)
 
 
 def _renamed(
-    blocks: list[Block], prefix: str, elsewhere: dict[str, str], ids: Iterator[int]
+    blocks: list[Block], suffix: str, elsewhere: dict[str, str], ids: Iterator[int]
 ) -> list[Block]:
-    """Copies of `blocks` with fresh values and prefixed names. A jump to a
-    block named in `elsewhere` goes where that says."""
+    """Copies of `blocks` with fresh values and `suffix` after each name, which
+    keeps the words a name starts with readable. A jump to a block named in
+    `elsewhere` goes where that says."""
     inside = {block.name for block in blocks}
     fresh: dict[Value, Value] = {}
     for block in blocks:
@@ -233,7 +234,7 @@ def _renamed(
     def target(name: str) -> str:
         if name in elsewhere:
             return elsewhere[name]
-        return prefix + name if name in inside else name
+        return name + suffix if name in inside else name
 
     def retargeted(terminator: Terminator) -> Terminator:
         match with_operands(terminator, rename):
@@ -246,7 +247,7 @@ def _renamed(
 
     return [
         Block(
-            prefix + block.name,
+            block.name + suffix,
             tuple(map(rename, block.params)),
             tuple(with_results(with_operands(i, rename), rename) for i in block.instructions),
             retargeted(block.terminator),

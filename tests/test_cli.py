@@ -1,7 +1,10 @@
+import json
+
 import pytest
 
+from zf80 import cli
 from zf80.cli import main
-from zf80.compiler import compile_source
+from zf80.compiler import compile_source, measured_block_counts
 from zf80.levels import DEFAULT, FAST, LEVELS, SMALL
 from zf80.snapshot import sna_snapshot, z80_snapshot
 
@@ -182,4 +185,57 @@ def test_cli_writes_a_sna_file_when_asked(source_file, options, written):
 
     assert (source_file.parent / written).read_bytes() == sna_of(SOURCE), (
         "zf80 should write a .sna file for --format sna or an output named *.sna"
+    )
+
+
+LOOPING = "create b 1 allot : main 200 b c! 0 b c@ times 1+ next ;"
+
+
+def test_cli_writes_a_symbol_map_sorted_by_address(source_file, tmp_path):
+    map_file = tmp_path / "total.map"
+    main([str(source_file), "--map", str(map_file)])
+    symbols = compile_source(SOURCE).symbols
+    lines = map_file.read_text().splitlines()
+
+    assert lines == [
+        f"{address:04X} {name}" for name, address in sorted(symbols.items(), key=lambda s: (s[1], s[0]))
+    ], "--map should list every symbol with its address, lowest first"
+
+
+def test_cli_prints_a_profile_of_the_compiled_program(source_file, capsys):
+    main([str(source_file), "--profile"])
+    lines = capsys.readouterr().out.splitlines()
+
+    assert (lines[0].split(), lines[1].split()[0]) == (
+        ["word", "calls", "T-states", "share"],
+        "main",
+    ), "--profile should run the program and print where its T-states went"
+
+
+def test_cli_tuning_measures_once_and_keeps_the_counts_in_a_file(tmp_path):
+    path = tmp_path / "loop.zf"
+    path.write_text(LOOPING)
+    counts_file = tmp_path / "loop.counts"
+
+    main([str(path), "--tune", str(counts_file)])
+
+    assert json.loads(counts_file.read_text()) == measured_block_counts(LOOPING), (
+        "--tune FILE should run the program, count its blocks and write the counts to FILE"
+    )
+
+
+def test_cli_tuning_reuses_the_counts_already_in_the_file(tmp_path, mocker):
+    path = tmp_path / "loop.zf"
+    path.write_text(LOOPING)
+    counts_file = tmp_path / "loop.counts"
+    counts = measured_block_counts(LOOPING)
+    counts_file.write_text(json.dumps(counts))
+    measuring = mocker.patch("zf80.cli.measured_block_counts")
+    compiling = mocker.spy(cli, "compile_source")
+
+    main([str(path), "--tune", str(counts_file)])
+
+    assert (measuring.called, compiling.call_args.kwargs["measured"]) == (False, counts), (
+        "--tune FILE should compile with the counts in FILE when it exists, so "
+        "that a build can be repeated without running the program again"
     )

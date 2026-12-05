@@ -1,11 +1,15 @@
 import argparse
+import json
 import sys
 from collections.abc import Sequence
 from pathlib import Path
 
-from zf80.compiler import DEFAULT_ORG, compile_source
+from zf80.compiler import DEFAULT_ORG, compile_source, measured_block_counts
 from zf80.errors import CompileError
+from zf80.harness import executed
+from zf80.instructions import Assembly
 from zf80.levels import DEFAULT, LEVELS, Level
+from zf80.profile import report, word_costs
 from zf80.snapshot import sna_snapshot, z80_snapshot
 
 STACK_TOP = 0x0000
@@ -16,9 +20,7 @@ DEFAULT_FORMAT = "z80"
 def main(argv: Sequence[str] | None = None) -> int:
     arguments = _parser().parse_args(argv)
     try:
-        snapshot = _compiled_snapshot(
-            arguments.source, arguments.org, LEVELS[arguments.level], _format(arguments)
-        )
+        assembly = _compiled(arguments)
     except CompileError as error:
         separator = ":" if error.line else ": "
         return _fail(f"{arguments.source}{separator}{error}")
@@ -26,8 +28,34 @@ def main(argv: Sequence[str] | None = None) -> int:
         return _fail(f"{arguments.source}: {error.strerror}")
     except ValueError as error:
         return _fail(f"{arguments.source}: {error}")
-    _output_path(arguments).write_bytes(snapshot)
+    _output_path(arguments).write_bytes(_snapshot(assembly, _format(arguments)))
+    if arguments.map:
+        arguments.map.write_text(_symbol_map(assembly))
+    if arguments.profile:
+        print(report(word_costs(assembly, executed(assembly.image, assembly.org))))
     return 0
+
+
+def _compiled(arguments: argparse.Namespace) -> Assembly:
+    source = arguments.source.read_text()
+    level = LEVELS[arguments.level]
+    measured = _counts(arguments.tune, source, level) if arguments.tune else None
+    assembly = compile_source(source, org=arguments.org, level=level, measured=measured)
+    _snapshot(assembly, _format(arguments))
+    return assembly
+
+
+def _counts(file: Path, source: str, level: Level) -> dict[str, int]:
+    """Block counts from the file, measured and written there first if it
+    does not exist yet."""
+    if not file.exists():
+        file.write_text(json.dumps(measured_block_counts(source, level), indent=2))
+    return json.loads(file.read_text())
+
+
+def _symbol_map(assembly: Assembly) -> str:
+    by_address = sorted(assembly.symbols.items(), key=lambda symbol: (symbol[1], symbol[0]))
+    return "".join(f"{address:04X} {name}\n" for name, address in by_address)
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -43,6 +71,19 @@ def _parser() -> argparse.ArgumentParser:
         default=DEFAULT.name,
         help="s for small code, 2 for the default, 3 for speed at any size",
     )
+    parser.add_argument("--map", type=Path, help="write the address of every symbol here")
+    parser.add_argument(
+        "--profile",
+        action="store_true",
+        help="run the program and print each word's calls and T-states",
+    )
+    parser.add_argument(
+        "--tune",
+        type=Path,
+        metavar="FILE",
+        help="weigh blocks by how often they ran; counts are read from FILE, "
+        "or measured and written to it if it does not exist",
+    )
     parser.add_argument(
         "--format",
         choices=sorted(WRITERS),
@@ -57,8 +98,7 @@ def _parser() -> argparse.ArgumentParser:
     return parser
 
 
-def _compiled_snapshot(source: Path, org: int, level: Level, format: str) -> bytes:
-    assembly = compile_source(source.read_text(), org=org, level=level)
+def _snapshot(assembly: Assembly, format: str) -> bytes:
     return WRITERS[format](
         assembly.image,
         org=assembly.org,
