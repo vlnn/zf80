@@ -208,7 +208,7 @@ def test_lower_keeps_only_words_reachable_from_main(source, expected_words):
         ),
         pytest.param(
             ": w 3 times drop next ; : main w ;",
-            "stack underflow at 'drop' inside a TIMES loop",
+            "stack underflow at 'drop' inside a loop",
             id="underflow-inside-loop",
         ),
         pytest.param(

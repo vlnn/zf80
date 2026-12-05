@@ -1,4 +1,12 @@
 {
+  "k_bytes": {
+    "ticks": 358456,
+    "size": 415
+  },
+  "k_fill": {
+    "ticks": 267576,
+    "size": 332
+  },
   "k_sum": {
     "ticks": 5010,
     "size": 8

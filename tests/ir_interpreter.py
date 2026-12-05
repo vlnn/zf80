@@ -6,49 +6,77 @@ from zf80.ir import (
     Const,
     Function,
     Jump,
+    Load8,
     Module,
     Return,
+    Store8,
+    Unary,
     Value,
 )
+from zf80.labels import data_label
 
 CELL_MASK = 0xFFFF
+DATA_START = 0xA000
 
-OPERATIONS = {
+BINARY = {
     "add": lambda left, right: left + right,
     "sub": lambda left, right: left - right,
+    "and": lambda left, right: left & right,
+    "or": lambda left, right: left | right,
+    "xor": lambda left, right: left ^ right,
 }
+UNARY = {"rol8": lambda value: ((value << 1) | ((value & 0xFF) >> 7)) & 0xFF}
 
 Environment = dict[Value, int]
 
 
+class _Machine:
+    def __init__(self, module: Module) -> None:
+        self.module = module
+        self.memory: dict[int, int] = {}
+        self.addresses: dict[str, int] = {}
+        address = DATA_START
+        for name, size in module.data.items():
+            self.addresses[data_label(name)] = address
+            address += size
+
+
 def run_function(module: Module, name: str, *arguments: int) -> tuple[int, ...]:
-    function = module.functions[name]
+    return _run(_Machine(module), name, arguments)
+
+
+def _run(machine: _Machine, name: str, arguments: tuple[int, ...]) -> tuple[int, ...]:
+    function = machine.module.functions[name]
     environment = dict(zip(function.params, arguments, strict=True))
     block = function.blocks[0]
     while True:
-        _execute(module, block, environment)
+        _execute(machine, block, environment)
         match block.terminator:
             case Return(values):
                 return tuple(environment[value] for value in values)
-            case Jump(target, arguments_):
-                block = _enter(function, target, arguments_, environment)
+            case Jump(target, passed):
+                block = _enter(function, target, passed, environment)
             case BranchIfZero(value, if_zero, otherwise):
                 target = otherwise if environment[value] else if_zero
                 block = _enter(function, target, (), environment)
 
 
-def _execute(module: Module, block: Block, environment: Environment) -> None:
+def _execute(machine: _Machine, block: Block, environment: Environment) -> None:
     for instruction in block.instructions:
         match instruction:
             case Const(result, value):
-                environment[result] = value
+                environment[result] = machine.addresses.get(value, value)
             case Binary(op, result, left, right):
-                raw = OPERATIONS[op](environment[left], environment[right])
+                raw = BINARY[op](environment[left], environment[right])
                 environment[result] = raw & CELL_MASK
-            case Call(callee, results, arguments):
-                values = run_function(
-                    module, callee, *(environment[a] for a in arguments)
-                )
+            case Unary(op, result, operand):
+                environment[result] = UNARY[op](environment[operand])
+            case Load8(result, address):
+                environment[result] = machine.memory.get(environment[address], 0)
+            case Store8(value, address):
+                machine.memory[environment[address]] = environment[value] & 0xFF
+            case Call(callee, results, passed):
+                values = _run(machine, callee, tuple(environment[a] for a in passed))
                 environment.update(zip(results, values, strict=True))
 
 

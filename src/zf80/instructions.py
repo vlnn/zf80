@@ -8,6 +8,7 @@ WORD_MASK = 0xFFFF
 
 class Operand(Enum):
     NONE = 0
+    BYTE = 1
     WORD = 2
 
 
@@ -44,6 +45,20 @@ def _fixed_rows() -> list[Row]:
         ("JP NZ,nn", "c2", Operand.WORD, 10),
         ("CALL nn", "cd", Operand.WORD, 17),
         ("RET", "c9", Operand.NONE, 10),
+        ("RLCA", "07", Operand.NONE, 4),
+        ("LD A,(BC)", "0a", Operand.NONE, 7),
+        ("LD A,(DE)", "1a", Operand.NONE, 7),
+        ("LD (BC),A", "02", Operand.NONE, 7),
+        ("LD (DE),A", "12", Operand.NONE, 7),
+        ("ADD A,n", "c6", Operand.BYTE, 7),
+        ("SUB n", "d6", Operand.BYTE, 7),
+        ("AND n", "e6", Operand.BYTE, 7),
+        ("XOR n", "ee", Operand.BYTE, 7),
+        ("OR n", "f6", Operand.BYTE, 7),
+        ("ADD A,(HL)", "86", Operand.NONE, 7),
+        ("AND (HL)", "a6", Operand.NONE, 7),
+        ("XOR (HL)", "ae", Operand.NONE, 7),
+        ("OR (HL)", "b6", Operand.NONE, 7),
         ("DI", "f3", Operand.NONE, 4),
         ("HALT", "76", Operand.NONE, 4),
     ]
@@ -58,13 +73,36 @@ def _register_rows() -> list[Row]:
         for source in codes
         if to != source
     ]
-    ors = [(f"OR {source}", bytes([0xB0 | codes[source]])) for source in codes]
+    ors = [
+        (f"{name}{source}", bytes([base | codes[source]]))
+        for name, base in (
+            ("ADD A,", 0x80),
+            ("ADC A,", 0x88),
+            ("SUB ", 0x90),
+            ("AND ", 0xA0),
+            ("XOR ", 0xA8),
+            ("OR ", 0xB0),
+        )
+        for source in codes
+    ]
     steps = [
         (f"{name} {register}", bytes([base | codes[register] << 3]))
         for name, base in (("INC", 0x04), ("DEC", 0x05))
         for register in codes
     ]
     return [(name, code, Operand.NONE, 4) for name, code in loads + ors + steps]
+
+
+def _memory_rows() -> list[Row]:
+    codes = REGISTER_CODES
+    rows: list[Row] = []
+    for register, code in codes.items():
+        rows += [
+            (f"LD {register},n", bytes([0x06 | code << 3]), Operand.BYTE, 7),
+            (f"LD {register},(HL)", bytes([0x46 | code << 3]), Operand.NONE, 7),
+            (f"LD (HL),{register}", bytes([0x70 | code]), Operand.NONE, 7),
+        ]
+    return rows
 
 
 def _pair_rows() -> list[Row]:
@@ -88,6 +126,7 @@ OPCODES = {
     for mnemonic, encoding, operand, ticks in (
         *_fixed_rows(),
         *_register_rows(),
+        *_memory_rows(),
         *_pair_rows(),
     )
 }
@@ -141,10 +180,13 @@ def assemble(items: Iterable[Item], org: int) -> Assembly:
 def _check_operand(opcode: Opcode, operand: int | str | None) -> None:
     if opcode.operand is Operand.NONE and operand is not None:
         raise ValueError(f"{opcode.mnemonic} takes no operand")
-    if opcode.operand is Operand.WORD and operand is None:
+    if opcode.operand is not Operand.NONE and operand is None:
         raise ValueError(f"{opcode.mnemonic} needs an operand")
-    if isinstance(operand, int) and not 0 <= operand <= WORD_MASK:
-        raise ValueError(f"operand {operand} does not fit in 16 bits")
+    bits = 8 * opcode.operand.value
+    if isinstance(operand, int) and not 0 <= operand < 1 << bits:
+        raise ValueError(f"operand {operand} does not fit in {bits} bits")
+    if isinstance(operand, str) and opcode.operand is Operand.BYTE:
+        raise ValueError(f"{opcode.mnemonic} cannot take a label")
 
 
 def _symbols(items: tuple[Item, ...], org: int) -> dict[str, int]:
@@ -172,18 +214,20 @@ def _size(item: Item) -> int:
 def _encoded(item: Item, symbols: dict[str, int]) -> bytes:
     match item:
         case Instruction(opcode, operand):
-            return opcode.encoding + _operand_bytes(operand, symbols)
+            return opcode.encoding + _operand_bytes(opcode, operand, symbols)
         case Space(size):
             return bytes(size)
         case Label():
             return b""
 
 
-def _operand_bytes(operand: int | str | None, symbols: dict[str, int]) -> bytes:
+def _operand_bytes(
+    opcode: Opcode, operand: int | str | None, symbols: dict[str, int]
+) -> bytes:
     if operand is None:
         return b""
     if isinstance(operand, str):
         if operand not in symbols:
             raise ValueError(f"undefined label '{operand}'")
         operand = symbols[operand]
-    return operand.to_bytes(2, "little")
+    return operand.to_bytes(opcode.operand.value, "little")

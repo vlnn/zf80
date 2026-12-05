@@ -17,6 +17,10 @@ from zf80.ir import (
     Function,
     Instruction,
     Jump,
+    Load8,
+    Store8,
+    Terminator,
+    Unary,
     Value,
     defined_values,
     operands,
@@ -28,23 +32,28 @@ REGISTERS = ("HL", "DE", "BC")
 DEFAULT_ORDER = ("BC", "DE", "HL")
 ACCUMULATOR = "HL"
 IN_PLACE_LIMIT = 3
+ARITHMETIC = ("add", "sub")
+BITWISE = ("and", "or", "xor")
 
 
 @dataclass(frozen=True)
 class Allocation:
     function: Function
     registers: dict[Value, str]
-    immediates: dict[Value, int]
+    immediates: dict[Value, int | str]
     byte_steps: frozenset[Value] = frozenset()
 
     def steps_in_place(self, binary: Binary) -> bool:
         return steps_in_place(binary, self.immediates)
 
 
-def steps_in_place(binary: Binary, immediates: dict[Value, int]) -> bool:
+def steps_in_place(binary: Binary, immediates: dict[Value, int | str]) -> bool:
+    amount = immediates.get(binary.right)
     return (
-        binary.left not in immediates
-        and 1 <= immediates.get(binary.right, 0) <= IN_PLACE_LIMIT
+        binary.op in ARITHMETIC
+        and binary.left not in immediates
+        and isinstance(amount, int)
+        and 1 <= amount <= IN_PLACE_LIMIT
     )
 
 
@@ -123,7 +132,9 @@ def _with_steps_last(function: Function, steps: frozenset[Value]) -> Function:
         last = [
             i
             for i in block.instructions
-            if results(i)[0] in steps and results(i)[0] not in read_here
+            if isinstance(i, Binary)
+            and i.result in steps
+            and i.result not in read_here
         ]
         rest = [i for i in block.instructions if i not in last]
         return replace(block, instructions=(*rest, *last))
@@ -153,16 +164,43 @@ def _legal_block(block: Block, immediates: dict[Value, int], ids) -> Block:
         instructions.append(Const(loaded, immediates[value]))
         return loaded
 
+    def in_register_unless_number(value: Value) -> Value:
+        return value if isinstance(immediates.get(value), int) else in_register(value)
+
     for instruction in block.instructions:
-        if isinstance(instruction, Binary):
-            binary = _constant_on_the_right(instruction, immediates)
-            if not steps_in_place(binary, immediates):
-                binary = replace(
-                    binary,
-                    left=in_register(binary.left),
-                    right=in_register(binary.right),
+        match instruction:
+            case Binary():
+                binary = _constant_on_the_right(instruction, immediates)
+                if steps_in_place(binary, immediates):
+                    instructions.append(binary)
+                elif binary.op in BITWISE:
+                    instructions.append(
+                        replace(
+                            binary,
+                            left=in_register(binary.left),
+                            right=in_register_unless_number(binary.right),
+                        )
+                    )
+                else:
+                    instructions.append(
+                        replace(
+                            binary,
+                            left=in_register(binary.left),
+                            right=in_register(binary.right),
+                        )
+                    )
+            case Unary(_, _, operand):
+                instructions.append(replace(instruction, operand=in_register(operand)))
+            case Load8(_, address):
+                instructions.append(replace(instruction, address=in_register(address)))
+            case Store8(value, address):
+                instructions.append(
+                    replace(
+                        instruction,
+                        value=in_register_unless_number(value),
+                        address=in_register(address),
+                    )
                 )
-            instructions.append(binary)
     terminator = block.terminator
     if isinstance(terminator, BranchIfZero):
         terminator = replace(terminator, value=in_register(terminator.value))
@@ -174,7 +212,7 @@ def _legal_block(block: Block, immediates: dict[Value, int], ids) -> Block:
 
 
 def _constant_on_the_right(binary: Binary, immediates: dict[Value, int]) -> Binary:
-    if binary.op == "add" and binary.left in immediates:
+    if binary.op != "sub" and binary.left in immediates:
         return replace(binary, left=binary.right, right=binary.left)
     return binary
 
@@ -218,10 +256,15 @@ class _Constraints:
             if isinstance(item, Jump):
                 self._jump(item)
                 continue
-            if isinstance(item, Const | Binary):
-                self._definition(item.result, live_after)
-            if isinstance(item, Binary):
-                self._binary(item, live_after)
+            if isinstance(item, Terminator):
+                continue
+            for result in results(item):
+                self._definition(result, live_after)
+            match item:
+                case Binary(op) if op in ARITHMETIC:
+                    self._binary(item, live_after)
+                case Binary(_, result, left) | Unary(_, result, left):
+                    self._prefer_same(result, left)
         entering = live_before_instructions(block, live_after_block, self._immediates)
         for param in block.params:
             self._definition(param, entering | set(block.params))

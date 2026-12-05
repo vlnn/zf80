@@ -22,7 +22,8 @@ NEEDS_SPECIAL_SETUP = {"RET", "HALT"} | {
 }
 TRANSFERS_CONTROL = {name for name in OPCODES if name.startswith(("JP", "CALL"))}
 
-OPERAND_SAMPLES = {Operand.NONE: None, Operand.WORD: SCRATCH}
+OPERAND_SAMPLES = {Operand.NONE: None, Operand.BYTE: 0x12, Operand.WORD: SCRATCH}
+PLACEHOLDERS = {Operand.NONE: "", Operand.BYTE: "n", Operand.WORD: "nn"}
 
 
 def sample(mnemonic):
@@ -37,12 +38,13 @@ def ticks_of(*items):
     return run_image(image_of(*items, instruction("RET")), ORG).ticks - RET_TICKS
 
 
-def disassemble(code):
+def disassemble(code, placeholder="nn"):
     decoded, size = emulator.Z80InstrBuilder().build_instr(ORG, code)
     text = repr(decoded)
     constants = [int(number) for number in re.findall(r"Const\((\d+)\)", text)]
     text = re.sub(r"At\(\(Const\(\d+\),\)\)", "(nn)", text)
-    text = re.sub(r"Const\(\d+\)", "nn", text)
+    text = re.sub(r"At\(\((\w+),\)\)", r"(\1)", text)
+    text = re.sub(r"Const\(\d+\)", placeholder, text)
     name, _, operands = text.partition("(")
     mnemonic = f"{name} {operands[:-1].replace(', ', ',')}".strip()
     return mnemonic, size, constants
@@ -53,7 +55,7 @@ def test_every_opcode_encodes_the_instruction_it_names(mnemonic):
     item = sample(mnemonic)
     expected_constants = [] if item.operand is None else [item.operand]
 
-    decoded = disassemble(image_of(item))
+    decoded = disassemble(image_of(item), PLACEHOLDERS[OPCODES[mnemonic].operand])
 
     assert decoded == (mnemonic, OPCODES[mnemonic].size, expected_constants), (
         f"{mnemonic} should disassemble back to itself with its operand intact"
@@ -199,6 +201,16 @@ def test_assemble_reports_symbol_addresses():
             lambda: instruction("LD HL,nn", 0x10000),
             "does not fit in 16 bits",
             id="operand-too-large",
+        ),
+        pytest.param(
+            lambda: instruction("LD A,n", 256),
+            "does not fit in 8 bits",
+            id="byte-operand-too-large",
+        ),
+        pytest.param(
+            lambda: instruction("LD A,n", "label"),
+            "cannot take a label",
+            id="label-as-byte-operand",
         ),
         pytest.param(
             lambda: instruction("FROB"),

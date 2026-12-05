@@ -4,6 +4,10 @@ ENTRY_LABEL = "entry"
 START_LABEL = "start"
 
 
+def data_label(name: str) -> str:
+    return f"data:{name}"
+
+
 def word_label(name: str) -> str:
     return f"word:{name}"
 

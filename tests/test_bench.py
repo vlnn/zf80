@@ -37,6 +37,14 @@ def test_kernel_cost_grows_with_the_work_done(smaller, larger):
     )
 
 
+def test_kernel_size_counts_code_but_not_declared_data():
+    with_data = kernel_cost("create big 1000 allot : main ( -- n ) big drop 0 ;")
+
+    assert with_data.size == 0, (
+        "bytes reserved with ALLOT are data, not kernel code"
+    )
+
+
 def test_baseline_lists_exactly_the_ported_kernels():
     assert sorted(BASELINE) == PORTED, (
         "kernels/baseline.json should have one entry per kernels/k_*.zf"

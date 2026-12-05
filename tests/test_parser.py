@@ -4,7 +4,7 @@ import pytest
 
 from zf80.errors import CompileError
 from zf80.parser import parse
-from zf80.syntax import Definition, Number, Signature, Times, WordRef
+from zf80.syntax import Data, Definition, Number, Signature, Times, Walk, WordRef
 
 
 def only_definition(source):
@@ -97,6 +97,33 @@ def test_parse_builds_definitions(source, expected):
     )
 
 
+@pytest.mark.parametrize(
+    ("source", "expected"),
+    [
+        pytest.param("create buf 256 allot", (Data("buf", 256),), id="allot"),
+        pytest.param("create Mark", (Data("mark", 0),), id="no-space"),
+        pytest.param("create r 2 allot 3 allot", (Data("r", 5),), id="allot-twice"),
+        pytest.param(
+            "create a 1 allot : main ; create b $10 allot",
+            (Data("a", 1), Data("b", 16)),
+            id="mixed-with-definitions",
+        ),
+    ],
+)
+def test_parse_reads_data_declarations(source, expected):
+    assert parse(source).data == expected, (
+        "CREATE name with optional n ALLOT should declare zero-filled data"
+    )
+
+
+def test_parse_reads_walk_loops():
+    definition = only_definition(": w 3 walk c@ next ;")
+
+    assert definition.body == (Number(3), Walk((WordRef("c@"),))), (
+        "WALK … NEXT should parse into a Walk node holding its body"
+    )
+
+
 def test_parse_keeps_definitions_in_source_order():
     program = parse(": a ;\n: b ;\n: c ;")
 
@@ -112,7 +139,11 @@ def test_parse_keeps_definitions_in_source_order():
         pytest.param(": w 1", "not closed with ';'", (1, 1), id="missing-semicolon"),
         pytest.param(":", "needs a name", (1, 1), id="missing-name"),
         pytest.param(": 12 ;", "cannot be a number", (1, 3), id="numeric-name"),
-        pytest.param(": ; ;", "cannot be named", (1, 3), id="reserved-name"),
+        pytest.param("create", "CREATE needs a name", (1, 1), id="create-without-name"),
+        pytest.param("create 5", "cannot be a number", (1, 8), id="numeric-data-name"),
+        pytest.param("create b 4 +", "expected ALLOT", (1, 12), id="size-without-allot"),
+        pytest.param(": w 3 walk ;", "'WALK' is not closed", (1, 7), id="open-walk"),
+        pytest.param(": ; ;", "cannot be used as a name", (1, 3), id="reserved-name"),
         pytest.param(
             ": a 1\n: b ;",
             "is a ';' missing",

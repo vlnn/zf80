@@ -42,4 +42,67 @@ PROGRAMS = [
         id="loop-inside-a-called-word",
     ),
     pytest.param(": main 0 300 times 1+ next ;", (300,), id="more-than-255-iterations"),
+    pytest.param(": main 21 2* ;", (42,), id="double"),
+    pytest.param(": main $f0f0 $ff00 and ;", (0xF000,), id="and"),
+    pytest.param(": main $f0f0 $ff00 or ;", (0xFFF0,), id="or"),
+    pytest.param(": main $f0f0 $ff00 xor ;", (0x0FF0,), id="xor"),
+    pytest.param(": mask ( n -- n ) $0ff0 and ; : main $1234 mask ;", (0x0230,), id="and-constant"),
+    pytest.param(": flip ( a b -- c ) xor ; : main $1234 $00ff flip ;", (0x12CB,), id="xor-registers"),
+    pytest.param(": main $81 rol8 ;", (0x03,), id="rotate-byte"),
+    pytest.param(": main $1234 rol8 ;", (0x68,), id="rotate-ignores-the-high-byte"),
+    pytest.param(
+        "create cell 2 allot : main 7 cell c! cell c@ ;",
+        (7,),
+        id="store-and-fetch-a-byte",
+    ),
+    pytest.param(
+        "create cell 1 allot : main 300 cell c! cell c@ ;",
+        (44,),
+        id="store-keeps-the-low-byte",
+    ),
+    pytest.param(
+        "create a 2 allot create b 2 allot : main b a - ;",
+        (2,),
+        id="data-is-laid-out-in-order",
+    ),
+    pytest.param(
+        "create buf 3 allot "
+        ": main buf 3 walk 5 swap c! next  0 buf 3 walk c@ + next ;",
+        (15,),
+        id="walk-fills-then-sums",
+    ),
+    pytest.param(
+        "create buf 4 allot "
+        ": main 1 buf 4 walk over swap c! 2* next drop  buf 3 + c@ ;",
+        (8,),
+        id="walk-carries-a-value",
+    ),
+    pytest.param(
+        "create buf 2 allot : main 0 buf 2 walk drop 3 times 1+ next next ;",
+        (6,),
+        id="times-inside-walk",
+    ),
+    pytest.param(
+        "create buf 4 allot "
+        ": main 0 2 times buf 4 walk c@ + 1+ next next ;",
+        (8,),
+        id="walk-inside-times",
+    ),
+    pytest.param(
+        "create buf 5 allot : main 0 buf 0 walk drop 1+ next ;",
+        (0,),
+        id="walk-of-nothing",
+    ),
+    pytest.param(
+        "create buf 300 allot "
+        ": main buf 300 walk 1 swap c! next  0 buf 300 walk c@ + next ;",
+        (300,),
+        id="walk-longer-than-a-byte-counter",
+    ),
+    pytest.param(
+        "create buf 4 allot "
+        ": main 1 2 3 buf 4 walk drop rot next ;",
+        (2, 3, 1),
+        id="walk-with-more-values-than-registers",
+    ),
 ]

@@ -3,16 +3,21 @@ import re
 from zf80.errors import CompileError
 from zf80.lexer import Token, tokenize
 from zf80.syntax import (
+    Data,
     Definition,
     Node,
     Number,
     Program,
     Signature,
     Times,
+    Walk,
     WordRef,
 )
 
-RESERVED = frozenset({":", ";", "(", ")", "--", "times", "next"})
+RESERVED = frozenset(
+    {":", ";", "(", ")", "--", "times", "walk", "next", "create", "allot"}
+)
+LOOPS = {"times": Times, "walk": Walk}
 BLOCK_CLOSERS = frozenset({";", "next"})
 
 DECIMAL = re.compile(r"-?[0-9]+")
@@ -33,6 +38,9 @@ class _Tokens:
     def next_is(self, word: str) -> bool:
         return bool(self) and self._tokens[self._index].word == word
 
+    def next_is_number(self) -> bool:
+        return bool(self) and _literal_value(self._tokens[self._index].text) is not None
+
     def take(self) -> Token:
         token = self._tokens[self._index]
         self._index += 1
@@ -47,9 +55,27 @@ class _Tokens:
 def parse(source: str) -> Program:
     tokens = _Tokens(tokenize(source))
     definitions = []
+    data = []
     while tokens:
-        definitions.append(_definition(tokens))
-    return Program(tuple(definitions))
+        if tokens.next_is("create"):
+            data.append(_data(tokens))
+        else:
+            definitions.append(_definition(tokens))
+    return Program(tuple(definitions), tuple(data))
+
+
+def _data(tokens: _Tokens) -> Data:
+    create = tokens.take()
+    name = tokens.take_or_raise(CompileError("CREATE needs a name", create))
+    _check_name(name)
+    size = 0
+    while tokens.next_is_number():
+        amount = tokens.take()
+        allot = tokens.take_or_raise(CompileError("expected ALLOT after a size", amount))
+        if allot.word != "allot":
+            raise CompileError("expected ALLOT after a size", allot)
+        size += _as_cell(_literal_value(amount.text), amount)
+    return Data(name.word, size, name)
 
 
 def _definition(tokens: _Tokens) -> Definition:
@@ -68,11 +94,15 @@ def _definition(tokens: _Tokens) -> Definition:
 
 def _definition_name(tokens: _Tokens, colon: Token) -> Token:
     name = tokens.take_or_raise(CompileError("definition needs a name", colon))
-    if _literal_value(name.text) is not None:
-        raise CompileError("a definition's name cannot be a number", name)
-    if name.word in RESERVED:
-        raise CompileError(f"a definition cannot be named '{name.text}'", name)
+    _check_name(name)
     return name
+
+
+def _check_name(name: Token) -> None:
+    if _literal_value(name.text) is not None:
+        raise CompileError("a name cannot be a number", name)
+    if name.word in RESERVED:
+        raise CompileError(f"'{name.text}' cannot be used as a name", name)
 
 
 def _signature(tokens: _Tokens) -> Signature:
@@ -110,7 +140,7 @@ def _body(tokens: _Tokens, closer: str, unclosed: CompileError) -> tuple[Node, .
 
 def _misplaced_closer(token: Token, unclosed: CompileError) -> CompileError:
     if token.word == "next":
-        return CompileError("'NEXT' without a matching 'TIMES'", token)
+        return CompileError("'NEXT' without a matching 'TIMES' or 'WALK'", token)
     return unclosed
 
 
@@ -123,9 +153,11 @@ def _skip_comment(tokens: _Tokens, opening: Token) -> None:
 def _node(token: Token, tokens: _Tokens) -> Node:
     if token.word == ":":
         raise CompileError("':' inside a definition; is a ';' missing?", token)
-    if token.word == "times":
-        unclosed = CompileError("'TIMES' is not closed with 'NEXT'", token)
-        return Times(_body(tokens, "next", unclosed), token)
+    if token.word in LOOPS:
+        unclosed = CompileError(
+            f"'{token.word.upper()}' is not closed with 'NEXT'", token
+        )
+        return LOOPS[token.word](_body(tokens, "next", unclosed), token)
     value = _literal_value(token.text)
     if value is None:
         return WordRef(token.word, token)

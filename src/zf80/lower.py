@@ -13,14 +13,18 @@ from zf80.ir import (
     Function,
     Instruction,
     Jump,
+    Load8,
     Module,
     Return,
+    Store8,
     Terminator,
+    Unary,
     Value,
 )
+from zf80.labels import data_label
 from zf80.lexer import Token
 from zf80.parser import parse
-from zf80.syntax import Definition, Node, Number, Program, Times, WordRef
+from zf80.syntax import Data, Definition, Node, Number, Program, Times, Walk, WordRef
 
 ENTRY = "main"
 LOOP_INDEX = "i"
@@ -32,14 +36,30 @@ STACK_WORDS = {
     "over": (2, lambda a, b: (a, b, a)),
     "rot": (3, lambda a, b, c: (b, c, a)),
 }
-BINARY_WORDS = {"+": "add", "-": "sub"}
+BINARY_WORDS = {"+": "add", "-": "sub", "and": "and", "or": "or", "xor": "xor"}
+UNARY_WORDS = {"rol8": "rol8"}
 
 
 def lower(program: Program) -> Module:
-    lowering = _Lowering(_by_name(_prelude().definitions + program.definitions))
+    definitions = _by_name(_prelude().definitions + program.definitions)
+    data = _data_sizes(program.data, definitions)
+    lowering = _Lowering(definitions, data)
     for definition in program.definitions:
         lowering.function(definition.name)
-    return Module(_reachable_from_entry(lowering))
+    return Module(_reachable_from_entry(lowering), data)
+
+
+def _data_sizes(
+    declarations: Iterable[Data], definitions: dict[str, Definition]
+) -> dict[str, int]:
+    sizes: dict[str, int] = {}
+    for declaration in declarations:
+        if declaration.name in sizes or declaration.name in definitions:
+            raise CompileError(
+                f"'{declaration.name}' is already defined", declaration.token
+            )
+        sizes[declaration.name] = declaration.size
+    return sizes
 
 
 @cache
@@ -84,13 +104,17 @@ def _plural(amount: int, noun: str) -> str:
 
 
 class _Lowering:
-    def __init__(self, definitions: dict[str, Definition]) -> None:
+    def __init__(self, definitions: dict[str, Definition], data: dict[str, int]) -> None:
         self._definitions = definitions
+        self._data = data
         self._functions: dict[str, Function] = {}
         self._in_progress: set[str] = set()
 
     def defines(self, name: str) -> bool:
         return name in self._definitions
+
+    def has_data(self, name: str) -> bool:
+        return name in self._data
 
     def function(self, name: str, caller: Token | None = None) -> Function:
         if name not in self._functions:
@@ -127,6 +151,7 @@ class _WordLowering:
         self._named_input_used = False
         self._stack: list[Value] = []
         self._loop_indices: list[Value] = []
+        self._loops_open = 0
         self._blocks: list[Block] = []
         self._open("entry", ())
 
@@ -185,6 +210,8 @@ class _WordLowering:
                     self._push(self._const(value))
                 case Times():
                     self._times(node)
+                case Walk():
+                    self._walk(node)
                 case WordRef():
                     self._word(node)
 
@@ -200,6 +227,18 @@ class _WordLowering:
             self._push(*shuffle(*self._pop(arity, token)))
         elif name in BINARY_WORDS:
             self._push(self._binary(BINARY_WORDS[name], *self._pop(2, token)))
+        elif name in UNARY_WORDS:
+            result = self._value()
+            self._emit(Unary(UNARY_WORDS[name], result, *self._pop(1, token)))
+            self._push(result)
+        elif name == "c@":
+            result = self._value()
+            self._emit(Load8(result, *self._pop(1, token)))
+            self._push(result)
+        elif name == "c!":
+            self._emit(Store8(*self._pop(2, token)))
+        elif self._lowering.has_data(name):
+            self._push(self._const(data_label(name)))
         elif self._lowering.defines(name):
             self._call(node)
         else:
@@ -239,14 +278,40 @@ class _WordLowering:
         index = self._binary("sub", counter, self._const(1))
         self._stack = list(carried)
         self._loop_indices.append(index)
-        self._lower_nodes(node.body)
+        self._loop_nodes(node, len(carried))
         self._loop_indices.pop()
-        drift = len(self._stack) - len(carried)
+        self._close(Jump(head, (index, *self._stack)))
+
+    def _walk(self, node: Walk) -> None:
+        start, iterations = self._pop(2, node.token)
+        number = next(self._loop_numbers)
+        head, body, after = (
+            f"walk{number}.{part}" for part in ("head", "body", "after")
+        )
+        counter, pointer = self._value(), self._value()
+        carried = tuple(self._value() for _ in self._stack)
+        self._close(Jump(head, (iterations, start, *self._stack)))
+        self._open(head, (counter, pointer, *carried))
+        self._close(BranchIfZero(counter, if_zero=after, otherwise=body))
+        self._open(body, ())
+        self._stack = [*carried, pointer]
+        self._loop_nodes(node, len(carried))
+        index = self._binary("sub", counter, self._const(1))
+        advanced = self._binary("add", pointer, self._const(1))
+        self._close(Jump(head, (index, advanced, *self._stack)))
+        self._open(after, ())
+        self._stack = list(carried)
+
+    def _loop_nodes(self, node: Times | Walk, expected_depth: int) -> None:
+        self._loops_open += 1
+        self._lower_nodes(node.body)
+        self._loops_open -= 1
+        drift = len(self._stack) - expected_depth
         if drift:
             raise CompileError(
-                f"TIMES body changes the stack depth by {drift}", node.token
+                f"{node.token.text.upper()} body changes the stack depth by {drift}",
+                node.token,
             )
-        self._close(Jump(head, (index, *self._stack)))
 
     def _pop(self, amount: int, token: Token) -> list[Value]:
         while len(self._stack) < amount:
@@ -257,8 +322,8 @@ class _WordLowering:
 
     def _implicit_input(self, token: Token) -> Value:
         underflow = f"stack underflow at '{token.text}'"
-        if self._loop_indices:
-            raise CompileError(f"{underflow} inside a TIMES loop", token)
+        if self._loops_open:
+            raise CompileError(f"{underflow} inside a loop", token)
         if self._definition.signature is not None:
             raise CompileError(underflow, token)
         value = self._value()
@@ -268,7 +333,7 @@ class _WordLowering:
     def _push(self, *values: Value) -> None:
         self._stack.extend(values)
 
-    def _const(self, value: int) -> Value:
+    def _const(self, value: int | str) -> Value:
         result = self._value()
         self._emit(Const(result, value))
         return result

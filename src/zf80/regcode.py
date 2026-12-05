@@ -8,8 +8,11 @@ from zf80.ir import (
     Const,
     Instruction,
     Jump,
+    Load8,
     Return,
+    Store8,
     Terminator,
+    Unary,
     Value,
 )
 from zf80.labels import block_label, result_slot, word_label
@@ -18,6 +21,8 @@ from zf80.regalloc import ACCUMULATOR, Allocation
 HIGH = {"HL": "H", "DE": "D", "BC": "B"}
 LOW = {"HL": "L", "DE": "E", "BC": "C"}
 STEP = {"add": "INC", "sub": "DEC"}
+BITWISE = {"and": "AND", "or": "OR", "xor": "XOR"}
+BYTE_MASK = 0xFF
 
 Move = tuple[str, str | int]
 
@@ -28,9 +33,7 @@ def register_code(allocation: Allocation) -> list[Item]:
 
 def parallel_moves(moves: list[Move]) -> list[Item]:
     pending = {
-        to: source
-        for to, source in moves
-        if isinstance(source, str) and to != source
+        to: source for to, source in moves if source in HIGH and to != source
     }
     items: list[Item] = []
     while pending:
@@ -40,7 +43,7 @@ def parallel_moves(moves: list[Move]) -> list[Item]:
         else:
             items += _rotation(pending)
     for to, source in moves:
-        if isinstance(source, int):
+        if source not in HIGH:
             items.append(instruction(f"LD {to},nn", source))
     return items
 
@@ -113,6 +116,41 @@ class _RegisterCode:
                 yield from self._add(item)
             case Binary(op="sub"):
                 yield from self._subtract(item)
+            case Binary():
+                yield from self._bitwise(item)
+            case Unary("rol8", result, operand):
+                yield instruction(f"LD A,{LOW[self._register(operand)]}")
+                yield instruction("RLCA")
+                yield from self._byte_from_a(result)
+            case Load8(result, address):
+                yield instruction(f"LD A,({self._register(address)})")
+                yield from self._byte_from_a(result)
+            case Store8(value, address):
+                yield self._low_byte_to_a(value)
+                yield instruction(f"LD ({self._register(address)}),A")
+
+    def _byte_from_a(self, result: Value) -> Iterator[Item]:
+        register = self._register(result)
+        yield instruction(f"LD {LOW[register]},A")
+        yield instruction(f"LD {HIGH[register]},n", 0)
+
+    def _low_byte_to_a(self, value: Value) -> Item:
+        immediates = self._allocation.immediates
+        if value in immediates:
+            return instruction("LD A,n", immediates[value] & BYTE_MASK)
+        return instruction(f"LD A,{LOW[self._register(value)]}")
+
+    def _bitwise(self, binary: Binary) -> Iterator[Item]:
+        left, to = self._register(binary.left), self._register(binary.result)
+        mnemonic = BITWISE[binary.op]
+        constant = self._allocation.immediates.get(binary.right)
+        for half, shift in ((LOW, 0), (HIGH, 8)):
+            yield instruction(f"LD A,{half[left]}")
+            if constant is None:
+                yield instruction(f"{mnemonic} {half[self._register(binary.right)]}")
+            else:
+                yield instruction(f"{mnemonic} n", constant >> shift & BYTE_MASK)
+            yield instruction(f"LD {half[to]},A")
 
     def _step(self, binary: Binary) -> Iterator[Item]:
         to, source = self._register(binary.result), self._register(binary.left)

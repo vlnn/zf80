@@ -6,6 +6,7 @@ from itertools import count
 from zf80.ir import (
     defined_values,
     operands,
+    results,
     reverse_postorder,
     successors,
     Binary,
@@ -15,24 +16,40 @@ from zf80.ir import (
     Const,
     Function,
     Instruction,
+    HasEffects,
     Jump,
+    Load8,
     Module,
     Return,
+    Store8,
     Terminator,
+    Unary,
     Value,
 )
+from zf80.labels import data_label
 from zf80.lower import ENTRY
 
 CELL_MODULUS = 0x10000
 LARGEST_ADDEND = 0x7FFF
+BITWISE = {"and": int.__and__, "or": int.__or__, "xor": int.__xor__}
 
 Rename = Callable[[Value], Value]
 Affine = tuple[Value | None, int]
 
 
 def optimize(module: Module) -> Module:
-    main = _Inliner(module).call_free(ENTRY)
-    return Module({ENTRY: _to_fixed_point(main)})
+    main = _to_fixed_point(_Inliner(module).call_free(ENTRY))
+    return Module({ENTRY: main}, _data_used(main, module.data))
+
+
+def _data_used(function: Function, data: dict[str, int]) -> dict[str, int]:
+    labels = {
+        i.value
+        for block in function.blocks
+        for i in block.instructions
+        if isinstance(i, Const)
+    }
+    return {name: size for name, size in data.items() if data_label(name) in labels}
 
 
 def _with_operands(item, rename: Rename):
@@ -41,6 +58,12 @@ def _with_operands(item, rename: Rename):
             return item
         case Binary(_, _, left, right):
             return replace(item, left=rename(left), right=rename(right))
+        case Unary(_, _, operand):
+            return replace(item, operand=rename(operand))
+        case Load8(_, address):
+            return replace(item, address=rename(address))
+        case Store8(value, address):
+            return replace(item, value=rename(value), address=rename(address))
         case Call(_, _, arguments) | Jump(_, arguments):
             return replace(item, arguments=tuple(map(rename, arguments)))
         case BranchIfZero(value):
@@ -51,8 +74,10 @@ def _with_operands(item, rename: Rename):
 
 def _with_results(instruction: Instruction, rename: Rename) -> Instruction:
     match instruction:
-        case Const(result) | Binary(_, result):
+        case Const(result) | Binary(_, result) | Unary(_, result) | Load8(result):
             return replace(instruction, result=rename(result))
+        case Store8():
+            return instruction
         case Call(_, results):
             return replace(instruction, results=tuple(map(rename, results)))
 
@@ -200,16 +225,20 @@ class _Simplifier:
 
     def _instruction(self, instruction: Instruction) -> list[Instruction]:
         match instruction:
-            case Const(result, value):
+            case Const(result, int(value)):
                 self._affine[result] = (None, value)
                 return [instruction]
             case Binary():
                 return self._binary(instruction)
-            case Call():
+            case _:
                 return [instruction]
 
     def _binary(self, binary: Binary) -> list[Instruction]:
         left, right = self._affine_of(binary.left), self._affine_of(binary.right)
+        if binary.op in BITWISE and left[0] is None and right[0] is None:
+            folded = BITWISE[binary.op](left[1], right[1])
+            self._affine[binary.result] = (None, folded)
+            return [Const(binary.result, folded)]
         combined = _combined(binary.op, left, right)
         if combined is None:
             return [binary]
@@ -300,7 +329,7 @@ def _without_dead_code(function: Function) -> Function:
             instructions=tuple(
                 i
                 for i in block.instructions
-                if isinstance(i, Call) or i.result in used
+                if isinstance(i, HasEffects) or used.intersection(results(i))
             ),
         )
         for block in function.blocks

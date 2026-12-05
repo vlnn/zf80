@@ -1,0 +1,6 @@
+create buf 256 allot
+
+: fill-buf ( -- )   1  buf 256 walk  over swap c!  dup 2* 2* + 3 + 255 and  next  drop ;
+: k_bytes ( -- x )  $5a  buf 256 walk  c@ xor rol8  next ;
+
+: main ( -- x )     fill-buf k_bytes ;

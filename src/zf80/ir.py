@@ -1,5 +1,5 @@
 from collections.abc import Iterator
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 
 @dataclass(frozen=True)
@@ -10,7 +10,7 @@ class Value:
 @dataclass(frozen=True)
 class Const:
     result: Value
-    value: int
+    value: int | str
 
 
 @dataclass(frozen=True)
@@ -28,7 +28,27 @@ class Call:
     arguments: tuple[Value, ...]
 
 
-Instruction = Const | Binary | Call
+@dataclass(frozen=True)
+class Unary:
+    op: str
+    result: Value
+    operand: Value
+
+
+@dataclass(frozen=True)
+class Load8:
+    result: Value
+    address: Value
+
+
+@dataclass(frozen=True)
+class Store8:
+    value: Value
+    address: Value
+
+
+Instruction = Const | Binary | Unary | Load8 | Store8 | Call
+HasEffects = Store8 | Call
 
 
 @dataclass(frozen=True)
@@ -71,6 +91,7 @@ class Function:
 @dataclass(frozen=True)
 class Module:
     functions: dict[str, Function]
+    data: dict[str, int] = field(default_factory=dict)
 
 
 def operands(item: Instruction | Terminator) -> tuple[Value, ...]:
@@ -79,6 +100,12 @@ def operands(item: Instruction | Terminator) -> tuple[Value, ...]:
             return ()
         case Binary(_, _, left, right):
             return (left, right)
+        case Unary(_, _, operand):
+            return (operand,)
+        case Load8(_, address):
+            return (address,)
+        case Store8(value, address):
+            return (value, address)
         case Call(_, _, arguments) | Jump(_, arguments):
             return arguments
         case BranchIfZero(value):
@@ -124,7 +151,9 @@ def reverse_postorder(function: Function) -> list[Block]:
 
 def results(instruction: Instruction) -> tuple[Value, ...]:
     match instruction:
-        case Const(result) | Binary(_, result):
+        case Const(result) | Binary(_, result) | Unary(_, result) | Load8(result):
             return (result,)
+        case Store8():
+            return ()
         case Call(_, results):
             return results

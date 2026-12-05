@@ -11,12 +11,17 @@ from zf80.ir import (
     Const,
     Function,
     Jump,
+    Load8,
     Module,
     Return,
+    Store8,
+    Unary,
     Value,
+    defined_values,
 )
 from zf80.labels import (
     ENTRY_LABEL,
+    data_label,
     START_LABEL,
     block_label,
     result_slot,
@@ -32,6 +37,9 @@ SLOT_SIZE = 2
 COMPUTE_HL_OP_DE = {
     "add": ("ADD HL,DE",),
     "sub": ("OR A", "SBC HL,DE"),
+    "and": ("LD A,L", "AND E", "LD L,A", "LD A,H", "AND D", "LD H,A"),
+    "or": ("LD A,L", "OR E", "LD L,A", "LD A,H", "OR D", "LD H,A"),
+    "xor": ("LD A,L", "XOR E", "LD L,A", "LD A,H", "XOR D", "LD H,A"),
 }
 
 
@@ -46,7 +54,13 @@ def generate(module: Module) -> list[Item]:
         else:
             code += register_code(allocation)
             slots += _result_slots(function)
-    return [*_startup(module.functions[ENTRY]), *code, *slots]
+    return [*_startup(module.functions[ENTRY]), *code, *slots, *_data(module)]
+
+
+def _data(module: Module) -> Iterator[Item]:
+    for name, size in module.data.items():
+        yield Label(data_label(name))
+        yield Space(size)
 
 
 def _startup(main: Function) -> Iterator[Item]:
@@ -69,7 +83,7 @@ def _code(function: Function, module: Module) -> Iterator[Item]:
 
 
 def _slots(function: Function) -> Iterator[Item]:
-    for value in _defined_values(function):
+    for value in defined_values(function):
         yield Label(value_slot(function.name, value))
         yield Space(SLOT_SIZE)
     yield from _result_slots(function)
@@ -79,18 +93,6 @@ def _result_slots(function: Function) -> Iterator[Item]:
     for index in range(function.result_count):
         yield Label(result_slot(function.name, index))
         yield Space(SLOT_SIZE)
-
-
-def _defined_values(function: Function) -> Iterator[Value]:
-    yield from function.params
-    for block in function.blocks:
-        yield from block.params
-        for item in block.instructions:
-            match item:
-                case Const(result) | Binary(_, result):
-                    yield result
-                case Call(_, results):
-                    yield from results
 
 
 class _FunctionCode:
@@ -107,9 +109,28 @@ class _FunctionCode:
                     yield self._store(result)
                 case Binary(op, result, left, right):
                     yield from self._binary(op, result, left, right)
+                case Unary("rol8", result, operand):
+                    yield self._load(operand)
+                    yield instruction("LD A,L")
+                    yield instruction("RLCA")
+                    yield from self._store_byte_in_a(result)
+                case Load8(result, address):
+                    yield self._load(address)
+                    yield instruction("LD A,(HL)")
+                    yield from self._store_byte_in_a(result)
+                case Store8(value, address):
+                    yield self._load(value)
+                    yield instruction("LD A,L")
+                    yield self._load(address)
+                    yield instruction("LD (HL),A")
                 case Call():
                     yield from self._call(item)
         yield from self._terminator(block)
+
+    def _store_byte_in_a(self, result: Value) -> Iterator[Item]:
+        yield instruction("LD L,A")
+        yield instruction("LD H,n", 0)
+        yield self._store(result)
 
     def _terminator(self, block: Block) -> Iterator[Item]:
         match block.terminator:

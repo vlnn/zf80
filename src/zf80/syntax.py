@@ -33,7 +33,20 @@ class Times:
     token: Token = _position()
 
 
-Node = Number | WordRef | Times
+@dataclass(frozen=True)
+class Walk:
+    body: tuple["Node", ...]
+    token: Token = _position()
+
+
+Node = Number | WordRef | Times | Walk
+
+
+@dataclass(frozen=True)
+class Data:
+    name: str
+    size: int
+    token: Token = _position()
 
 
 @dataclass(frozen=True)
@@ -47,3 +60,4 @@ class Definition:
 @dataclass(frozen=True)
 class Program:
     definitions: tuple[Definition, ...]
+    data: tuple[Data, ...] = ()

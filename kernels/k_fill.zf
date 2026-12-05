@@ -1,0 +1,6 @@
+create buf 256 allot
+
+: fill ( -- )       0  buf 256 walk  over swap c!  1+  next  drop ;
+: total ( -- sum )  0  buf 256 walk  c@ +  next ;
+
+: main ( -- sum )   fill total ;
