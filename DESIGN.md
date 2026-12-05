@@ -1102,10 +1102,80 @@ code, and it counts against the page's 16K when words are packed.
 - **Not built:** a page chosen at run time and moving data between pages,
   which stay proposed in 14.2.
 
+**After milestone 7: loops in rounds, and what a rewrite has to earn.**
+The fifteen kernels go from 1 291 363 to 1 220 257 T-states at `-O2`
+(0.990× to 0.935× of x80cc) and from 1 850 to 2 090 bytes.
+
+- **A counted loop runs in rounds.** x80cc's k_bytes tests its counter
+  once in four passes; zf80 tested it every pass, and that was the whole
+  gap. A loop with a known, even count now has its body twice between
+  tests, with a new counter for the rounds; the old counter goes when
+  nothing else reads it. Doubling a doubled loop gives four passes a
+  round, so no larger factor is offered and each doubling is weighed on
+  its own.
+- **A rewrite is weighed by what it saves per byte it adds.** The tuner
+  took any estimated gain at any size. It now takes a rewrite that is
+  faster and no longer first, and a longer one only if it saves the
+  level's T-states for each added byte: 32 at `-O2`, none at `-O3`. The
+  figure was read off the kernels:
+
+  | T-states per byte | Suite | Bytes |
+  |---|---|---|
+  | 0 | 0.925× | 3 964 |
+  | 16 | 0.928× | 2 508 |
+  | 32 | 0.935× | 2 090 |
+  | 64 | 0.947× | 1 949 |
+  | 128 | 0.956× | 1 825 |
+
+  At 128 the suite is both faster and smaller than it was before any of
+  this (0.990×, 1 850 bytes), because the same rule takes back unrolling
+  that had cost many bytes for little.
+- **The arm of an `IF` weighs half.** A block that a pass of its loop can
+  go round is estimated to run on every second pass. A loop inside a
+  loop is not such a block, though it may run no pass. Without this the
+  estimate saw 4 T-states to gain from writing out k_crc's inner loop,
+  where the run gains 5 000: the old tuner took it for those 4, and the
+  new rule at first refused it. k_sieve's estimate is still more than
+  twice its run, since its inner loop is entered on one pass in six.
+- **A step from a value in use stays a step.** `p 1 +` followed by
+  `1 +` was folded to `p 2 +`, which kept `p` alive beside `p 1 +` and
+  turned the copies of a stepped pointer into pointers of their own. The
+  fold now happens only when nothing else reads the link it skips.
+- **`U<`.** Unsigned less-than is an operation of its own, always
+  answered from the carry flag. It is the comparison addresses need.
+- **Compile time doubled.** The kernels build in 4.4 seconds, 2.2
+  before: every step of the tuner now also weighs the doubling of each
+  loop.
+
+| Kernel | Before | Now | Bytes before | Now |
+|---|---|---|---|---|
+| k_bytes | 1.26× | 0.94× | 37 | 76 |
+| k_memset | 1.08× | 0.65× | 62 | 106 |
+| k_columns | 1.12× | 0.95× | 124 | 176 |
+| k_calls | 1.09× | 0.97× | 80 | 90 |
+| k_crc | 1.00× | 0.96× | 198 | 145 |
+| k_fill | 0.84× | 0.59× | 31 | 73 |
+| k_sum | 0.80× | 0.60× | 8 | 25 |
+| k_long | 0.48× | 0.40× | 187 | 226 |
+| k_sieve | 1.18× | 1.14× | 106 | 156 |
+
+`-O3` is at 0.923× and 5 423 bytes, `-Os` at 1.083× and 1 465.
+
 ### What comes next
 
-**Where the par gate stands.** The suite is at 0.990× of x80cc at `-O2`
-and no kernel is over 1.26×. The tests enforce both conditions.
+**Where the par gate stands.** The suite is at 0.935× of x80cc at `-O2`
+and no kernel is over 1.14×. The tests enforce both conditions.
+
+0. **Addresses as immediates, and a bound on an address.** k_sieve's
+   inner loop keeps an index beside the pointer it steps, only to test
+   `index < 1024`. That is a third register pair, so the outer loop's
+   pointer and count are spilled: about 55 000 T-states, the largest
+   single item left. Testing the pointer against `flags + 1024` instead
+   needs three things. A constant that is a label plus an offset. The low
+   and high byte of such a constant as operands, so the test needs no
+   register. And a check when assembling that the data lies far enough
+   below the top of memory for the two tests to agree, with a rebuild
+   without the rewrite when it does not.
 
 1. **Scaled induction variables.** A value that is linear in a loop
    counter, such as `i 5 * base +`, becomes a stepped pointer. This takes
@@ -1123,10 +1193,9 @@ and no kernel is over 1.26×. The tests enforce both conditions.
 4. **Reading memory once.** Value numbering for sums, and reuse of a
    fetched cell or byte while no store can have changed it (k_sort's swap,
    k_columns' double `C@`).
-5. **Unrolling by a factor.** A long counted loop repeats its body a few
-   times per test of the counter (k_bytes, k_memset, k_sieve's fill).
-   Ranges can also bound a count that is not constant, and the arms of an
-   `IF` can be weighed as taken half the time.
+5. **More for loops in rounds.** An odd count, with the odd pass written
+   out before the rounds. A count that is not constant, with the rounds
+   followed by the passes left over.
 6. **What milestone 7 left.** A page chosen at run time (section 14.2).
    Racing a few global settings in the emulator for programs that
    terminate. Preferring uncontended pages. Sizing the stack's room from
