@@ -19,11 +19,15 @@ def test_an_empty_kernel_costs_nothing():
 @pytest.mark.parametrize(
     ("smaller", "larger"),
     [
-        pytest.param(": main 1 ;", ": main 1 2 + ;", id="more-work"),
         pytest.param(
             ": main 0 10 times 1+ next ;",
             ": main 0 20 times 1+ next ;",
             id="more-iterations",
+        ),
+        pytest.param(
+            ": main 0 10 times 1+ next ;",
+            ": main 0 10 times 5 times 1+ next next ;",
+            id="nested-loop",
         ),
     ],
 )
