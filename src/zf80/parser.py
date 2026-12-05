@@ -25,6 +25,7 @@ RESERVED = frozenset(
     }
 )
 CELL_SIZE = 2
+CONSTANT_EXPECTED = "expected CONSTANT after a number outside a definition"
 LOOPS = {"times": Times, "walk": Walk}
 BLOCK_CLOSERS = frozenset(
     {";", "next", "else", "then", "until", "again", "while", "repeat"}
@@ -131,10 +132,9 @@ def _constant(tokens: _Tokens, constants: dict[str, int]) -> Definition:
     one costs what the literal would."""
     number = tokens.take()
     value = _as_cell(_literal_value(number.text), number)
-    expected = CompileError("expected CONSTANT after a number outside a definition", number)
-    definer = tokens.take_or_raise(expected)
+    definer = tokens.take_or_raise(CompileError(CONSTANT_EXPECTED, number))
     if definer.word != "constant":
-        raise CompileError(expected.args[0], definer)
+        raise CompileError(CONSTANT_EXPECTED, definer)
     name = _name_after(tokens, definer)
     constants[name.word] = value
     signature = Signature((), (name.word,))

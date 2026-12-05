@@ -1,0 +1,294 @@
+# The zf80 language
+
+This is the language as the compiler accepts it today. What is planned but
+not built yet is listed at the end; the reasoning behind the language is in
+[DESIGN.md](DESIGN.md), section 4.
+
+Every example below is compiled and run by the test suite, and its last line
+says what `main` leaves. Every word the compiler knows appears in the word
+reference, and every error in the rejection list is quoted exactly; tests
+check both.
+
+## Coming from standard Forth
+
+- **The data stack exists only at compile time.** Every word has a fixed
+  stack effect and the compiler turns stack positions into registers.
+  Nothing can depend on a depth known only at run time.
+- **Nothing of the language runs on the Z80.** There is no interpreter, no
+  dictionary and no `IMMEDIATE`. The program is compiled whole on the host.
+- **Definition order does not matter.** The whole program is read first. A
+  word can use words defined later, and itself.
+- **`main` is the program.** It takes no inputs. Words it cannot reach are
+  dropped.
+- **Words are case-insensitive.** `DUP`, `Dup` and `dup` are one word.
+- **There is no return stack to play with.** `>R`, `R>` and `R@` do not
+  exist. Name a word's inputs in its signature and use the names.
+- **`n TIMES … NEXT` is the counted loop.** `I` counts down, from n−1 to 0.
+  There is no `J`.
+- **`addr n WALK … NEXT`** hands its body the address of each of n bytes
+  in turn, lowest first. The body must consume it.
+- **A flag is zero or not zero.** Comparisons leave −1 for true. `IF` takes
+  any non-zero value as true.
+- **Signed and unsigned are chosen by the word.** `<` compares signed.
+  `/MOD`, `/` and `MOD` are signed and truncate toward zero, as C does.
+  `U/MOD`, `U/` and `UMOD` are unsigned.
+- **A double is two cells,** low cell beneath high cell, as in standard
+  Forth.
+- **There are no runtime checks.** Division by zero returns something, and
+  nothing detects stack or bounds errors.
+
+## Program structure
+
+A program is a list of definitions, data and constants, in any order.
+
+```forth
+10 constant size
+create buf size allot
+
+: fill ( addr len val -- )     addr len walk  val swap c!  next ;
+: sum  ( addr len -- total )   0  addr len walk  c@ +  next ;
+
+: main ( -- total )            buf size 7 fill  buf size sum ;
+\ main leaves 70
+```
+
+- `\` starts a comment that runs to the end of the line. `( … )` is a
+  comment inside a body; right after a word's name it is the signature.
+- Literals are decimal (`-5`, `1000`), hexadecimal (`$FF`), binary
+  (`%1010`) or a character (`'A'`). A literal must fit 16 bits.
+- A cell is 16 bits and arithmetic wraps. A byte is read with `C@` and
+  written with `C!`.
+
+## Signatures and named inputs
+
+The stack comment after a word's name is its signature, and the compiler
+checks it.
+
+- The names before `--` are the inputs. They start on the stack, and each
+  name also pushes its value wherever it is written.
+- When the word ends, the top values are its results, as many as there are
+  names after `--`. Beneath them only the original inputs may remain,
+  untouched; they are discarded.
+- A word that never uses an input's name must consume all of its inputs
+  from the stack, as in classic Forth.
+- The names after `--` are documentation.
+- A signature is optional, except on a word that calls itself. Without one
+  the inputs are whatever the body takes from an empty stack.
+
+```forth
+: clamp ( v lo hi -- c )   v lo < if  lo exit  then  v hi > if  hi exit  then  v ;
+
+: main ( -- a b c )        5 0 9 clamp  -3 0 9 clamp  12 0 9 clamp ;
+\ main leaves 5 0 9
+```
+
+Small words cost nothing: every call is inlined unless the word calls
+itself. A word that calls itself keeps a real call, needs a signature, and
+can take and leave at most three values.
+
+```forth
+: fib ( n -- f )   dup 2 < if exit then  dup 1- fib  swap 2 - fib  + ;
+
+: main ( -- f )    10 fib ;
+\ main leaves 55
+```
+
+## Word reference
+
+### Stack
+
+| Word | Effect | |
+|---|---|---|
+| `DUP` | `( a -- a a )` | |
+| `DROP` | `( a -- )` | |
+| `SWAP` | `( a b -- b a )` | |
+| `OVER` | `( a b -- a b a )` | |
+| `ROT` | `( a b c -- b c a )` | |
+| `NIP` | `( a b -- b )` | |
+| `TUCK` | `( a b -- b a b )` | |
+| `2DUP` | `( a b -- a b a b )` | |
+| `2DROP` | `( a b -- )` | |
+| `2SWAP` | `( a b c d -- c d a b )` | |
+| `2OVER` | `( a b c d -- a b c d a b )` | |
+
+Stack words generate no code. They only say which value is meant.
+
+### Arithmetic and logic
+
+| Word | Effect | |
+|---|---|---|
+| `+` `-` | `( a b -- c )` | wraps at 16 bits |
+| `*` | `( a b -- c )` | low 16 bits of the product |
+| `1+` `1-` | `( n -- n )` | |
+| `2*` | `( n -- n )` | |
+| `U2/` | `( u -- u )` | shifts right, zero from the left |
+| `NEGATE` | `( n -- n )` | |
+| `ABS` | `( n -- u )` | |
+| `AND` `OR` `XOR` | `( a b -- c )` | bit by bit |
+| `ROL8` | `( b -- b )` | rotates the low byte left by one; result is a byte |
+| `U/MOD` | `( a b -- remainder quotient )` | unsigned |
+| `U/` | `( a b -- quotient )` | unsigned |
+| `UMOD` | `( a b -- remainder )` | unsigned |
+| `/MOD` | `( a b -- remainder quotient )` | signed, truncates toward zero |
+| `/` | `( a b -- quotient )` | signed |
+| `MOD` | `( a b -- remainder )` | signed, takes the dividend's sign |
+
+```forth
+: gcd ( a b -- g )   begin  dup while  tuck umod  repeat  drop ;
+
+: main ( -- g r q )  1071 462 gcd  -7 2 /mod ;
+\ main leaves 21 -1 -3
+```
+
+How multiplication and division compile:
+
+- Constants fold at compile time.
+- A constant multiplier becomes shifts and adds. A power of two as divisor
+  becomes a shift, or a mask for the remainder.
+- Everything else calls a routine that is part of the program only if
+  something calls it. The compiler picks the fastest routine the possible
+  values allow: bytes multiply and divide in 8 steps instead of 16, and a
+  divisor known to be at most 128 skips an overflow test. A value is known
+  to be small when it comes from `C@`, a mask, a constant, a loop count or
+  arithmetic on such values.
+
+### Comparison
+
+| Word | Effect | |
+|---|---|---|
+| `=` | `( a b -- flag )` | |
+| `<` `>` | `( a b -- flag )` | signed |
+| `0=` | `( n -- flag )` | |
+
+### Memory
+
+| Word | Effect | |
+|---|---|---|
+| `@` | `( addr -- n )` | reads a cell, low byte first |
+| `!` | `( n addr -- )` | writes a cell |
+| `C@` | `( addr -- b )` | reads a byte |
+| `C!` | `( b addr -- )` | writes the low byte of b |
+
+```forth
+create pair 2 allot
+
+: main ( -- cell low high )   $1234 pair !  pair @  pair c@  pair 1+ c@ ;
+\ main leaves 4660 52 18
+```
+
+### Doubles
+
+A double is 32 bits in two cells, the low cell beneath the high one.
+
+| Word | Effect | |
+|---|---|---|
+| `UM*` | `( a b -- lo hi )` | unsigned 16 × 16 → 32 |
+| `D+` | `( lo hi lo hi -- lo hi )` | |
+| `D-` | `( lo hi lo hi -- lo hi )` | |
+| `D2*` | `( lo hi -- lo hi )` | |
+| `D=` | `( lo hi lo hi -- flag )` | |
+
+```forth
+: main ( -- lo hi lo hi )   300 300 um*  0 0  100 times  1000 0 d+  next ;
+\ main leaves 24464 1 34464 1
+```
+
+Where the compiler can show that a product fits one cell, `UM*` costs what
+`*` costs and its high cell is the constant 0.
+
+### Control flow
+
+| Words | |
+|---|---|
+| `IF` … `THEN` | takes a flag; runs the body when it is not zero |
+| `IF` … `ELSE` … `THEN` | both sides must leave the same stack depth |
+| `EXIT` | leaves the word; the stack must hold what the word's end would |
+| n `TIMES` … `NEXT` | runs the body n times; n = 0 runs it not at all |
+| `I` | the innermost `TIMES` count, from n−1 down to 0 |
+| addr n `WALK` … `NEXT` | runs the body with the address of each of n bytes |
+| `BEGIN` … flag `UNTIL` | repeats until the flag is not zero |
+| `BEGIN` … flag `WHILE` … `REPEAT` | leaves when the flag is zero |
+| `BEGIN` … `AGAIN` | repeats until an `EXIT` |
+
+A loop body must leave the stack as deep as it found it. Values the body
+changes are carried round the loop.
+
+```forth
+: powers ( -- n )   1  begin  2*  dup 1000 >  until ;
+: total ( -- n )    0  5 times  i +  next ;
+
+: main ( -- n n )   powers total ;
+\ main leaves 1024 10
+```
+
+### Defining
+
+| Words | |
+|---|---|
+| `:` name `(` inputs `--` results `)` … `;` | defines a word; the signature is optional |
+| n `CONSTANT` name | a word that leaves n, at the cost of a literal |
+| `VARIABLE` name | one cell of zeroed data; the name leaves its address |
+| `CREATE` name | data; the name leaves its address |
+| n `ALLOT` | after `CREATE`: n zero bytes |
+| n `C,` | after `CREATE`: one byte |
+| n `,` | after `CREATE`: one cell |
+| `Z" text"` | after `CREATE`: the characters and a zero byte |
+
+After `CREATE`, a number can also be a constant defined earlier in the
+file.
+
+```forth
+3 constant entries
+create table  10 c,  20 c,  30 c,
+create text   z" abc"
+variable count
+
+: last ( -- b )           table entries 1- + c@ ;
+
+: main ( -- b c n )       last  text c@  5 count !  count @ ;
+\ main leaves 30 97 5
+```
+
+## What `main` returns
+
+`main` may leave values. The compiled program stores them in memory and
+returns the top one in HL to whoever called the image, which is how the
+benchmark kernels report their checksums.
+
+## What the compiler rejects
+
+| Source | Message |
+|---|---|
+| `: helper 1 ;` | program has no 'main' word |
+| `: main dup ;` | 'main' cannot take inputs |
+| `: main foo ;` | unknown word 'foo' |
+| `: x 1 ; : x 2 ; : main x ;` | 'x' is already defined |
+| `: main 1 2 +` | definition of 'main' is not closed with ';' |
+| `: main 70000 ;` | 70000 does not fit in 16 bits |
+| `5 dup` | expected CONSTANT after a number outside a definition |
+| `: main 1 if 2 then ;` | IF and ELSE leave different stack depths |
+| `: main 3 times 1 next ;` | TIMES body changes the stack depth by 1 |
+| `: main 3 times + next ;` | stack underflow at '+' inside a loop or IF |
+| `: main i ;` | 'I' outside a TIMES loop |
+| `: main 5 exit 6 ;` | EXIT in 'main' leaves a different number of values than its end |
+| `: f 1 f ; : main f ;` | recursive word 'f' needs a signature |
+| `: f ( a a -- b ) a ; : main 1 2 f ;` | input name 'a' is used twice |
+| `: f ( a b -- c ) 1 ; : main 1 2 f ;` | 'f' does not consume all of its inputs |
+| `: f ( a b -- c ) 1 2 ; : main 1 2 f ;` | 'f' leaves 3 values beneath its results |
+| `: f ( a b c d -- e ) a 1 < if b exit then a 1- b c d f ; : main 1 2 3 4 f ;` | 'f' is recursive and needs more than three register pairs at once, which is not supported yet |
+
+Every message comes with the line and column of the word that caused it.
+
+## Planned, not built yet
+
+These are in the design and are not accepted today:
+
+- `?IF`, `DO … LOOP`, `+LOOP`, `LEAVE`, and a `WALK` that steps by more
+  than one byte.
+- `U<`, `D<`, `D2/`, and port access with `P@` and `P!`.
+- Naming values inside a body with `{ a b }` and rebinding with `TO`.
+- Byte tags in signatures, such as `( len:b -- )`.
+- `CODE` words, `VECTOR` and `IS`, dispatch tables.
+- `MODULE`, `INCLUDE`, and attributes such as `INLINE` and `BANK`.
+- Text output.
+- Expressions outside definitions, other than a literal before `CONSTANT`.
