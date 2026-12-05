@@ -2,6 +2,8 @@ from dataclasses import replace
 
 import pytest
 
+from plain_loops import ONE_BODY_PER_TEST
+
 from zf80.bench import kernel_cost
 from zf80.instructions import Instruction, Label
 from zf80.labels import block_label
@@ -117,12 +119,33 @@ def test_weighted_ticks_counts_a_loop_as_often_as_it_is_known_to_run():
             {1, 8, 40},
             id="known-inside-unknown",
         ),
+        pytest.param(
+            "create b 1 allot : main b c@ 100 times dup 5 < if 7 xor then rol8 next ;",
+            {1, 100, 50},
+            id="an-arm-of-an-if-runs-every-second-pass",
+        ),
+        pytest.param(
+            "create b 1 allot : main b c@ 100 times dup 5 < if 7 xor else 9 + then rol8 next ;",
+            {1, 100, 50},
+            id="both-arms-of-an-if-else",
+        ),
+        pytest.param(
+            "create b 1 allot : main b c@ 100 times dup 5 < if 6 times rol8 next then 3 + next ;",
+            {1, 100, 50, 300},
+            id="a-loop-in-an-arm-is-entered-every-second-pass",
+        ),
+        pytest.param(
+            "create b 1 allot : main b c@ 10 times dup 5 < if dup 9 < if 7 xor then 1+ then rol8 next ;",
+            {1, 10, 5},
+            id="an-arm-inside-an-arm-is-not-halved-twice",
+        ),
     ],
 )
 def test_block_weights_multiply_the_pass_counts_of_the_loops_round_a_block(source, expected):
     assert set(block_weights(main_of(source)).values()) == expected, (
         "a block should weigh the product of its loops' pass counts, eight "
-        "standing in for a count that is not known"
+        "standing in for a count that is not known, and half of that where "
+        "a pass can go round it"
     )
 
 
@@ -142,7 +165,7 @@ def test_weighted_ticks_of_a_known_count_loop_is_close_to_what_the_run_takes(pas
     source = f"create b 1 allot : main b c@ {passes} times rol8 next ;"
     main = main_of(source)
     estimate = weighted_ticks(placed(replace(main, passes=block_weights(main))))
-    measured = kernel_cost(source).ticks
+    measured = kernel_cost(source, ONE_BODY_PER_TEST).ticks
 
     assert abs(estimate - measured) <= measured // 50, (
         "the estimate for a loop whose count is known should be within 2% of the "

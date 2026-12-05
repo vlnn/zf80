@@ -5,7 +5,7 @@ for the Z80. The design is in [DESIGN.md](DESIGN.md).
 
 The language as the compiler accepts it today is described in
 [LANGUAGE.md](LANGUAGE.md). Section 11 of the design tracks progress: all
-fifteen benchmark kernels are ported, and together they cost 0.990 times
+fifteen benchmark kernels are ported, and together they cost 0.935 times
 what x80cc's builds cost.
 
 ## Usage
@@ -21,7 +21,7 @@ writes `kernels/k_sum.z80`, a 48K ZX Spectrum snapshot.
 | `-o FILE` | the snapshot to write; a name ending in `.sna` chooses that format |
 | `--format {z80,sna}` | the snapshot format, whatever the file is called |
 | `--machine {48k,128k,scorpion}` | the machine to build for; on the last two, words can live in RAM pages |
-| `-Os`, `-O2`, `-O3` | small code, the default, speed at any size |
+| `-Os`, `-O2`, `-O3` | small code; the default, which buys speed at 32 T-states saved per byte; speed at any size |
 | `--org ADDRESS` | where the image starts (default 0x8000) |
 | `--map FILE` | write the address of every symbol, with its page if it is in one |
 | `--profile` | run the program and print calls and T-states per word |

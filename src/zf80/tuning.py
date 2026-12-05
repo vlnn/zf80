@@ -1,6 +1,6 @@
 """Keeps a rewrite only when the code generated for it is estimated to run faster."""
 
-from collections.abc import Iterator, Mapping
+from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import replace
 from math import inf
 
@@ -10,8 +10,8 @@ from zf80.labels import block_label
 from zf80.levels import DEFAULT, Level
 from zf80.lower import ENTRY
 from zf80.optimize import tidied
-from zf80.placement import block_weights, placed, weighted_ticks
-from zf80.unrolling import unrollable, unrolled
+from zf80.placement import Estimate, block_weights, estimate, placed
+from zf80.unrolling import repeatable, repeated, unrollable, unrolled
 
 
 def tuned(
@@ -39,19 +39,49 @@ def _weighed(function: Function, measured: Mapping[str, int] | None) -> Function
 def estimated_ticks(
     function: Function, is_entry: bool = True, level: Level = DEFAULT
 ) -> float:
+    return _estimated(function, is_entry, level).ticks
+
+
+def _estimated(function: Function, is_entry: bool, level: Level) -> Estimate:
     allocation = placed(function, is_entry, level)
-    return inf if allocation is None else weighted_ticks(allocation, level)
+    return Estimate(inf, 0) if allocation is None else estimate(allocation, level)
 
 
 def _tuned(function: Function, is_entry: bool, level: Level) -> Function:
-    best, lowest = function, estimated_ticks(function, is_entry, level)
+    best, cost = function, _estimated(function, is_entry, level)
     while True:
-        rewrites = _rewrites(best, level.unroll_limit)
-        costs = [(estimated_ticks(v, is_entry, level), v) for v in rewrites]
-        ticks, rewrite = min(costs, key=lambda cost: cost[0], default=(inf, best))
-        if ticks >= lowest:
+        costs = [
+            (_estimated(rewrite, is_entry, level), rewrite)
+            for rewrite in _rewrites(best, level.unroll_limit)
+        ]
+        choice = worth_most(cost, [found for found, _ in costs], level.ticks_per_byte)
+        if choice is None:
             return best
-        best, lowest = rewrite, ticks
+        cost, best = costs[choice]
+
+
+def worth_most(now: Estimate, rewrites: Sequence[Estimate], ticks_per_byte: int) -> int | None:
+    """Which rewrite to take: one that is faster without being longer, the
+    fastest such; else the one that saves most T-states per byte it adds,
+    if that is at least `ticks_per_byte`. None when no rewrite qualifies."""
+
+    def saved(rewrite: Estimate) -> float:
+        return now.ticks - rewrite.ticks
+
+    def grown(rewrite: Estimate) -> int:
+        return rewrite.size - now.size
+
+    def rate(index: int) -> tuple[float, float]:
+        rewrite = rewrites[index]
+        per_byte = saved(rewrite) / grown(rewrite) if grown(rewrite) > 0 else inf
+        return per_byte, saved(rewrite)
+
+    worthwhile = [
+        index
+        for index, rewrite in enumerate(rewrites)
+        if saved(rewrite) > 0 and saved(rewrite) >= ticks_per_byte * grown(rewrite)
+    ]
+    return max(worthwhile, key=rate, default=None)
 
 
 def _rewrites(function: Function, unroll_limit: int) -> Iterator[Function]:
@@ -61,3 +91,5 @@ def _rewrites(function: Function, unroll_limit: int) -> Iterator[Function]:
     yield from map(tidied, exit_replacements(function))
     for counted in unrollable(function, unroll_limit):
         yield tidied(unrolled(function, counted))
+    for wanted in repeatable(function, unroll_limit):
+        yield tidied(repeated(function, wanted))

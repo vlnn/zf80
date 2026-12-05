@@ -4,44 +4,44 @@
     "size": 103
   },
   "k_bytes": {
-    "ticks": 23861,
-    "size": 37
+    "ticks": 17717,
+    "size": 76
   },
   "k_calls": {
-    "ticks": 26774,
-    "size": 80
+    "ticks": 23783,
+    "size": 90
   },
   "k_columns": {
-    "ticks": 170039,
-    "size": 124
+    "ticks": 144188,
+    "size": 176
   },
   "k_crc": {
-    "ticks": 33935,
-    "size": 198
+    "ticks": 32853,
+    "size": 145
   },
   "k_fib": {
     "ticks": 214031,
     "size": 37
   },
   "k_fill": {
-    "ticks": 20013,
-    "size": 31
+    "ticks": 14189,
+    "size": 73
   },
   "k_long": {
-    "ticks": 25610,
-    "size": 187
+    "ticks": 21510,
+    "size": 226
   },
   "k_memset": {
-    "ticks": 42158,
-    "size": 62
+    "ticks": 25478,
+    "size": 106
   },
   "k_muldiv": {
     "ticks": 134921,
     "size": 307
   },
   "k_sieve": {
-    "ticks": 261794,
-    "size": 106
+    "ticks": 254603,
+    "size": 156
   },
   "k_sort": {
     "ticks": 156622,
@@ -56,7 +56,7 @@
     "size": 171
   },
   "k_sum": {
-    "ticks": 5010,
-    "size": 8
+    "ticks": 3767,
+    "size": 25
   }
 }

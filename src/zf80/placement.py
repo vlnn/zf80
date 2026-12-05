@@ -1,12 +1,13 @@
 """Chooses how a word's values are placed by what its code is estimated to cost."""
 
+from dataclasses import dataclass
 from functools import lru_cache
 
-from zf80.instructions import Instruction, Label
+from zf80.instructions import Instruction, Label, size_of
 from zf80.ir import Function, Load16, Store16
 from zf80.labels import PASSES_PER_ARRIVAL, block_label, is_seldom
 from zf80.levels import DEFAULT, Level
-from zf80.loops import natural_loops
+from zf80.loops import Loop, dominators, natural_loops
 from zf80.regalloc import LOOP_WEIGHT, Allocation, allocate
 from zf80.regcode import register_code
 from zf80.unrolling import known_passes
@@ -49,21 +50,38 @@ def _reaches_cells(function: Function) -> bool:
     )
 
 
+SHARE_OF_AN_ARM = 2
+
+
+@dataclass(frozen=True)
+class Estimate:
+    """What a word's generated code is estimated to cost."""
+
+    ticks: float
+    size: int
+
+
 def weighted_ticks(allocation: Allocation, level: Level = DEFAULT) -> int:
     """T-states of the generated code, each block counted as often as its
     loops are estimated to run it."""
+    return estimate(allocation, level).ticks
+
+
+def estimate(allocation: Allocation, level: Level = DEFAULT) -> Estimate:
+    """The weighted T-states of the generated code and its bytes."""
     function = allocation.function
     weights = {
         block_label(function.name, block): weight
         for block, weight in (function.passes or block_weights(function)).items()
     }
+    code = register_code(allocation, level)
     weight, total = 1, 0
-    for item in register_code(allocation, level):
+    for item in code:
         if isinstance(item, Label):
             weight = _weight_from(item.name, weights, weight)
         elif isinstance(item, Instruction):
             total += item.opcode.ticks * weight
-    return total
+    return Estimate(total, size_of(code))
 
 
 def _weight_from(label: str, weights: dict[str, int], so_far: int) -> int:
@@ -76,10 +94,28 @@ def _weight_from(label: str, weights: dict[str, int], so_far: int) -> int:
 
 def block_weights(function: Function) -> dict[str, int]:
     """How often each block runs for one run of the word: the product of its
-    loops' pass counts, where a count that is not known is taken to be eight."""
+    loops' pass counts, where a count that is not known is taken to be eight.
+    A block that a pass of its loop can go round, such as the arm of an IF,
+    is taken to run on every second pass."""
     weights = {block.name: 1 for block in function.blocks}
-    for loop in natural_loops(function):
+    dominated_by = dominators(function)
+    loops = natural_loops(function)
+    for loop in loops:
         passes = known_passes(function, loop) or LOOP_WEIGHT
         for block in loop.blocks:
-            weights[block] *= passes
+            reached = _reached_as(block, loop, loops)
+            on_every_pass = all(reached in dominated_by[latch] for latch in loop.latches)
+            weights[block] *= passes if on_every_pass else max(1, passes // SHARE_OF_AN_ARM)
     return weights
+
+
+def _reached_as(block: str, loop: Loop, loops: list[Loop]) -> str:
+    """The block a pass of `loop` has to come through to run `block`: the
+    header of the widest loop inside `loop` that holds it, or the block
+    itself. A loop inside may run no pass at all without being an arm."""
+    inside = [
+        other
+        for other in loops
+        if block in other.blocks and other.blocks < loop.blocks
+    ]
+    return max(inside, key=lambda other: len(other.blocks)).header if inside else block

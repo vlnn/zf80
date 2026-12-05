@@ -30,7 +30,8 @@ check both.
   in turn, lowest first. The body must consume it.
 - **A flag is zero or not zero.** Comparisons leave −1 for true. `IF` takes
   any non-zero value as true.
-- **Signed and unsigned are chosen by the word.** `<` compares signed.
+- **Signed and unsigned are chosen by the word.** `<` compares signed and
+  `U<` unsigned.
   `/MOD`, `/` and `MOD` are signed and truncate toward zero, as C does.
   `U/MOD`, `U/` and `UMOD` are unsigned.
 - **A double is two cells,** low cell beneath high cell, as in standard
@@ -159,6 +160,7 @@ How multiplication and division compile:
 |---|---|---|
 | `=` | `( a b -- flag )` | |
 | `<` `>` | `( a b -- flag )` | signed |
+| `U<` | `( a b -- flag )` | unsigned; the one to use on addresses |
 | `0=` | `( n -- flag )` | |
 
 ### Memory
@@ -454,7 +456,7 @@ These are in the design and are not accepted today:
 
 - `?IF`, `DO … LOOP`, `+LOOP`, `LEAVE`, and a `WALK` that steps by more
   than one byte.
-- `U<`, `D<`, `D2/`, and port access with `P@` and `P!`.
+- `D<`, `D2/`, and port access with `P@` and `P!`.
 - Naming values inside a body with `{ a b }` and rebinding with `TO`.
 - Byte tags in signatures, such as `( len:b -- )`.
 - `CODE` words and dispatch tables.

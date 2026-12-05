@@ -17,6 +17,8 @@ class Level:
     its passes are written out one after another.
     `compact_routines`: runtime routines loop over their bits instead of
     spelling out each step.
+    `ticks_per_byte`: T-states a rewrite that makes a word longer has to
+    save, by the estimate, for each byte it adds.
     """
 
     name: str
@@ -24,6 +26,7 @@ class Level:
     copied_test_limit: int
     unroll_limit: int
     compact_routines: bool
+    ticks_per_byte: int
 
 
 SMALL = Level(
@@ -32,6 +35,7 @@ SMALL = Level(
     copied_test_limit=0,
     unroll_limit=0,
     compact_routines=True,
+    ticks_per_byte=0,
 )
 DEFAULT = Level(
     "2",
@@ -39,6 +43,7 @@ DEFAULT = Level(
     copied_test_limit=4,
     unroll_limit=128,
     compact_routines=False,
+    ticks_per_byte=32,
 )
 FAST = Level(
     "3",
@@ -46,5 +51,6 @@ FAST = Level(
     copied_test_limit=4,
     unroll_limit=256,
     compact_routines=False,
+    ticks_per_byte=0,
 )
 LEVELS = {level.name: level for level in (SMALL, DEFAULT, FAST)}

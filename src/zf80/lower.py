@@ -66,6 +66,7 @@ BINARY_WORDS = {
     "or": "or",
     "xor": "xor",
     "<": "lt",
+    "u<": "ult",
     "=": "eq",
     "*": "mul",
 }
