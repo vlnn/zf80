@@ -74,12 +74,14 @@ def optimize(module: Module, level: Level = DEFAULT) -> Module:
     A word stays a call when it calls itself, when it is placed in a RAM
     page, when it is to be placed in one, or when the level finds it too
     large to copy to each of several call sites. One of the last two kinds
-    that then cannot be given registers is inlined after all.
+    that then cannot be given registers is inlined after all. A word in a
+    page is still inlined into the words of the same page.
     """
-    kept = _recursive(module) | set(module.banks)
+    recursive = _recursive(module)
+    kept = recursive | set(module.banks)
     called = (_worth_calling(module, level.inline_limit) | set(module.floating)) - kept
     while True:
-        functions = _optimized(module, kept | called)
+        functions = _optimized(module, kept | called, recursive | called)
         unplaced = {
             name
             for name in called.intersection(functions)
@@ -94,6 +96,7 @@ def optimize(module: Module, level: Level = DEFAULT) -> Module:
                     name: page for name, page in module.data_pages.items() if name in data
                 },
                 vectors=vectors_used(functions.values(), module.vectors),
+                banks={name: page for name, page in module.banks.items() if name in functions},
                 floating=tuple(
                     name
                     for name in module.floating
@@ -103,8 +106,10 @@ def optimize(module: Module, level: Level = DEFAULT) -> Module:
         called -= unplaced
 
 
-def _optimized(module: Module, kept: frozenset[str]) -> dict[str, Function]:
-    inliner = _Inliner(module, kept)
+def _optimized(
+    module: Module, kept: frozenset[str], kept_everywhere: frozenset[str]
+) -> dict[str, Function]:
+    inliner = _Inliner(module, kept, kept_everywhere)
     functions: dict[str, Function] = {}
     pending = [ENTRY]
     while pending:
@@ -178,19 +183,35 @@ def _data_used(
 
 
 class _Inliner:
-    def __init__(self, module: Module, recursive: frozenset[str]) -> None:
+    """`kept` are the words that stay calls; those not in `kept_everywhere`
+    stay calls only because they are in a RAM page."""
+
+    def __init__(
+        self, module: Module, kept: frozenset[str], kept_everywhere: frozenset[str]
+    ) -> None:
         self._module = module
-        self._recursive = recursive
+        self._kept = kept
+        self._kept_everywhere = kept_everywhere
         self._done: dict[str, Function] = {}
 
     def inlined(self, name: str) -> Function:
         if name not in self._done:
             function = self._module.functions[name]
-            kept = self._recursive | set(self._module.vectors)
+            kept = (self._kept - self._in_the_page_of(name)) | set(self._module.vectors)
             while (site := _first_call(function, kept)) is not None:
                 function = _inlined(function, site, self.inlined(site[2].callee))
             self._done[name] = function
         return self._done[name]
+
+    def _in_the_page_of(self, name: str) -> frozenset[str]:
+        """The words `name` can have written into it though they are in a
+        page: those of its own page, which is in the window while it runs."""
+        banks = self._module.banks
+        home = banks.get(name)
+        if home is None:
+            return frozenset()
+        neighbours = {word for word, page in banks.items() if page == home}
+        return frozenset(neighbours) - self._kept_everywhere
 
 
 CallSite = tuple[int, int, Call]
