@@ -32,28 +32,28 @@
     "size": 226
   },
   "k_memset": {
-    "ticks": 25478,
-    "size": 106
+    "ticks": 25457,
+    "size": 102
   },
   "k_muldiv": {
     "ticks": 134921,
     "size": 307
   },
   "k_sieve": {
-    "ticks": 254603,
-    "size": 156
+    "ticks": 254582,
+    "size": 152
   },
   "k_sort": {
-    "ticks": 156622,
-    "size": 262
+    "ticks": 156560,
+    "size": 250
   },
   "k_string": {
     "ticks": 75081,
     "size": 137
   },
   "k_struct": {
-    "ticks": 8451,
-    "size": 171
+    "ticks": 8393,
+    "size": 159
   },
   "k_sum": {
     "ticks": 3767,

@@ -17,6 +17,7 @@ from zf80.ir import (
 )
 from runtime_models import EXPECTED as ROUTINES
 
+from zf80.addresses import Offset
 from zf80.labels import data_label, vector_label, word_named_by
 
 CELL_MASK = 0xFFFF
@@ -86,6 +87,8 @@ def _run(machine: _Machine, name: str, arguments: tuple[int, ...]) -> tuple[int,
 def _execute(machine: _Machine, block: Block, environment: Environment) -> None:
     for instruction in block.instructions:
         match instruction:
+            case Const(result, Offset(label, by)):
+                environment[result] = (machine.addresses[label] + by) & CELL_MASK
             case Const(result, value):
                 environment[result] = machine.addresses.get(value, value)
             case Binary(op, result, left, right):

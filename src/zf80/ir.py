@@ -1,5 +1,7 @@
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field, replace
+
+from zf80.addresses import Offset
 from itertools import count
 
 
@@ -10,8 +12,11 @@ class Value:
 
 @dataclass(frozen=True)
 class Const:
+    """A number, or an address the assembler works out: a label, or a
+    label moved by an offset."""
+
     result: Value
-    value: int | str
+    value: int | str | Offset
 
 
 @dataclass(frozen=True)

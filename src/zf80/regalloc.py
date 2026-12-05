@@ -11,6 +11,7 @@ from dataclasses import dataclass, field, replace
 from heapq import heapify, heappop, heappush
 from itertools import count
 
+from zf80.addresses import is_place
 from zf80.ir import (
     Binary,
     Block,
@@ -499,7 +500,7 @@ def _single_register_values(
             wide.update(
                 param
                 for argument, param in passed
-                if isinstance(immediates.get(argument), str)
+                if is_place(immediates.get(argument))
             )
         for item in block.instructions:
             if not uses.defined_narrowly(item):
