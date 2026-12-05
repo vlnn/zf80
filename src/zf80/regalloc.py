@@ -4,7 +4,7 @@ There is no spilling yet: a function whose values do not fit three pairs is
 reported as unallocatable and the caller falls back to static slots.
 """
 
-from collections import defaultdict
+from collections import Counter, defaultdict
 from dataclasses import dataclass, replace
 from itertools import count
 
@@ -35,6 +35,7 @@ class Allocation:
     function: Function
     registers: dict[Value, str]
     immediates: dict[Value, int]
+    byte_steps: frozenset[Value] = frozenset()
 
     def steps_in_place(self, binary: Binary) -> bool:
         return steps_in_place(binary, self.immediates)
@@ -51,9 +52,83 @@ def allocate(function: Function) -> Allocation | None:
     if any(isinstance(i, Call) for b in function.blocks for i in b.instructions):
         return None
     legal, immediates = _legalised(function)
+    byte_steps = byte_counter_steps(legal, immediates)
+    legal = _with_steps_last(legal, byte_steps)
     constraints = _Constraints(legal, immediates)
     registers = _coloured(constraints)
-    return None if registers is None else Allocation(legal, registers, immediates)
+    if registers is None:
+        return None
+    return Allocation(legal, registers, immediates, byte_steps)
+
+
+def byte_counter_steps(
+    function: Function, immediates: dict[Value, int]
+) -> frozenset[Value]:
+    """Finds loop-counter decrements that an 8-bit DEC can do, zero flag included.
+
+    A counter starting at a constant up to 255 keeps a zero high byte. One
+    starting at 256 wraps correctly in a byte, as DJNZ does, provided nothing
+    but the loop itself reads it.
+    """
+    uses = Counter(
+        value
+        for block in function.blocks
+        for item in (*block.instructions, block.terminator)
+        for value in operands(item)
+    )
+    decrements = {
+        i.result: i.left
+        for block in function.blocks
+        for i in block.instructions
+        if isinstance(i, Binary) and i.op == "sub" and immediates.get(i.right) == 1
+    }
+    steps = set()
+    for header in function.blocks:
+        counter = _tested_param(header)
+        if counter is None:
+            continue
+        incoming = _incoming(function, header, header.params.index(counter))
+        starts = [immediates[v] for v in incoming if v in immediates]
+        stepped = [v for v in incoming if decrements.get(v) == counter]
+        if len(incoming) != 2 or len(starts) != 1 or len(stepped) != 1:
+            continue
+        only_counts = uses[counter] == 2 and uses[stepped[0]] == 1
+        if 1 <= starts[0] <= 255 or (starts[0] == 256 and only_counts):
+            steps.add(stepped[0])
+    return frozenset(steps)
+
+
+def _tested_param(block: Block) -> Value | None:
+    terminator = block.terminator
+    if (
+        not block.instructions
+        and isinstance(terminator, BranchIfZero)
+        and terminator.value in block.params
+    ):
+        return terminator.value
+    return None
+
+
+def _incoming(function: Function, target: Block, index: int) -> list[Value]:
+    return [
+        block.terminator.arguments[index]
+        for block in function.blocks
+        if isinstance(block.terminator, Jump) and block.terminator.target == target.name
+    ]
+
+
+def _with_steps_last(function: Function, steps: frozenset[Value]) -> Function:
+    def reordered(block: Block) -> Block:
+        read_here = {v for i in block.instructions for v in operands(i)}
+        last = [
+            i
+            for i in block.instructions
+            if results(i)[0] in steps and results(i)[0] not in read_here
+        ]
+        rest = [i for i in block.instructions if i not in last]
+        return replace(block, instructions=(*rest, *last))
+
+    return replace(function, blocks=tuple(map(reordered, function.blocks)))
 
 
 def _legalised(function: Function) -> tuple[Function, dict[Value, int]]:

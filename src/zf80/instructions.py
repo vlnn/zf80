@@ -59,7 +59,12 @@ def _register_rows() -> list[Row]:
         if to != source
     ]
     ors = [(f"OR {source}", bytes([0xB0 | codes[source]])) for source in codes]
-    return [(name, code, Operand.NONE, 4) for name, code in loads + ors]
+    steps = [
+        (f"{name} {register}", bytes([base | codes[register] << 3]))
+        for name, base in (("INC", 0x04), ("DEC", 0x05))
+        for register in codes
+    ]
+    return [(name, code, Operand.NONE, 4) for name, code in loads + ors + steps]
 
 
 def _pair_rows() -> list[Row]:

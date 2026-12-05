@@ -3,6 +3,7 @@ from itertools import permutations
 import pytest
 
 from zf80.bench import kernel_cost
+from zf80.compiler import compile_source
 from zf80.harness import run_image
 from zf80.instructions import assemble, instruction
 from zf80.lower import lower
@@ -108,18 +109,40 @@ def test_running_total_keeps_its_total_in_hl_and_steps_its_counter_in_place():
 
 
 @pytest.mark.parametrize(
-    ("body", "ticks_per_iteration"),
+    ("body", "short", "long", "ticks_per_iteration"),
     [
-        pytest.param("i 1+ +", 35, id="running-total"),
-        pytest.param("1+", 30, id="count-up"),
+        pytest.param("i 1+ +", 100, 200, 25, id="running-total-byte-counter"),
+        pytest.param("1+", 100, 200, 20, id="count-up-byte-counter"),
+        pytest.param("1+", 156, 256, 20, id="count-of-256-wraps-in-a-byte"),
+        pytest.param("i 1+ +", 300, 500, 35, id="running-total-word-counter"),
+        pytest.param("1+", 300, 500, 30, id="count-up-word-counter"),
     ],
 )
 def test_loop_iterations_cost_what_the_selected_instructions_cost(
-    body, ticks_per_iteration
+    body, short, long, ticks_per_iteration
 ):
-    short = kernel_cost(f": main 0 100 times {body} next ;").ticks
-    long = kernel_cost(f": main 0 300 times {body} next ;").ticks
+    def cost(iterations):
+        return kernel_cost(f": main 0 {iterations} times {body} next ;").ticks
 
-    assert (long - short) / 200 == ticks_per_iteration, (
+    assert (cost(long) - cost(short)) / (long - short) == ticks_per_iteration, (
         "a loop body should compile to the expected register-only instructions"
+    )
+
+
+@pytest.mark.parametrize(
+    ("source", "expected"),
+    [
+        pytest.param(": main 0 255 times 1+ next ;", 255, id="255-iterations"),
+        pytest.param(": main 0 256 times 1+ next ;", 256, id="256-iterations"),
+        pytest.param(": main 0 257 times 1+ next ;", 257, id="257-iterations"),
+        pytest.param(": main 0 256 times i + next ;", 32640, id="256-with-index-used"),
+        pytest.param(": main 0 255 times i + next ;", 32385, id="255-with-index-used"),
+        pytest.param(": main 0 1 times 1+ next ;", 1, id="one-iteration"),
+    ],
+)
+def test_counted_loops_run_the_right_number_of_times(source, expected):
+    assembly = compile_source(source)
+
+    assert run_image(assembly.image, assembly.org).registers.hl == expected, (
+        "byte-wide counters should not change how often a loop runs"
     )

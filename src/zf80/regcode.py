@@ -81,6 +81,7 @@ class _RegisterCode:
         yield Label(word_label(self._name))
         for block, following in zip(self._layout, [*self._layout[1:], None]):
             yield Label(self._label(block.name))
+            self._last = block.instructions[-1] if block.instructions else None
             for item in block.instructions:
                 yield from self._instruction(item)
             yield from self._terminator(
@@ -115,10 +116,18 @@ class _RegisterCode:
 
     def _step(self, binary: Binary) -> Iterator[Item]:
         to, source = self._register(binary.result), self._register(binary.left)
+        if self._steps_as_a_byte(binary):
+            yield instruction(f"DEC {LOW[to]}")
+            return
         if to != source:
             yield from _copy(to, source)
         for _ in range(self._allocation.immediates[binary.right]):
             yield instruction(f"{STEP[binary.op]} {to}")
+
+    def _steps_as_a_byte(self, binary: Binary) -> bool:
+        return binary.result in self._allocation.byte_steps and self._register(
+            binary.result
+        ) == self._register(binary.left)
 
     def _add(self, binary: Binary) -> Iterator[Item]:
         left, right = self._register(binary.left), self._register(binary.right)
@@ -176,16 +185,44 @@ class _RegisterCode:
                 for param, argument in zip(block.params, arguments, strict=True)
             ]
         )
-        if _only_tests(block):
-            yield from self._branch(block.terminator, following)
-        elif target != following:
+        if not _only_tests(block):
+            yield from self._goto(target, following)
+            return
+        branch = block.terminator
+        tested = dict(zip(block.params, arguments)).get(branch.value)
+        if tested in self._allocation.immediates:
+            known = self._allocation.immediates[tested]
+            yield from self._goto(
+                branch.otherwise if known else branch.if_zero, following
+            )
+        else:
+            yield from self._branch(branch, following, self._left_flags(tested))
+
+    def _left_flags(self, tested: Value | None) -> bool:
+        """True when the block's last instruction was the 8-bit step of `tested`.
+
+        Moves on the edge are loads, exchanges, pushes and pops, none of which
+        change flags.
+        """
+        step = self._last
+        return (
+            isinstance(step, Binary)
+            and step.result == tested
+            and self._steps_as_a_byte(step)
+        )
+
+    def _goto(self, target: str, following: str | None) -> Iterator[Item]:
+        if target != following:
             yield instruction("JP nn", self._label(target))
 
-    def _branch(self, branch: BranchIfZero, following: str | None) -> Iterator[Item]:
+    def _branch(
+        self, branch: BranchIfZero, following: str | None, flags_set: bool = False
+    ) -> Iterator[Item]:
         register = self._register(branch.value)
         if_zero, otherwise = self._label(branch.if_zero), self._label(branch.otherwise)
-        yield instruction(f"LD A,{HIGH[register]}")
-        yield instruction(f"OR {LOW[register]}")
+        if not flags_set:
+            yield instruction(f"LD A,{HIGH[register]}")
+            yield instruction(f"OR {LOW[register]}")
         if following == branch.otherwise:
             yield instruction("JP Z,nn", if_zero)
         else:
