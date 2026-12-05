@@ -747,4 +747,43 @@ PROGRAMS = [
         (176,),
         id="short-loop-inside-a-short-loop",
     ),
+    pytest.param(
+        "vector op ( a b -- c ) : plus ( a b -- c ) + ; : minus ( a b -- c ) - ; : main plus is op 5 3 op minus is op 5 3 op ;",
+        (8, 2),
+        id="vector-retargeted-between-calls",
+    ),
+    pytest.param(
+        "variable n vector tick ( -- ) "
+        ": up ( -- ) n @ 1+ n ! ; : down ( -- ) n @ 1- n ! ; "
+        ": main up is tick 3 times tick next down is tick tick n @ ;",
+        (2,),
+        id="vector-called-in-a-loop",
+    ),
+    pytest.param(
+        "vector step ( n -- n ) "
+        ": second ( n -- n ) 100 + ; : first ( n -- n ) 1+ second is step ; "
+        ": main first is step 0 step step step ;",
+        (201,),
+        id="vector-retargeted-by-the-word-it-leads-to",
+    ),
+    pytest.param("vector nop ( -- ) : main nop 7 ;", (7,), id="vector-never-set-returns-at-once"),
+    pytest.param(
+        "vector f ( n -- n ) "
+        ": fact ( n -- n ) dup 2 < if drop 1 exit then dup 1- fact * ; "
+        ": main fact is f 5 f ;",
+        (120,),
+        id="vector-to-a-recursive-word",
+    ),
+    pytest.param(
+        "vector op ( a b -- c ) : plus ( a b -- c ) + ; : minus ( a b -- c ) - ; : main plus is op 1 2 plus 3 4 op + ;",
+        (10,),
+        id="word-reached-both-directly-and-through-a-vector",
+    ),
+    pytest.param(
+        "vector three ( -- a b c ) : abc ( -- a b c ) 1 2 3 ; "
+        "vector sum3 ( a b c -- s ) : add3 ( a b c -- s ) + + ; "
+        ": main abc is three add3 is sum3 three sum3 ;",
+        (6,),
+        id="vector-passing-three-values-each-way",
+    ),
 ]

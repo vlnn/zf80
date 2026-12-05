@@ -180,7 +180,15 @@ class Bytes:
     content: bytes
 
 
-Item = Instruction | Label | Space | Bytes
+@dataclass(frozen=True)
+class Address:
+    """Two bytes holding where a label is."""
+
+    label: str
+
+
+ADDRESS_SIZE = 2
+Item = Instruction | Label | Space | Bytes | Address
 
 
 @dataclass(frozen=True)
@@ -241,6 +249,8 @@ def _size(item: Item) -> int:
             return size
         case Bytes(content):
             return len(content)
+        case Address():
+            return ADDRESS_SIZE
         case Label():
             return 0
 
@@ -253,6 +263,8 @@ def _encoded(item: Item, symbols: dict[str, int]) -> bytes:
             return bytes(size)
         case Bytes(content):
             return content
+        case Address(label):
+            return _resolved(label, symbols).to_bytes(ADDRESS_SIZE, "little")
         case Label():
             return b""
 
@@ -263,7 +275,11 @@ def _operand_bytes(
     if operand is None:
         return b""
     if isinstance(operand, str):
-        if operand not in symbols:
-            raise ValueError(f"undefined label '{operand}'")
-        operand = symbols[operand]
+        operand = _resolved(operand, symbols)
     return operand.to_bytes(opcode.operand.value, "little")
+
+
+def _resolved(label: str, symbols: dict[str, int]) -> int:
+    if label not in symbols:
+        raise ValueError(f"undefined label '{label}'")
+    return symbols[label]

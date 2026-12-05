@@ -5,6 +5,8 @@ import pytest
 from zf80.errors import CompileError
 from zf80.parser import parse
 from zf80.syntax import (
+    Is,
+    Vector,
     Begin,
     Data,
     Definition,
@@ -254,4 +256,50 @@ def test_compile_error_text_starts_with_the_position():
 
     assert str(raised.value).startswith("2:3: "), (
         "CompileError should print as line:column: message"
+    )
+
+
+@pytest.mark.parametrize(
+    ("source", "expected"),
+    [
+        pytest.param("vector tick ( -- )", (Vector("tick", Signature((), ())),), id="no-values"),
+        pytest.param(
+            "vector Op ( a b -- c )",
+            (Vector("op", Signature(("a", "b"), ("c",))),),
+            id="with-values",
+        ),
+    ],
+)
+def test_parse_reads_vector_declarations(source, expected):
+    assert parse(source).vectors == expected, (
+        "VECTOR name ( inputs -- outputs ) should declare a retargetable word"
+    )
+
+
+def test_parse_reads_is_with_the_word_before_it_and_the_vector_after():
+    definition = only_definition(": w play is tick 1 ;")
+
+    assert definition.body == (Is("play", "tick"), Number(1)), (
+        "word IS vector should parse into one node naming both, not a call of word"
+    )
+
+
+@pytest.mark.parametrize(
+    ("source", "message", "position"),
+    [
+        pytest.param("vector", "VECTOR needs a name", (1, 1), id="vector-without-name"),
+        pytest.param("vector tick", "VECTOR needs a signature", (1, 8), id="vector-without-signature"),
+        pytest.param("vector tick : main ;", "VECTOR needs a signature", (1, 8), id="vector-then-definition"),
+        pytest.param(": w is tick ;", "IS needs a word before it", (1, 5), id="is-first"),
+        pytest.param(": w play is ;", "IS needs the name of a vector after it", (1, 10), id="is-last"),
+        pytest.param(": w 5 is tick ;", "IS needs a word before it", (1, 7), id="is-after-a-number"),
+        pytest.param(": is ;", "cannot be used as a name", (1, 3), id="is-is-reserved"),
+    ],
+)
+def test_parse_reports_vector_errors_with_their_position(source, message, position):
+    with pytest.raises(CompileError, match=re.escape(message)) as raised:
+        parse(source)
+
+    assert (raised.value.line, raised.value.column) == position, (
+        "CompileError should point at the token that caused it"
     )

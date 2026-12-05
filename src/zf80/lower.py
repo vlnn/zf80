@@ -1,4 +1,4 @@
-from collections.abc import Iterable
+from collections.abc import Iterable, Iterator
 from functools import cache
 from importlib import resources
 from dataclasses import replace
@@ -25,7 +25,7 @@ from zf80.ir import (
     Value,
     substituted,
 )
-from zf80.labels import data_label
+from zf80.labels import data_label, vector_label, word_label, word_named_by
 from zf80.lexer import Token
 from zf80.parser import parse
 from zf80.syntax import (
@@ -33,15 +33,20 @@ from zf80.syntax import (
     Data,
     Definition,
     If,
+    Is,
     Node,
     Number,
     Program,
     Times,
+    Vector,
     Walk,
     WordRef,
 )
 
 ENTRY = "main"
+MOST_VALUES_THROUGH_A_VECTOR = 3
+VECTOR_PREFIX = vector_label("")
+Effect = tuple[int, int]
 LOOP_INDEX = "i"
 
 STACK_WORDS = {
@@ -73,10 +78,64 @@ STORES = {"c!": Store8, "!": Store16}
 def lower(program: Program) -> Module:
     definitions = _by_name(_prelude().definitions + program.definitions)
     data = _data_sizes(program.data, definitions)
-    lowering = _Lowering(definitions, data)
+    vectors = _vector_effects(program.vectors, definitions, data)
+    lowering = _Lowering(definitions, data, vectors)
     for definition in program.definitions:
         lowering.function(definition.name)
-    return Module(_reachable_from_entry(lowering), data)
+    functions = _reachable_from_entry(lowering)
+    return Module(functions, data, vectors_used(functions.values(), vectors))
+
+
+def _vector_effects(
+    declarations: Iterable[Vector],
+    definitions: dict[str, Definition],
+    data: dict[str, bytes],
+) -> dict[str, Effect]:
+    """How many values each vector takes and leaves."""
+    effects: dict[str, Effect] = {}
+    for vector in declarations:
+        if vector.name in effects or vector.name in definitions or vector.name in data:
+            raise CompileError(f"'{vector.name}' is already defined", vector.token)
+        effect = len(vector.signature.inputs), len(vector.signature.outputs)
+        if max(effect) > MOST_VALUES_THROUGH_A_VECTOR:
+            raise CompileError(
+                f"vector '{vector.name}' passes more than three values one way",
+                vector.token,
+            )
+        effects[vector.name] = effect
+    return effects
+
+
+def vectors_used(
+    functions: Iterable[Function], vectors: Iterable[str]
+) -> tuple[str, ...]:
+    """The vectors that some function calls or retargets."""
+    mentioned = {
+        name
+        for function in functions
+        for block in function.blocks
+        for item in block.instructions
+        for name in _vectors_mentioned(item)
+    }
+    return tuple(sorted(mentioned.intersection(vectors)))
+
+
+def _vectors_mentioned(item: Instruction) -> Iterator[str]:
+    match item:
+        case Call(callee):
+            yield callee
+        case Const(_, str(label)) if label.startswith(VECTOR_PREFIX):
+            yield label.removeprefix(VECTOR_PREFIX)
+
+
+def words_referred_to(function: Function) -> list[str]:
+    """Words whose address the function takes, which IS does."""
+    return [
+        name
+        for block in function.blocks
+        for item in block.instructions
+        if isinstance(item, Const) and (name := word_named_by(item.value)) is not None
+    ]
 
 
 def _data_sizes(
@@ -113,8 +172,9 @@ def _reachable_from_entry(lowering: "_Lowering") -> dict[str, Function]:
     reachable = {entry.name: entry}
     pending = [entry]
     while pending:
-        for callee in _callees(pending.pop()):
-            if callee not in reachable:
+        function = pending.pop()
+        for callee in (*_callees(function), *words_referred_to(function)):
+            if callee not in reachable and lowering.defines(callee):
                 reachable[callee] = lowering.function(callee)
                 pending.append(reachable[callee])
     return reachable
@@ -156,9 +216,15 @@ def _plural(amount: int, noun: str) -> str:
 
 
 class _Lowering:
-    def __init__(self, definitions: dict[str, Definition], data: dict[str, int]) -> None:
+    def __init__(
+        self,
+        definitions: dict[str, Definition],
+        data: dict[str, int],
+        vectors: dict[str, Effect],
+    ) -> None:
         self._definitions = definitions
         self._data = data
+        self._vectors = vectors
         self._functions: dict[str, Function] = {}
         self._in_progress: set[str] = set()
 
@@ -167,6 +233,9 @@ class _Lowering:
 
     def has_data(self, name: str) -> bool:
         return name in self._data
+
+    def is_vector(self, name: str) -> bool:
+        return name in self._vectors
 
     def function(self, name: str, caller: Token | None = None) -> Function:
         if name not in self._functions:
@@ -183,12 +252,14 @@ class _Lowering:
             )
         return function
 
-    def effect(self, name: str, caller: Token) -> tuple[int, int]:
+    def effect(self, name: str, caller: Token) -> Effect:
         """How many values a call to `name` takes and leaves.
 
         A word still being lowered is calling itself, directly or not, so its
         effect has to come from its signature.
         """
+        if name in self._vectors:
+            return self._vectors[name]
         if name not in self._in_progress:
             function = self.function(name)
             return len(function.params), function.result_count
@@ -287,6 +358,8 @@ class _WordLowering:
                     self._if(node)
                 case Begin():
                     self._begin(node)
+                case Is():
+                    self._retarget(node)
                 case WordRef():
                     self._word(node)
 
@@ -321,10 +394,32 @@ class _WordLowering:
             self._push(*(self._binary(op, left, right) for op in PAIRED_WORDS[name]))
         elif self._lowering.has_data(name):
             self._push(self._const(data_label(name)))
-        elif self._lowering.defines(name):
+        elif self._lowering.defines(name) or self._lowering.is_vector(name):
             self._call(node)
         else:
             raise CompileError(f"unknown word '{name}'", token)
+
+    def _retarget(self, node: Is) -> None:
+        """Stores the word's address where the vector keeps its jump target."""
+        lowering, token = self._lowering, node.token
+        if not lowering.is_vector(node.vector):
+            raise CompileError(f"'{node.vector}' is not a vector", token)
+        if lowering.has_data(node.target) or lowering.is_vector(node.target):
+            raise CompileError(
+                f"'{node.target}' is not a word a vector can lead to", token
+            )
+        if not lowering.defines(node.target):
+            raise CompileError(f"unknown word '{node.target}'", token)
+        taken, left = lowering.effect(node.target, token)
+        needed = lowering.effect(node.vector, token)
+        if (taken, left) != needed:
+            raise CompileError(
+                f"'{node.target}' takes {_plural(taken, 'value')} and leaves {left}, "
+                f"but '{node.vector}' takes {needed[0]} and leaves {needed[1]}",
+                token,
+            )
+        address = self._const(vector_label(node.vector))
+        self._emit(Store16(self._const(word_label(node.target)), address))
 
     def _innermost_index(self, token: Token) -> Value:
         if not self._loop_indices:

@@ -2,7 +2,7 @@
 
 from collections.abc import Iterator
 
-from zf80.instructions import Bytes, Item, Label, Space, instruction
+from zf80.instructions import OPCODES, Address, Bytes, Item, Label, Space, instruction
 from zf80.ir import (
     Binary,
     Block,
@@ -23,8 +23,10 @@ from zf80.ir import (
 )
 from zf80.labels import (
     ENTRY_LABEL,
+    UNSET_VECTOR,
     data_label,
     START_LABEL,
+    vector_label,
     block_label,
     result_slot,
     value_slot,
@@ -39,6 +41,7 @@ from zf80.regcode import register_code
 from zf80.runtime import COMPACT, ROUTINES, Routine, is_routine
 
 SLOT_SIZE = 2
+JUMP = OPCODES["JP nn"].encoding
 
 CARRY_FLAG_AS_A_CELL = (
     "SBC A,A",
@@ -82,9 +85,23 @@ def generate(module: Module, level: Level = DEFAULT) -> list[Item]:
         *_startup(module.functions[ENTRY]),
         *code,
         *_routines_called(module, COMPACT if level.compact_routines else ROUTINES),
+        *_vectors(module),
         *slots,
         *_data(module),
     ]
+
+
+def _vectors(module: Module) -> Iterator[Item]:
+    """Each vector is a jump whose target IS overwrites. Until then it leads
+    to a plain return."""
+    for name in module.vectors:
+        yield Label(word_label(name))
+        yield Bytes(JUMP)
+        yield Label(vector_label(name))
+        yield Address(UNSET_VECTOR)
+    if module.vectors:
+        yield Label(UNSET_VECTOR)
+        yield instruction("RET")
 
 
 def _routines_called(module: Module, routines: dict[str, Routine]) -> Iterator[Item]:

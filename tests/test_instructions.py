@@ -6,6 +6,7 @@ import z80 as emulator
 from zf80.harness import run_image
 from zf80.instructions import (
     OPCODES,
+    Address,
     Label,
     Operand,
     Space,
@@ -228,3 +229,16 @@ def test_assemble_reports_symbol_addresses():
 def test_assembler_rejects_malformed_input(build, message):
     with pytest.raises(ValueError, match=re.escape(message)):
         build()
+
+
+def test_an_address_item_assembles_to_where_its_label_is():
+    image = image_of(Address("end"), instruction("NOP"), Label("end"))
+
+    assert image == (ORG + 3).to_bytes(2, "little") + b"\x00", (
+        "Address should take two bytes holding its label's address, low byte first"
+    )
+
+
+def test_an_address_item_needs_its_label_defined():
+    with pytest.raises(ValueError, match="undefined label 'nowhere'"):
+        image_of(Address("nowhere"))

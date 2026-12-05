@@ -1,7 +1,6 @@
 from collections import Counter
 from collections.abc import Callable, Iterable, Iterator
 from dataclasses import replace
-from itertools import filterfalse
 
 from zf80.ir import (
     fresh_ids,
@@ -33,7 +32,7 @@ from zf80.expansion import expanded
 from zf80.labels import data_label
 from zf80.loops import loop_order
 from zf80.levels import DEFAULT, Level
-from zf80.lower import ENTRY
+from zf80.lower import ENTRY, vectors_used, words_referred_to
 from zf80.placement import placed
 from zf80.runtime import ROUTINES, is_routine
 
@@ -86,7 +85,11 @@ def optimize(module: Module, level: Level = DEFAULT) -> Module:
             if placed(functions[name], False, level) is None
         }
         if not unplaced:
-            return Module(functions, _data_used(functions.values(), module.data))
+            return Module(
+                functions,
+                _data_used(functions.values(), module.data),
+                vectors_used(functions.values(), module.vectors),
+            )
         called -= unplaced
 
 
@@ -98,7 +101,8 @@ def _optimized(module: Module, kept: frozenset[str]) -> dict[str, Function]:
         name = pending.pop()
         if name not in functions:
             functions[name] = tidied(expanded(tidied(inliner.inlined(name))))
-            pending += filterfalse(is_routine, _callees(functions[name]))
+            needed = (*_callees(functions[name]), *words_referred_to(functions[name]))
+            pending += [word for word in needed if word in module.functions]
     return functions
 
 
@@ -142,7 +146,7 @@ def _recursive(module: Module) -> frozenset[str]:
             callee = pending.pop()
             if callee == name:
                 return True
-            if callee not in seen:
+            if callee not in seen and callee in module.functions:
                 seen.add(callee)
                 pending += _callees(module.functions[callee])
         return False
@@ -172,7 +176,8 @@ class _Inliner:
     def inlined(self, name: str) -> Function:
         if name not in self._done:
             function = self._module.functions[name]
-            while (site := _first_call(function, self._recursive)) is not None:
+            kept = self._recursive | set(self._module.vectors)
+            while (site := _first_call(function, kept)) is not None:
                 function = _inlined(function, site, self.inlined(site[2].callee))
             self._done[name] = function
         return self._done[name]

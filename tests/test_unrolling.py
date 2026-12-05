@@ -42,7 +42,7 @@ def test_writing_out_any_counted_loop_preserves_results(source, expected, tidy):
         for counted in counted_loops(function):
             rewritten = unrolled(function, counted)
             functions = module.functions | {name: tidied(rewritten) if tidy else rewritten}
-            results.add(run_function(type(module)(functions, module.data), "main"))
+            results.add(run_function(replace(module, functions=functions), "main"))
 
     assert results <= {expected}, (
         "a loop written out pass by pass should compute what the loop computed"

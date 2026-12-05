@@ -147,3 +147,26 @@ def test_slot_only_code_carries_between_the_cells_of_a_double(mocker, source, ex
         "code that keeps every value in memory should still carry and borrow "
         "between the two cells of a double"
     )
+
+
+def test_a_vector_is_a_jump_whose_target_starts_as_a_plain_return():
+    assembly = compile_source("vector tick ( -- ) : play ( -- ) ; : main tick play is tick ;")
+    at = assembly.symbols["word:tick"] - assembly.org
+    unset = assembly.symbols["vector unset"]
+
+    assert (
+        assembly.image[at : at + 3],
+        assembly.symbols["vector:tick"] - assembly.org,
+        assembly.image[unset - assembly.org],
+    ) == (b"\xc3" + unset.to_bytes(2, "little"), at + 1, 0xC9), (
+        "a vector should be JP nn at its word label, its operand labelled for "
+        "IS to patch and first pointing at a RET"
+    )
+
+
+def test_a_program_without_vectors_carries_no_vector_code():
+    symbols = compile_source(": main 1 ;").symbols
+
+    assert not [name for name in symbols if name.startswith("vector")], (
+        "the return a fresh vector points at should exist only when a vector does"
+    )

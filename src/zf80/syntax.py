@@ -56,7 +56,16 @@ class Begin:
     token: Token = _position()
 
 
-Node = Number | WordRef | Times | Walk | If | Begin
+@dataclass(frozen=True)
+class Is:
+    """word IS vector: from now on the vector leads to the word."""
+
+    target: str
+    vector: str
+    token: Token = _position()
+
+
+Node = Number | WordRef | Times | Walk | If | Begin | Is
 
 
 @dataclass(frozen=True)
@@ -75,6 +84,14 @@ class Definition:
 
 
 @dataclass(frozen=True)
+class Vector:
+    name: str
+    signature: Signature
+    token: Token = _position()
+
+
+@dataclass(frozen=True)
 class Program:
     definitions: tuple[Definition, ...]
     data: tuple[Data, ...] = ()
+    vectors: tuple[Vector, ...] = ()

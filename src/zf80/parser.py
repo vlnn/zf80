@@ -7,11 +7,13 @@ from zf80.syntax import (
     Data,
     Definition,
     If,
+    Is,
     Node,
     Number,
     Program,
     Signature,
     Times,
+    Vector,
     Walk,
     WordRef,
 )
@@ -21,7 +23,7 @@ RESERVED = frozenset(
         ":", ";", "(", ")", "--",
         "times", "walk", "next", "if", "else", "then", "create", "allot",
         "begin", "until", "again", "while", "repeat", "c,", ",",
-        "constant", "variable",
+        "constant", "variable", "vector", "is",
     }
 )
 CELL_SIZE = 2
@@ -74,17 +76,20 @@ def parse(source: str) -> Program:
     tokens = _Tokens(tokenize(source))
     definitions = []
     data = []
+    vectors = []
     constants: dict[str, int] = {}
     while tokens:
         if tokens.next_is("create"):
             data.append(_data(tokens, constants))
         elif tokens.next_is("variable"):
             data.append(_variable(tokens))
+        elif tokens.next_is("vector"):
+            vectors.append(_vector(tokens))
         elif tokens.next_is_number():
             definitions.append(_constant(tokens, constants))
         else:
             definitions.append(_definition(tokens))
-    return Program(tuple(definitions), tuple(data))
+    return Program(tuple(definitions), tuple(data), tuple(vectors))
 
 
 def _data(tokens: _Tokens, constants: dict[str, int]) -> Data:
@@ -125,6 +130,13 @@ def _name_after(tokens: _Tokens, definer: Token) -> Token:
 def _variable(tokens: _Tokens) -> Data:
     name = _name_after(tokens, tokens.take())
     return Data(name.word, bytes(CELL_SIZE), name)
+
+
+def _vector(tokens: _Tokens) -> Vector:
+    name = _name_after(tokens, tokens.take())
+    if not tokens.next_is("("):
+        raise CompileError("VECTOR needs a signature", name)
+    return Vector(name.word, _signature(tokens), name)
 
 
 def _constant(tokens: _Tokens, constants: dict[str, int]) -> Definition:
@@ -243,10 +255,23 @@ def _node(token: Token, tokens: _Tokens) -> Node:
         then_body, closer = _body_until(tokens, ("else", "then"), unclosed)
         else_body = _body(tokens, "then", unclosed) if closer == "else" else ()
         return If(then_body, else_body, token)
+    if token.word == "is":
+        raise CompileError("IS needs a word before it", token)
     value = _literal_value(token.text)
-    if value is None:
-        return WordRef(token.word, token)
-    return Number(_as_cell(value, token), token)
+    if value is not None:
+        return Number(_as_cell(value, token), token)
+    if tokens.next_is("is"):
+        return _retargeting(token, tokens)
+    return WordRef(token.word, token)
+
+
+def _retargeting(target: Token, tokens: _Tokens) -> Is:
+    keyword = tokens.take()
+    missing = CompileError("IS needs the name of a vector after it", keyword)
+    vector = tokens.take_or_raise(missing)
+    if vector.word in RESERVED or _literal_value(vector.text) is not None:
+        raise missing
+    return Is(target.word, vector.word, target)
 
 
 def _as_cell(value: int, token: Token) -> int:
