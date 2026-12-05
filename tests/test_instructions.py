@@ -47,6 +47,7 @@ def disassemble(code, placeholder="nn"):
     text = re.sub(r"Const\(\d+\)", placeholder, text)
     name, _, operands = text.partition("(")
     mnemonic = f"{name} {operands[:-1].replace(', ', ',')}".strip()
+    mnemonic = mnemonic.replace("JP CF,", "JP C,")  # the carry condition, not register C
     return mnemonic, size, constants
 
 

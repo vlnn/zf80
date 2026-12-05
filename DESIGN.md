@@ -551,9 +551,10 @@ Known gaps:
 - The `WALK` step variant, `DO … LOOP`, `?IF`, `CONSTANT` and `VARIABLE`
   are not implemented yet. `*` needs a literal on one side.
 
-**Milestone 4, in progress.** All seven of its kernels are ported and return
-the x80cc checksums. None is within the 1.5× ceiling except k_memset and
-k_bits.
+**Milestone 4, done.** All seven of its kernels are ported and return the
+x80cc checksums, and every ported kernel is under the 1.5× ceiling; the
+final figures are under "Loops" below. As first ported, only k_memset and
+k_bits were within the ceiling:
 
 | Kernel | zf80 T-states | zf80 bytes | x80cc T-states | x80cc bytes | Ratio |
 |---|---:|---:|---:|---:|---:|
@@ -597,6 +598,176 @@ Why these kernels are still slow, as far as the generated code shows:
   once and branches on the carry; that has not been checked in its output.
 - **k_sort multiplies by shifts and adds** and reads each array cell twice
   per comparison.
+
+**Single registers (branch `half-registers`).** A byte value whose every use
+reads one byte takes a single 8-bit register, so two such values share a
+pair. A loop parameter, the values passed to it and its in-place steps keep
+the same kind of register, which avoids a conversion on every pass.
+
+On the same branch:
+
+- A byte that is read as a cell only outside its hottest loop is widened
+  into a fresh pair at that read, so it can stay in a single register
+  inside the loop.
+- A `TIMES` loop whose body never reads `I` steps its counter last, right
+  before the jump back, where the step's zero flag is the loop test.
+- A byte operation whose result only feeds the next branch is not stored;
+  the branch reads the operation's zero flag.
+
+| Kernel | Before the branch | Now | x80cc | Ratio now |
+|---|---:|---:|---:|---:|
+| k_crc | 76 012 | 46 621 | 34 104 | 1.37 |
+| k_sort | 272 478 | 252 894 | 153 634 | 1.65 |
+| k_sieve | 444 850 | 437 696 | 222 781 | 1.96 |
+| k_string | 128 039 | 120 497 | 74 335 | 1.62 |
+| k_memset | 55 317 | 55 314 | 39 119 | 1.41 |
+| k_columns | 337 669 | 231 935 | 152 088 | 1.53 |
+| k_bits | 137 824 | 105 584 | 94 167 | 1.12 |
+| All twelve ported | 1 744 135 | 1 542 478 | 1 061 870 | 1.45 |
+
+The five earlier kernels are within a few T-states of where they were.
+
+**Loops (branch `half-registers`, second round; merged).** Every ported kernel is now under the
+1.5× ceiling, and the twelve together cost 1.12× of x80cc.
+
+| Kernel | Before this round | Now | x80cc | Ratio now |
+|---|---:|---:|---:|---:|
+| k_sum | 5 010 | 5 010 | 6 227 | 0.80 |
+| k_fill | 20 013 | 20 013 | 23 897 | 0.84 |
+| k_bytes | 23 861 | 23 861 | 18 929 | 1.26 |
+| k_crc | 46 621 | 46 621 | 34 104 | 1.37 |
+| k_sort | 252 894 | 167 245 | 153 634 | 1.09 |
+| k_sieve | 437 696 | 263 514 | 222 781 | 1.18 |
+| k_string | 120 497 | 102 657 | 74 335 | 1.38 |
+| k_calls | 29 022 | 29 022 | 24 637 | 1.18 |
+| k_fib | 214 031 | 214 031 | 217 952 | 0.98 |
+| k_memset | 55 314 | 42 158 | 39 119 | 1.08 |
+| k_columns | 231 935 | 174 135 | 152 088 | 1.14 |
+| k_bits | 105 584 | 99 423 | 94 167 | 1.06 |
+| All twelve ported | 1 542 478 | 1 187 690 | 1 061 870 | 1.12 |
+
+What was added, each as a general pass rather than a kernel-specific fix:
+
+- **Induction variables** (`induction.py`, on `loops.py`). A value built
+  from a loop's induction variable by adding or subtracting something the
+  loop never changes becomes a loop parameter of its own and is stepped:
+  `flags j +` turns into a pointer. A counted loop can end on another
+  induction variable that moves by the same amount, which lets the counter
+  go. Block parameters that only feed themselves are removed.
+- **Rewrites are chosen by estimated cost** (`tuning.py`). Each candidate is
+  compiled, and it is kept only if the T-states of the generated code,
+  with each loop level counted eight times over, go down. Stepping a
+  pointer costs a register, so whether it pays depends on what else the
+  loop holds; the estimate sees the spills that a rewrite causes.
+- **Value ranges** (`ranges.py`). Bounds on every value are found by
+  iterating to a fixed point, with branches narrowing what they tested. A
+  less-than between values that are never negative reads the carry flag
+  instead of sign and overflow, and against a whole number of pages
+  compares the high byte alone. A count known to fit a byte is counted in
+  one 8-bit register even when it is not a constant.
+- **Spilled values are tried back in a register.** Values are moved to
+  memory one at a time until the rest fit; a later choice often makes an
+  earlier one unnecessary. After allocation succeeds each spilled value is
+  retried, the most used first. This is what moved k_sort.
+- **Wide adds and subtracts work between any pairs.** They no longer claim
+  HL: a sum into DE goes through `EX DE,HL`, anything else a byte at a
+  time through A. A multiple of 256 changes the high byte alone, so a
+  pointer a page apart steps with `INC H`.
+- **Short testing blocks are copied into the jumps that reach them**, which
+  turns every loop tested at the top into one tested at the bottom, not
+  only the counted ones. Blocks are laid out with each loop together.
+- **Long count-only loops run as two nested 8-bit counts** in the halves
+  of one pair: `DEC C / JP NZ` on every pass and `DEC B / JP NZ` once in
+  256, instead of a 16-bit decrement and test.
+- A byte fetched only to be tested stays in A; a cell access steps HL back
+  only if the address is read again.
+
+Known limits of this round:
+
+- The cost estimate does not know trip counts or how often a branch is
+  taken. In k_sieve it steps a second pointer in the outer loop that is
+  then spilled across the inner one, which costs about 17 T-states a pass
+  more than rebuilding the address would.
+- A rewritten exit test compares against a value held in a register when
+  the limit is an address plus an offset; the assembler has no operand
+  for the low or high byte of a label yet.
+- Range analysis is per value with narrowing by dominating branches; it
+  does not follow values through memory.
+
+Not done on this branch:
+
+- IX, IY and the alternate set are still unused.
+- No loop is unrolled (k_bytes, k_crc), and x80cc's k_string tests each
+  vowel with one `CP` where zf80 still builds a flag in one arm.
+- A cell read twice is fetched twice (k_sort's swap), and spill slots are
+  16-bit cells even for byte values.
+- Compiling is slower: each candidate rewrite and each spilled value costs
+  another allocation of the function. The whole test suite takes about
+  seven seconds.
+
+### What comes next
+
+**Where the par gate stands.** The gate is the whole suite within 10% of
+x80cc's 1 304 861 T-states, which is 1 435 347. The twelve ported kernels
+cost 1 187 690. That leaves 247 657 for k_muldiv, k_long and k_struct,
+against x80cc's 242 991 for the three: they would have to land at 1.02×
+with nothing else improving. So both halves are needed: the three missing
+kernels, and more off the twelve. The twelve are 125 820 T-states over
+x80cc; the steps below are ordered by how much of that each can remove and
+how many kernels it touches.
+
+1. **Milestone 5: runtime library and the last three kernels.** This is the
+   largest unknown, 19% of the suite, and k_muldiv alone is 180 277.
+   - Language: general `*`, `/`, `MOD` and `/MOD`; `CONSTANT` and
+     `VARIABLE`; 32-bit add, subtract and shift for k_long; field offsets
+     for k_struct (already base plus constant, which folds).
+   - Runtime words are hand-written assembly, included only when used and
+     kept out of line, each declaring which registers it takes, returns
+     and destroys, so the allocator keeps values alive across the call
+     without saving everything.
+   - Multiply and divide by a constant stay inline where shifts and adds
+     are cheaper; ranges pick an 8-bit routine when both sides fit a byte.
+   - `LANGUAGE.md` is written in this milestone, since this is where the
+     word list settles.
+2. **Cheaper spills.** A spill slot becomes the operand of the instruction
+   that reads it (`LD HL,nn` patched in place, 10 T-states against 16 or
+   20), which the design allows everywhere. Byte values get byte slots
+   read through A. A value stored at the bottom of a loop is not loaded
+   again by the test copied there. Touches every kernel that spills:
+   k_sort, k_sieve, k_string, k_bits, k_calls.
+3. **Reading memory once.** Value numbering for sums, and reuse of a
+   fetched cell or byte while no store can have changed it (k_sort's swap,
+   k_columns' double `C@`).
+4. **Branches on known values.** A jump into a block that only tests a
+   value the jump itself supplies goes straight to the right target, so a
+   word that returns a flag from several exits costs no flag (k_string's
+   `vowel?`, 28 322 T-states over x80cc today). A byte compared several
+   times stays in A.
+5. **A better estimate, then unrolling.** The estimate learns trip counts
+   that are constants or bounded by ranges and treats the arms of an `IF`
+   as taken half the time; that fixes the k_sieve choice recorded above.
+   With that in place, small loops with a constant count are unrolled when
+   the estimate says so (k_bytes, k_crc's 8-bit inner loop, k_memset,
+   k_sieve's fill), bounded by a size limit that `-Os` and `-O3` move.
+6. **Milestone 6: the gate as a test.** One test fails when the suite total
+   passes 1.10× or any kernel passes 1.5×; code size is reported next to
+   it. `-Os` and `-O3` are defined as limits on copying, inlining and
+   unrolling rather than as separate pipelines.
+7. **Milestone 7** as planned: banking for 128K and 256K, `.sna`, vectors,
+   the profiler report, and a tuning mode that measures candidates in the
+   emulator for programs that terminate.
+
+Debts to clear along the way, none of them tied to a kernel:
+
+- Compile time: cache each function's allocation by its content, so the
+  cost-driven choice does not allocate the same function repeatedly.
+- A word with more than three inputs or results still falls back to the
+  slot-only generator.
+- The snapshot has not been loaded in a full Spectrum emulator.
+- Operands for the low and high byte of a label, so an exit test against
+  an address needs no register.
+- IX, IY and the alternate register set, once the cheaper spills show what
+  pressure is left.
 
 ## 12. Risks and open points
 

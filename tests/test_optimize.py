@@ -107,3 +107,12 @@ def test_optimize_merges_blocks_left_by_inlining(source, expected_blocks):
         "blocks joined by a single unconditional jump should be merged"
     )
 
+
+
+def test_optimize_drops_a_loop_value_that_only_feeds_itself():
+    function = optimized_main(": main 7 0 100 times 1+ next drop ;")
+    params = [param for block in function.blocks for param in block.params]
+
+    assert len(params) == 1, (
+        "optimize should keep the loop counter and drop the total nobody reads"
+    )

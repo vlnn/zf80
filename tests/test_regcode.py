@@ -24,11 +24,26 @@ def after_moves(moves):
     return {"HL": registers.hl, "DE": registers.de, "BC": registers.bc}
 
 
+HALVES = {"H": ("HL", 8), "L": ("HL", 0), "D": ("DE", 8), "E": ("DE", 0), "B": ("BC", 8), "C": ("BC", 0)}
+
+
+def read(state, register):
+    if register in state:
+        return state[register]
+    pair, shift = HALVES[register]
+    return state[pair] >> shift & 0xFF
+
+
 def expected_after(moves):
-    return BEFORE | {
-        to: BEFORE[source] if isinstance(source, str) else source
-        for to, source in moves
-    }
+    state = dict(BEFORE)
+    for to, source in moves:
+        value = read(BEFORE, source) if isinstance(source, str) else source
+        if to in state:
+            state[to] = value
+        else:
+            pair, shift = HALVES[to]
+            state[pair] = state[pair] & ~(0xFF << shift) | (value & 0xFF) << shift
+    return state
 
 
 PERMUTATIONS = [
@@ -48,6 +63,11 @@ OTHER_MOVE_SETS = [
     ),
     pytest.param([("HL", "DE"), ("DE", "HL"), ("BC", 9)], id="swap-and-immediate"),
     pytest.param([("DE", "BC"), ("BC", "DE")], id="swap-without-hl"),
+    pytest.param([("E", "L")], id="single-from-a-pair-takes-its-low-byte"),
+    pytest.param([("B", "C"), ("C", "B")], id="swap-two-singles"),
+    pytest.param([("H", "L"), ("L", "D"), ("D", "H")], id="rotate-three-singles"),
+    pytest.param([("B", 7)], id="constant-into-a-single"),
+    pytest.param([("HL", "DE"), ("DE", "HL"), ("BC", "HL")], id="exchange-with-a-third-reader"),
 ]
 
 
@@ -115,7 +135,10 @@ def test_running_total_keeps_its_total_in_hl_and_steps_its_counter_in_place():
         pytest.param("1+", 100, 200, 20, id="count-up-byte-counter"),
         pytest.param("1+", 156, 256, 20, id="count-of-256-wraps-in-a-byte"),
         pytest.param("i 1+ +", 300, 500, 35, id="running-total-word-counter"),
-        pytest.param("1+", 300, 500, 30, id="count-up-word-counter"),
+        pytest.param("1+", 300, 500, 20, id="count-up-in-two-nested-byte-counts"),
+        pytest.param("256 +", 100, 200, 18, id="a-page-forward-steps-the-high-byte"),
+        pytest.param("256 -", 100, 200, 18, id="a-page-back-steps-the-high-byte"),
+        pytest.param("512 +", 100, 200, 29, id="whole-pages-touch-only-the-high-byte"),
     ],
 )
 def test_loop_iterations_cost_what_the_selected_instructions_cost(
@@ -135,6 +158,11 @@ def test_loop_iterations_cost_what_the_selected_instructions_cost(
         pytest.param(": main 0 255 times 1+ next ;", 255, id="255-iterations"),
         pytest.param(": main 0 256 times 1+ next ;", 256, id="256-iterations"),
         pytest.param(": main 0 257 times 1+ next ;", 257, id="257-iterations"),
+        pytest.param(": main 0 511 times 1+ next ;", 511, id="511-iterations"),
+        pytest.param(": main 0 512 times 1+ next ;", 512, id="512-iterations"),
+        pytest.param(": main 0 513 times 1+ next ;", 513, id="513-iterations"),
+        pytest.param(": main 0 40000 times 1+ next ;", 40000, id="40000-iterations"),
+        pytest.param(": main 0 65535 times 1+ next ;", 65535, id="65535-iterations"),
         pytest.param(": main 0 256 times i + next ;", 32640, id="256-with-index-used"),
         pytest.param(": main 0 255 times i + next ;", 32385, id="255-with-index-used"),
         pytest.param(": main 0 1 times 1+ next ;", 1, id="one-iteration"),
@@ -145,4 +173,45 @@ def test_counted_loops_run_the_right_number_of_times(source, expected):
 
     assert run_image(assembly.image, assembly.org).registers.hl == expected, (
         "byte-wide counters should not change how often a loop runs"
+    )
+
+
+@pytest.mark.parametrize(
+    ("limit", "ticks_per_iteration"),
+    [
+        pytest.param(1024, 27, id="whole-pages-compare-the-high-byte-alone"),
+        pytest.param(1000, 38, id="any-other-limit-compares-both-bytes"),
+    ],
+)
+def test_a_count_up_to_a_limit_tests_the_carry_at_the_bottom(limit, ticks_per_iteration):
+    def cost(bound):
+        return kernel_cost(f": main 0 begin 1+ dup {bound} < while repeat ;").ticks
+
+    assert (cost(2 * limit) - cost(limit)) / limit == ticks_per_iteration, (
+        "a value that is never negative should be compared unsigned, in a test "
+        "copied to the bottom of the loop"
+    )
+
+
+def test_counts_known_to_fit_a_byte_live_in_single_registers():
+    allocation = allocation_of(": main 0 31 times i 1+ times 1+ next next ;")
+    counters = [
+        allocation.registers[block.terminator.value]
+        for block in allocation.function.blocks
+        if getattr(block.terminator, "value", None) in block.params
+    ]
+
+    assert sorted(map(len, counters)) == [1, 1], (
+        "the outer counter and the inner one started from it should each take "
+        "one 8-bit register"
+    )
+
+
+def test_a_byte_fetched_only_to_be_tested_goes_no_further_than_a():
+    def cost(text):
+        source = f'create s z" {text}" : main s begin dup c@ while 1+ repeat ;'
+        return kernel_cost(source).ticks
+
+    assert (cost("x" * 30) - cost("x" * 10)) / 20 == 27, (
+        "each character should cost a pointer step, a fetch, a test of A and a jump"
     )

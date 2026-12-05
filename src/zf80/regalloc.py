@@ -1,11 +1,13 @@
-"""Register allocation over HL, DE and BC by graph colouring.
+"""Register allocation over HL, DE, BC and their halves by graph colouring.
 
-There is no spilling yet: a function whose values do not fit three pairs is
-reported as unallocatable and the caller falls back to static slots.
+Values that do not fit are moved to static slots one at a time; a function
+that still cannot be allocated is reported and the caller falls back to slots
+for everything.
 """
 
+from collections.abc import Iterator
 from collections import Counter, defaultdict
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from itertools import count
 
 from zf80.ir import (
@@ -37,7 +39,11 @@ from zf80.ir import (
     with_results,
 )
 from zf80.bytewise import (
+    BYTE,
+    CELL_LOGIC,
+    COMPARE,
     COMPARISONS,
+    STEP,
     THROUGH_HL,
     ByteFacts,
     byte_facts,
@@ -45,6 +51,8 @@ from zf80.bytewise import (
     steps_in_place,
 )
 from zf80.labels import spill_slot
+from zf80.loops import loop_depths
+from zf80.ranges import unsigned_comparisons, value_ranges
 from zf80.liveness import backwards, live_before_instructions, live_out
 
 REGISTERS = ("HL", "DE", "BC")
@@ -53,7 +61,14 @@ ACCUMULATOR = "HL"
 ABI_REGISTERS = ("HL", "DE", "BC")
 COMMUTATIVE = ("add", "and", "or", "xor", "eq")
 OTHER_PAIRS = ("DE", "BC")
+SINGLES = ("C", "B", "E", "D", "L", "H")
+PAIR_OF = {"H": "HL", "L": "HL", "D": "DE", "E": "DE", "B": "BC", "C": "BC"}
+LOW_OF = {"HL": "L", "DE": "E", "BC": "C"}
+OVERLAPS = {pair: {pair, *(s for s in SINGLES if PAIR_OF[s] == pair)} for pair in REGISTERS} | {
+    single: {single, PAIR_OF[single]} for single in SINGLES
+}
 SPILL_LIMIT = 64
+BYTE_MAX = 0xFF
 LOOP_WEIGHT = 8
 BITWISE = ("and", "or", "xor")
 
@@ -69,6 +84,8 @@ class Allocation:
     saved: dict[Call, tuple[Value, ...]]
     is_entry: bool
     spill_slots: tuple[str, ...] = ()
+    unsigned: frozenset[Value] = frozenset()
+    halved_steps: dict[Value, Value] = field(default_factory=dict)
 
     def path(self, binary: Binary) -> str:
         return path(binary, self.facts, self.immediates)
@@ -78,43 +95,105 @@ def allocate(function: Function, is_entry: bool = True) -> Allocation | None:
     """Assigns registers, or returns None when three pairs are not enough.
 
     A word other than the entry passes its inputs and results in HL, DE and BC.
+    Values are moved to memory one at a time until the rest fit; afterwards each
+    is tried back in a register, the most used first, because a later choice
+    often makes an earlier one unnecessary.
     """
     widest = max(len(function.params), 0 if is_entry else function.result_count)
     if widest > len(ABI_REGISTERS):
         return None
-    legal, immediates = _legalised(function)
-    ids = count(max(v.id for v in (*defined_values(legal), *immediates, Value(0))) + 1)
-    legal = _split_around_calls(legal, immediates, ids)
-    slots: list[str] = []
-    temporaries: set[Value] = set()
-    for _ in range(SPILL_LIMIT):
-        byte_steps = byte_counter_steps(legal, immediates)
-        legal = _with_steps_last(legal, byte_steps)
-        facts = byte_facts(legal, immediates)
-        fused = _fused_comparisons(legal)
-        constraints = _Constraints(legal, immediates, facts, fused, is_entry)
-        registers, stuck = _coloured(constraints)
-        if registers is not None:
-            return Allocation(
-                legal,
-                registers,
-                immediates,
-                byte_steps,
-                facts,
-                fused,
-                constraints.saved,
-                is_entry,
-                tuple(slots),
-            )
-        victim = _spill_candidate(stuck, constraints, temporaries, legal)
-        if victim is None:
-            return None
-        spill = _Spill(victim, spill_slot(function.name, victim), immediates, ids)
-        legal = spill.applied_to(legal)
-        temporaries |= spill.temporaries
-        if spill.uses_slot:
-            slots.append(spill_slot(function.name, victim))
-    return None
+    attempt = _Attempt(function, is_entry)
+    allocation, victims = attempt.run((), may_spill=True)
+    if allocation is None:
+        return None
+    cost = _access_costs(function)
+    for victim in sorted(victims, key=lambda v: (-cost[v], v.id)):
+        fewer = tuple(v for v in victims if v != victim)
+        retried, _ = attempt.run(fewer, may_spill=False)
+        if retried is not None:
+            allocation, victims = retried, fewer
+    return allocation
+
+
+class _Attempt:
+    """One function's allocation, repeatable with a chosen set of values in memory."""
+
+    def __init__(self, function: Function, is_entry: bool) -> None:
+        self._function = function
+        self._is_entry = is_entry
+        ranges = value_ranges(function)
+        self._known_bytes = frozenset(
+            v for v, (_, high) in ranges.items() if high <= BYTE_MAX
+        )
+        self._unsigned = unsigned_comparisons(function)
+
+    def run(
+        self, forced: tuple[Value, ...], may_spill: bool
+    ) -> tuple[Allocation | None, tuple[Value, ...]]:
+        function = self._function
+        legal, immediates = _legalised(function)
+        ids = count(
+            max(v.id for v in (*defined_values(legal), *immediates, Value(0))) + 1
+        )
+        legal = _split_around_calls(legal, immediates, ids)
+        slots: list[str] = []
+        temporaries: set[Value] = set()
+        victims: list[Value] = []
+        pending = list(forced)
+        for _ in range(SPILL_LIMIT):
+            victim = None
+            if pending:
+                victim = pending.pop(0)
+                if victim not in set(defined_values(legal)) | set(immediates):
+                    return None, ()
+            else:
+                counters = byte_counter_steps(legal, immediates, self._known_bytes)
+                byte_steps = frozenset(counters)
+                legal = _with_steps_last(legal, byte_steps)
+                facts = byte_facts(legal, immediates, self._known_bytes)
+                fused = _fused_comparisons(legal) | _fused_byte_tests(
+                    legal, immediates, facts
+                )
+                widened = _widened_for_cold_reads(
+                    legal, immediates, facts, counters, ids
+                )
+                if widened is not None:
+                    legal = widened
+                    continue
+                single = _single_register_values(
+                    legal, immediates, facts, counters, fused
+                )
+                constraints = _Constraints(
+                    legal, immediates, facts, fused, self._is_entry, single
+                )
+                registers, stuck = _coloured(constraints)
+                if registers is not None:
+                    allocation = Allocation(
+                        legal,
+                        registers,
+                        immediates,
+                        byte_steps,
+                        facts,
+                        fused,
+                        constraints.saved,
+                        self._is_entry,
+                        tuple(slots),
+                        self._unsigned,
+                        halved_counter_steps(legal, immediates),
+                    )
+                    return allocation, tuple(victims)
+                if not may_spill:
+                    return None, ()
+                victim = _spill_candidate(stuck, constraints, temporaries, legal)
+                if victim is None:
+                    return None, ()
+            spill = _Spill(victim, spill_slot(function.name, victim), immediates, ids)
+            legal = spill.applied_to(legal)
+            temporaries |= spill.temporaries
+            victims.append(victim)
+            if spill.uses_slot:
+                slots.append(spill_slot(function.name, victim))
+        return None, ()
 
 
 def _split_around_calls(
@@ -202,7 +281,7 @@ def _spill_candidate(
 
 def _access_costs(function: Function) -> Counter[Value]:
     """How often each value is read or written, weighting each loop level by 8."""
-    depths = _loop_depths(function)
+    depths = loop_depths(function)
     cost: Counter[Value] = Counter()
     for block in function.blocks:
         weight = LOOP_WEIGHT ** depths[block.name]
@@ -215,24 +294,6 @@ def _access_costs(function: Function) -> Counter[Value]:
                 for value in results(item):
                     cost[value] += weight
     return cost
-
-
-def _loop_depths(function: Function) -> dict[str, int]:
-    """Counts the loops around each block, taking a loop to span from its
-    header to the last block that jumps back to it."""
-    position = {block.name: index for index, block in enumerate(function.blocks)}
-    last_jump_back: dict[int, int] = {}
-    for index, block in enumerate(function.blocks):
-        for target in successors(block.terminator):
-            header = position[target]
-            if header <= index:
-                last_jump_back[header] = max(last_jump_back.get(header, index), index)
-    return {
-        block.name: sum(
-            header <= index <= end for header, end in last_jump_back.items()
-        )
-        for index, block in enumerate(function.blocks)
-    }
 
 
 class _Spill:
@@ -346,6 +407,193 @@ class _Spill:
         return lambda value: replacement if value == self._victim else value
 
 
+class _ByteUses:
+    """Tells which definitions and uses can work with a single 8-bit register."""
+
+    def __init__(
+        self,
+        immediates: dict[Value, int | str],
+        facts: ByteFacts,
+        counters: dict[Value, tuple[Value, int]],
+    ) -> None:
+        self._immediates = immediates
+        self._facts = facts
+        self._counters = counters
+        self.counting = set(counters) | {counter for counter, _ in counters.values()}
+        small = {
+            value
+            for step, (counter, start) in counters.items()
+            if start <= 255
+            for value in (step, counter)
+        }
+        self.bytes = facts.byte | small
+
+    def defined_narrowly(self, item: Instruction) -> bool:
+        match item:
+            case Const(_, value):
+                return isinstance(value, int)
+            case Load8() | Unary("rol8"):
+                return True
+            case Binary(_, result):
+                kind = path(item, self._facts, self._immediates)
+                return kind == BYTE or (
+                    kind == STEP
+                    and (result in self._facts.low_only or result in self._counters)
+                )
+            case _:
+                return False
+
+    def read_narrowly(self, item: Instruction | Terminator, value: Value) -> bool:
+        match item:
+            case Binary(_, _, left):
+                kind = path(item, self._facts, self._immediates)
+                return (
+                    kind == BYTE
+                    or (kind == STEP and value == left)
+                    or (kind in (COMPARE, CELL_LOGIC) and value in self.bytes)
+                )
+            case Unary("rol8" | "widen") | Jump():
+                return True
+            case Store8(stored, address):
+                return value == stored and value != address
+            case BranchIfZero():
+                return value in self.bytes or value in self.counting
+            case _:
+                return False
+
+
+def _single_register_values(
+    function: Function,
+    immediates: dict[Value, int | str],
+    facts: ByteFacts,
+    counters: dict[Value, tuple[Value, int]],
+    fused: frozenset[Value],
+) -> frozenset[Value]:
+    """Values that fit one 8-bit register and are only used where one will do."""
+    uses = _ByteUses(immediates, facts, counters)
+    wide = set(function.params) | set(immediates) | facts.in_a | fused
+    params = {block.name: block.params for block in function.blocks}
+    for block in function.blocks:
+        if isinstance(block.terminator, Jump):
+            passed = zip(block.terminator.arguments, params[block.terminator.target])
+            wide.update(
+                param
+                for argument, param in passed
+                if isinstance(immediates.get(argument), str)
+            )
+        for item in block.instructions:
+            if not uses.defined_narrowly(item):
+                wide.update(results(item))
+        for item in (*block.instructions, block.terminator):
+            wide.update(v for v in operands(item) if not uses.read_narrowly(item, v))
+    candidates = facts.byte | facts.low_only | uses.counting
+    wide |= set(defined_values(function)) - candidates
+    for group in _move_groups(function, immediates, facts):
+        if group & wide:
+            wide |= group
+    return frozenset(v for v in defined_values(function) if v not in wide)
+
+
+def _widened_for_cold_reads(
+    function: Function,
+    immediates: dict[Value, int | str],
+    facts: ByteFacts,
+    counters: dict[Value, tuple[Value, int]],
+    ids,
+) -> Function | None:
+    """Zero-extends a byte into a fresh pair where it is read as a cell outside
+    its hottest loop, so that the byte itself can stay in a single register.
+
+    Returns None when there is nothing to widen.
+    """
+    uses = _ByteUses(immediates, facts, counters)
+    depths = loop_depths(function)
+    hottest: Counter[Value] = Counter()
+    for block in function.blocks:
+        touched = set(block.params)
+        for item in (*block.instructions, block.terminator):
+            touched.update(operands(item))
+            if not isinstance(item, Terminator):
+                touched.update(results(item))
+        for value in touched:
+            hottest[value] = max(hottest[value], depths[block.name])
+
+    changed = False
+    blocks = []
+    for block in function.blocks:
+        instructions: list[Instruction] = []
+
+        def widened(item, instructions=instructions, depth=depths[block.name]):
+            nonlocal changed
+            replacements = {}
+            for value in operands(item):
+                cold = depth < hottest[value]
+                if cold and value in uses.bytes and not uses.read_narrowly(item, value):
+                    replacements[value] = Value(next(ids))
+                    instructions.append(Unary("widen", replacements[value], value))
+                    changed = True
+            return with_operands(item, lambda v: replacements.get(v, v))
+
+        for item in block.instructions:
+            instructions.append(widened(item))
+        terminator = widened(block.terminator)
+        blocks.append(replace(block, instructions=tuple(instructions), terminator=terminator))
+    return replace(function, blocks=tuple(blocks)) if changed else None
+
+
+def _move_groups(
+    function: Function, immediates: dict[Value, int | str], facts: ByteFacts
+) -> list[set[Value]]:
+    """Groups of values that should share a register kind to avoid conversions:
+    a block parameter with what is passed to it, and a step with its source."""
+    group: dict[Value, set[Value]] = {}
+
+    def join(first: Value, second: Value) -> None:
+        merged = group.get(first, {first}) | group.get(second, {second})
+        for member in merged:
+            group[member] = merged
+
+    params = {block.name: block.params for block in function.blocks}
+    for block in function.blocks:
+        for item in block.instructions:
+            if isinstance(item, Binary) and path(item, facts, immediates) == STEP:
+                join(item.result, item.left)
+        if isinstance(block.terminator, Jump):
+            target = params[block.terminator.target]
+            for argument, param in zip(block.terminator.arguments, target):
+                if argument not in immediates:
+                    join(argument, param)
+    return list({id(g): g for g in group.values()}.values())
+
+
+def _fused_byte_tests(
+    function: Function, immediates: dict[Value, int | str], facts: ByteFacts
+) -> frozenset[Value]:
+    """Byte results computed in A only to be tested for zero by the next branch.
+
+    The operation's own zero flag answers the test, so nothing is stored.
+    """
+    uses = Counter(
+        value
+        for block in function.blocks
+        for item in (*block.instructions, block.terminator)
+        for value in operands(item)
+    )
+    return frozenset(
+        last.result
+        for block in function.blocks
+        if block.instructions
+        and isinstance(block.terminator, BranchIfZero)
+        and isinstance(last := block.instructions[-1], Binary | Load8)
+        and last.result == block.terminator.value
+        and uses[last.result] == 1
+        and (
+            isinstance(last, Load8)
+            or (last.result in facts.byte and path(last, facts, immediates) == BYTE)
+        )
+    )
+
+
 def _fused_comparisons(function: Function) -> frozenset[Value]:
     """Comparisons whose only reader is the branch right after them."""
     uses = Counter(
@@ -367,14 +615,47 @@ def _fused_comparisons(function: Function) -> frozenset[Value]:
 
 
 def byte_counter_steps(
-    function: Function, immediates: dict[Value, int]
-) -> frozenset[Value]:
+    function: Function,
+    immediates: dict[Value, int],
+    known_bytes: frozenset[Value] = frozenset(),
+) -> dict[Value, tuple[Value, int]]:
     """Finds loop-counter decrements that an 8-bit DEC can do, zero flag included.
 
-    A counter starting at a constant up to 255 keeps a zero high byte. One
-    starting at 256 wraps correctly in a byte, as DJNZ does, provided nothing
-    but the loop itself reads it.
+    A counter starting at a constant up to 255, or at any value known to fit a
+    byte, keeps a zero high byte. One starting at 256 wraps correctly in a
+    byte, as DJNZ does, provided nothing but the loop itself reads it.
     """
+    steps: dict[Value, tuple[Value, int]] = {}
+    for counter, stepped, begins, only_counts in _counted_loops(function, immediates):
+        start = immediates.get(begins, BYTE_MAX if begins in known_bytes else None)
+        if isinstance(start, int) and (
+            1 <= start <= BYTE_MAX or (start == BYTE_MAX + 1 and only_counts)
+        ):
+            steps[stepped] = (counter, start)
+    return steps
+
+
+def halved_counter_steps(
+    function: Function, immediates: dict[Value, int]
+) -> dict[Value, Value]:
+    """Decrements of longer constant counts that nothing but the loop reads.
+
+    Such a counter can run as two nested 8-bit counts in the halves of one pair.
+    """
+    return {
+        stepped: counter
+        for counter, stepped, begins, only_counts in _counted_loops(function, immediates)
+        if only_counts
+        and isinstance(immediates.get(begins), int)
+        and immediates[begins] > BYTE_MAX + 1
+    }
+
+
+def _counted_loops(
+    function: Function, immediates: dict[Value, int]
+) -> Iterator[tuple[Value, Value, Value, bool]]:
+    """Each counter tested at the top of a loop, with its decrement, the value it
+    starts from, and whether the loop alone reads it."""
     uses = Counter(
         value
         for block in function.blocks
@@ -387,20 +668,16 @@ def byte_counter_steps(
         for i in block.instructions
         if isinstance(i, Binary) and i.op == "sub" and immediates.get(i.right) == 1
     }
-    steps = set()
     for header in function.blocks:
         counter = _tested_param(header)
         if counter is None:
             continue
         incoming = _incoming(function, header, header.params.index(counter))
-        starts = [immediates[v] for v in incoming if v in immediates]
         stepped = [v for v in incoming if decrements.get(v) == counter]
-        if len(incoming) != 2 or len(starts) != 1 or len(stepped) != 1:
-            continue
-        only_counts = uses[counter] == 2 and uses[stepped[0]] == 1
-        if 1 <= starts[0] <= 255 or (starts[0] == 256 and only_counts):
-            steps.add(stepped[0])
-    return frozenset(steps)
+        starts = [v for v in incoming if decrements.get(v) != counter]
+        if len(stepped) == 1 and len(starts) == 1:
+            only_counts = uses[counter] == 2 and uses[stepped[0]] == 1
+            yield counter, stepped[0], starts[0], only_counts
 
 
 def _tested_param(block: Block) -> Value | None:
@@ -522,7 +799,6 @@ def _branch_comparison_last(
     for comparison in instructions:
         if (
             isinstance(comparison, Binary)
-            and comparison.op in COMPARISONS
             and comparison.result == terminator.value
             and comparison.result not in read_here
         ):
@@ -540,15 +816,19 @@ def _constant_on_the_right(binary: Binary, immediates: dict[Value, int]) -> Bina
 def _steps_sunk(
     instructions: list[Instruction], immediates: dict[Value, int]
 ) -> list[Instruction]:
-    """Moves each in-place step below the other uses of its source.
+    """Moves each in-place step below the other uses of its source, and no further.
 
     A step can reuse its source's register only once the source is dead.
     """
     ordered = list(instructions)
     for instruction in instructions:
         if isinstance(instruction, Binary) and steps_in_place(instruction, immediates):
-            ordered.remove(instruction)
-            ordered.insert(_first_use(ordered, instruction.result), instruction)
+            position = ordered.index(instruction)
+            if _last_use(ordered, instruction.left, instruction) > position:
+                ordered.remove(instruction)
+                source_dead = _last_use(ordered, instruction.left, instruction) + 1
+                needed = _first_use(ordered, instruction.result)
+                ordered.insert(min(source_dead, needed), instruction)
     return ordered
 
 
@@ -559,6 +839,19 @@ def _first_use(instructions: list[Instruction], value: Value) -> int:
     return len(instructions)
 
 
+def _last_use(
+    instructions: list[Instruction], value: Value, apart_from: Instruction
+) -> int:
+    return max(
+        (
+            index
+            for index, instruction in enumerate(instructions)
+            if instruction is not apart_from and value in operands(instruction)
+        ),
+        default=-1,
+    )
+
+
 class _Constraints:
     def __init__(
         self,
@@ -567,8 +860,10 @@ class _Constraints:
         facts: ByteFacts,
         fused: frozenset[Value],
         is_entry: bool,
+        single: frozenset[Value] = frozenset(),
     ) -> None:
         self._facts = facts
+        self.single = single
         self._is_entry = is_entry
         self._unregistered = set(immediates) | facts.in_a | fused
         self.saved: dict[Call, tuple[Value, ...]] = {}
@@ -610,7 +905,7 @@ class _Constraints:
                 case Store16(value, address):
                     self.forbidden[address].update(OTHER_PAIRS)
                     if value != address:
-                        self.forbidden[value].add(ACCUMULATOR)
+                        self.forbidden[value].update(OVERLAPS[ACCUMULATOR])
                 case Call(_, returned, passed):
                     self._wish_abi(passed)
                     self._wish_abi(returned)
@@ -647,10 +942,6 @@ class _Constraints:
             self._prefer_same(binary.result, binary.left)
             self._prefer_same(binary.result, binary.right)
             return
-        for survivor in live_after - {binary.result}:
-            self.forbidden[survivor].add(ACCUMULATOR)
-        if binary.op == "sub":
-            self.forbidden[binary.right].add(ACCUMULATOR)
         self.preferred[binary.result].append(ACCUMULATOR)
         if binary.left not in live_after:
             self.preferred[binary.left].append(ACCUMULATOR)
@@ -669,15 +960,19 @@ class _Constraints:
 def _coloured(
     constraints: _Constraints,
 ) -> tuple[dict[Value, str] | None, Value | None]:
-    """Colours every value, or reports the first one left without a register."""
+    """Colours every value, or reports the first one left without a register.
+
+    A value marked single takes one 8-bit register; the rest take a pair.
+    A pair and its two halves exclude one another.
+    """
     registers: dict[Value, str] = {}
     for value in reversed(_simplification_order(constraints)):
-        taken = constraints.forbidden[value] | {
-            registers[other]
-            for other in constraints.interferes[value]
-            if other in registers
-        }
-        free = [register for register in DEFAULT_ORDER if register not in taken]
+        taken = set(constraints.forbidden[value])
+        for other in constraints.interferes[value]:
+            if other in registers:
+                taken |= OVERLAPS[registers[other]]
+        order = SINGLES if value in constraints.single else DEFAULT_ORDER
+        free = [register for register in order if register not in taken]
         if not free:
             return None, value
         registers[value] = _choice(value, free, constraints, registers)
@@ -714,9 +1009,12 @@ def _choice(
         for wish in constraints.preferred[partner]
         if isinstance(wish, str)
     ]
-    claimed = _claimed_by_neighbours(value, constraints, registers)
+    single = value in constraints.single
+    claimed = set().union(
+        *(OVERLAPS[r] for r in _claimed_by_neighbours(value, constraints, registers))
+    )
     wanted = [
-        wish if isinstance(wish, str) else registers.get(wish)
+        _same_kind(wish if isinstance(wish, str) else registers.get(wish), single)
         for wish in (*wishes, *inherited)
     ]
     for candidates in (
@@ -728,6 +1026,15 @@ def _choice(
             if register in free:
                 return register
     return free[0]
+
+
+def _same_kind(register: str | None, single: bool) -> str | None:
+    """The pair or single register corresponding to a wished-for register."""
+    if register is None:
+        return None
+    if single:
+        return LOW_OF.get(register, register)
+    return PAIR_OF.get(register, register)
 
 
 def _claimed_by_neighbours(

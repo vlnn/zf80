@@ -124,6 +124,28 @@ def _callees(function: Function) -> list[str]:
     ]
 
 
+def _reads_index(nodes: Iterable[Node]) -> bool:
+    """True when a TIMES body mentions I outside any nested TIMES loop.
+
+    A body that never reads its index can step the counter last, right
+    before the jump back, where the step's flags can serve as the loop test.
+    """
+    for node in nodes:
+        match node:
+            case WordRef(name) if name == LOOP_INDEX:
+                return True
+            case Walk(body):
+                if _reads_index(body):
+                    return True
+            case If(then_body, else_body):
+                if _reads_index(then_body) or _reads_index(else_body):
+                    return True
+            case Begin(body, _, rest):
+                if _reads_index(body) or _reads_index(rest):
+                    return True
+    return False
+
+
 def _plural(amount: int, noun: str) -> str:
     return f"{amount} {noun}" if amount == 1 else f"{amount} {noun}s"
 
@@ -387,12 +409,19 @@ class _WordLowering:
             self._loop_nodes(node, len(carried))
             index = self._binary("sub", counter, self._const(1))
             stepped = [self._binary("add", pointer[0], self._const(1))]
-        else:
+        elif _reads_index(node.body):
             index = self._binary("sub", counter, self._const(1))
             self._stack = list(carried)
             self._loop_indices.append(index)
             self._loop_nodes(node, len(carried))
             self._loop_indices.pop()
+            stepped = []
+        else:
+            self._stack = list(carried)
+            self._loop_indices.append(counter)
+            self._loop_nodes(node, len(carried))
+            self._loop_indices.pop()
+            index = self._binary("sub", counter, self._const(1))
             stepped = []
         changing = [k for k, value in enumerate(self._stack) if value != carried[k]]
 
