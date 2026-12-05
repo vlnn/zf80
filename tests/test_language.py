@@ -18,13 +18,16 @@ from zf80.lower import (
     _prelude,
     lower,
 )
+from zf80.machines import MACHINES, SPECTRUM_48K
 from zf80.parser import RESERVED, parse
 
 LANGUAGE = (Path(__file__).parent.parent / "LANGUAGE.md").read_text()
 CELL = 0x10000
 EXAMPLE = re.compile(r"```forth\n(.*?)```", re.DOTALL)
 LEAVES = re.compile(r"^\\ main leaves (.+)$", re.MULTILINE)
+MACHINE = re.compile(r"^\\ built for the (\S+)$", re.MULTILINE)
 REJECTED = re.compile(r"^\| `(.+?)` \| (.+?) \|$", re.MULTILINE)
+REJECTED_ON = re.compile(r"^\| (\S+) \| `(.+?)` \| (.+?) \|$", re.MULTILINE)
 REJECTIONS = LANGUAGE.partition("## What the compiler rejects")[2]
 CORE_WORDS = {
     *STACK_WORDS,
@@ -47,10 +50,16 @@ DOCUMENTED = {
 }
 
 
+def machine_for(example):
+    named = MACHINE.search(example)
+    return MACHINES[named.group(1)] if named else SPECTRUM_48K
+
+
 def left_by_main(source):
-    assembly = compile_source(source)
-    run = run_image(assembly.image, assembly.org)
-    count = lower(parse(source)).functions["main"].result_count
+    machine = machine_for(source)
+    assembly = compile_source(source, machine=machine)
+    run = run_image(assembly.image, assembly.org, machine=machine, banks=assembly.banks)
+    count = lower(parse(source), machine).functions["main"].result_count
     return tuple(run.word(assembly.symbols[f"slot:main.r{k}"]) for k in range(count))
 
 
@@ -90,6 +99,25 @@ def test_every_listed_rejection_gives_the_listed_message(source, message):
 
     assert raised.value.message == message, (
         "LANGUAGE.md should quote the compiler's error text exactly"
+    )
+
+
+@pytest.mark.parametrize(
+    ("machine", "source", "message"),
+    [pytest.param(*row, id=row[2]) for row in REJECTED_ON.findall(REJECTIONS)],
+)
+def test_every_rejection_listed_for_a_machine_gives_the_listed_message(machine, source, message):
+    with pytest.raises(CompileError) as raised:
+        compile_source(source, machine=MACHINES[machine])
+
+    assert raised.value.message == message, (
+        "LANGUAGE.md should quote the compiler's error text exactly for that machine"
+    )
+
+
+def test_language_document_lists_rejections_for_machines():
+    assert len(REJECTED_ON.findall(REJECTIONS)) >= 4, (
+        "LANGUAGE.md should list what is rejected when words are placed in pages"
     )
 
 

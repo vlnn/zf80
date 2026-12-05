@@ -5,7 +5,8 @@ not built yet is listed at the end; the reasoning behind the language is in
 [DESIGN.md](DESIGN.md), section 4.
 
 Every example below is compiled and run by the test suite, and its last line
-says what `main` leaves. Every word the compiler knows appears in the word
+says what `main` leaves; an example for a machine with paged memory names
+the machine in a line above that. Every word the compiler knows appears in the word
 reference, and every error in the rejection list is quoted exactly; tests
 check both.
 
@@ -233,6 +234,10 @@ changes are carried round the loop.
 | n `C,` | after `CREATE`: one byte |
 | n `,` | after `CREATE`: one cell |
 | `Z" text"` | after `CREATE`: the characters and a zero byte |
+| `VECTOR` name `(` inputs `--` results `)` | a word whose meaning is chosen while the program runs |
+| word `IS` name | inside a definition: from here on the vector means that word |
+| `;` `BANK` n | after a definition: the word lives in RAM page n |
+| `;` `RESIDENT` | after a definition: the word lives in memory that is always there |
 
 After `CREATE`, a number can also be a constant defined earlier in the
 file.
@@ -248,6 +253,71 @@ variable count
 : main ( -- b c n )       last  text c@  5 count !  count @ ;
 \ main leaves 30 97 5
 ```
+
+### Vectors
+
+A vector is a word whose meaning is set while the program runs. `VECTOR`
+gives it a name and a signature; `IS` inside a definition makes it mean a
+word with the same number of inputs and results. A vector passes at most
+three values each way.
+
+```forth
+vector shape ( n -- m )
+
+: double ( n -- m )   2* ;
+: square ( n -- m )   dup * ;
+
+: main ( -- a b )     double is shape  7 shape
+                      square is shape  7 shape ;
+\ main leaves 14 49
+```
+
+A call to a vector is a call to a jump whose target `IS` writes, so it
+costs 10 T-states more than a call to the word itself, and a word a vector
+can lead to is never inlined into the vector's callers. Calling a vector
+before any `IS` has run returns at once, and its results are then whatever
+happened to be in the registers.
+
+### Words in RAM pages
+
+On a machine with paged memory, `BANK` after a definition places the word
+in a RAM page. The page appears at #C000 when the word is called and the
+caller's page comes back when it returns. Which pages exist depends on the
+machine the program is built for (`--machine`):
+
+| Machine | Pages for code |
+|---|---|
+| `48k` | none |
+| `128k` | 0, 1, 3, 4, 6, 7 |
+| `scorpion` | 0, 1, 3, 4, 6 to 15 |
+
+Pages 5 and 2 are the memory at #4000 and #8000 that is always there.
+
+```forth
+: scale ( n -- m )     3 * ; bank 1
+: offset ( n -- m )    scale 10 + ; bank 1
+: tidy ( n -- m )      1- ; resident
+
+: main ( -- n )        5 offset tidy ;
+\ built for the 128k
+\ main leaves 24
+```
+
+What placing a word in a page means:
+
+- The word stays a call and is never inlined, so it passes at most three
+  values each way.
+- A call from the same page goes straight to the word. A call from anywhere
+  else goes through an entry in resident memory that changes the page and
+  changes it back: 245 T-states more on the 128K, 425 on the Scorpion, and
+  16 bytes of resident memory for each banked word.
+- Data, the stack, vectors and the runtime routines are resident, so a
+  banked word uses them like any other word, and `IS` can point a vector at
+  a banked word.
+- `main` is always resident. So is every word that does not say `BANK`, so
+  today `RESIDENT` only states the intent; the compiler does not yet place
+  words by itself.
+- Everything resident has to end below #C000, and each page holds 16K.
 
 ## What `main` returns
 
@@ -275,7 +345,26 @@ benchmark kernels report their checksums.
 | `: f ( a a -- b ) a ; : main 1 2 f ;` | input name 'a' is used twice |
 | `: f ( a b -- c ) 1 ; : main 1 2 f ;` | 'f' does not consume all of its inputs |
 | `: f ( a b -- c ) 1 2 ; : main 1 2 f ;` | 'f' leaves 3 values beneath its results |
-| `: f ( a b c d -- e ) a 1 < if b exit then a 1- b c d f ; : main 1 2 3 4 f ;` | 'f' is recursive and needs more than three register pairs at once, which is not supported yet |
+| `: f ( a b c d -- e ) a 1 < if b exit then a 1- b c d f ; : main 1 2 3 4 f ;` | 'f' stays a call and needs more than three register pairs at once, which is not supported yet |
+| `vector v ( a b c d -- e ) : main 1 ;` | vector 'v' passes more than three values one way |
+| `vector v ( a -- b ) vector v ( a -- b ) : main 1 ;` | 'v' is already defined |
+| `vector v ( a -- b ) : f ( a b -- c ) + ; : main f is v 1 v ;` | 'f' takes 2 values and leaves 1, but 'v' takes 1 and leaves 1 |
+| `: f ( a -- b ) 1+ ; : g ( a -- b ) 1- ; : main f is g 1 ;` | 'g' is not a vector |
+| `: f ( a -- b ) 1+ ; : main f is ;` | IS needs the name of a vector after it |
+| `vector v ( a -- b ) create d 1 c, : main d is v 1 v ;` | 'd' is not a word a vector can lead to |
+| `: f ( a -- b ) 1+ ; bank : main 1 f ;` | BANK needs a page number |
+| `: f ( a -- b ) 1+ ; bank 1 resident : main 1 f ;` | a word cannot be placed both in a page and in memory that is always there |
+
+Placing words in pages is checked against the machine:
+
+| Machine | Source | Message |
+|---|---|---|
+| 48k | `: f ( a -- b ) 1+ ; bank 1 : main 1 f ;` | 'f' is placed in RAM page 1, but the 48k has no paged memory |
+| 128k | `: f ( a -- b ) 1+ ; bank 5 : main 1 f ;` | the 128k has no RAM page 5 for code; it has 0, 1, 3, 4, 6, 7 |
+| 128k | `: f ( a -- b ) 1+ ; bank 8 : main 1 f ;` | the 128k has no RAM page 8 for code; it has 0, 1, 3, 4, 6, 7 |
+| scorpion | `: f ( a -- b ) 1+ ; bank 16 : main 1 f ;` | the scorpion has no RAM page 16 for code; it has 0, 1, 3, 4, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15 |
+| 128k | `: main 1 ; bank 1` | 'main' is where the program starts and cannot be placed in a page |
+| 128k | `: f ( a b c d -- e ) + + + ; bank 1 : main 1 2 3 4 f ;` | 'f' is placed in a page and passes more than three values one way |
 
 Every message comes with the line and column of the word that caused it.
 
@@ -288,7 +377,8 @@ These are in the design and are not accepted today:
 - `U<`, `D<`, `D2/`, and port access with `P@` and `P!`.
 - Naming values inside a body with `{ a b }` and rebinding with `TO`.
 - Byte tags in signatures, such as `( len:b -- )`.
-- `CODE` words, `VECTOR` and `IS`, dispatch tables.
-- `MODULE`, `INCLUDE`, and attributes such as `INLINE` and `BANK`.
+- `CODE` words and dispatch tables.
+- `MODULE`, `INCLUDE`, and the `INLINE` attribute.
+- Data in RAM pages, and placing words in pages automatically.
 - Text output.
 - Expressions outside definitions, other than a literal before `CONSTANT`.

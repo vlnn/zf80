@@ -6,6 +6,7 @@ from zf80 import cli
 from zf80.cli import main
 from zf80.compiler import compile_source, measured_block_counts
 from zf80.levels import DEFAULT, FAST, LEVELS, SMALL
+from zf80.machines import MACHINES
 from zf80.snapshot import sna_snapshot, z80_snapshot
 
 SOURCE = ": main 0 200 times i 1+ + next ;"
@@ -239,3 +240,77 @@ def test_cli_tuning_reuses_the_counts_already_in_the_file(tmp_path, mocker):
         "--tune FILE should compile with the counts in FILE when it exists, so "
         "that a build can be repeated without running the program again"
     )
+
+
+BANKED = ": far ( a b -- c ) + ; bank 1 : main 3 4 far ;"
+PAGED_STACK_TOP = 0xC000
+
+
+@pytest.fixture
+def banked_file(tmp_path):
+    path = tmp_path / "banked.zf"
+    path.write_text(BANKED)
+    return path
+
+
+def paged_snapshot(writer, machine):
+    assembly = compile_source(BANKED, machine=machine)
+    return writer(
+        assembly.image,
+        org=assembly.org,
+        start=assembly.symbols["start"],
+        stack_top=PAGED_STACK_TOP,
+        machine=machine,
+        banks=assembly.banks,
+    )
+
+
+@pytest.mark.parametrize(
+    ("name", "format", "writer"),
+    [
+        pytest.param("128k", "z80", z80_snapshot, id="128k-z80"),
+        pytest.param("128k", "sna", sna_snapshot, id="128k-sna"),
+        pytest.param("scorpion", "z80", z80_snapshot, id="scorpion-z80"),
+    ],
+)
+def test_cli_builds_for_the_machine_asked_for(banked_file, name, format, writer):
+    status = main([str(banked_file), "--machine", name, "--format", format])
+
+    assert (status, banked_file.with_suffix(f".{format}").read_bytes()) == (
+        0,
+        paged_snapshot(writer, MACHINES[name]),
+    ), (
+        "--machine should compile for that machine and write its snapshot, "
+        "with the stack below the paged window"
+    )
+
+
+@pytest.mark.parametrize(
+    ("options", "message"),
+    [
+        pytest.param([], "'far' is placed in RAM page 1, but the 48k has no paged memory", id="48k-has-no-pages"),
+        pytest.param(
+            ["--machine", "scorpion", "--format", "sna"],
+            "a .sna file cannot describe the scorpion",
+            id="scorpion-sna",
+        ),
+        pytest.param(
+            ["--machine", "128k", "--profile"],
+            "cannot be measured yet",
+            id="profile-of-banked-words",
+        ),
+        pytest.param(
+            ["--machine", "128k", "--tune", "counts.json"],
+            "cannot be measured yet",
+            id="tuning-of-banked-words",
+        ),
+    ],
+)
+def test_cli_refuses_what_a_machine_cannot_do(banked_file, capsys, options, message):
+    status = main([str(banked_file), *options])
+
+    assert (status, message in capsys.readouterr().err, banked_file.with_suffix(".z80").exists()) == (
+        1,
+        True,
+        False,
+    ), f"zf80 {' '.join(options)} should fail saying '{message}' and write nothing"

@@ -925,6 +925,93 @@ Known limits of this milestone:
   15 seconds, nearly all of it in allocating the larger function.
 - There is no hard limit on total size, which section 5.5 also names.
 
+**Milestone 7, done in part.** Vectors, both snapshot formats for all three
+machines, words placed in RAM pages by hand, the symbol map, the per-word
+profile and tuning by measured counts are built. Placing words
+automatically is not. No kernel uses any of this, and the fifteen kernels
+stand at 1 291 363 T-states (0.990×); k_calls moved from 27 732 to 26 774
+through the better estimate described below.
+
+- **Machines as data** (`machines.py`). A machine is its number of RAM
+  pages and a list of fields, each saying which bits of the page number go
+  to which bits of which port and what else that port must hold. The 128K
+  is one field (#7FFD bits 0 to 2, with bit 4 set to keep the 48K ROM).
+  The Scorpion adds a second (#1FFD bit 4 carries the page's bit 3). The
+  paging routine, the emulation of paging in the harness, the pages `BANK`
+  accepts and the snapshot headers are all derived from that table.
+- **Banked words.** `; BANK n` places a word in page n. It stays a call
+  and passes at most three values each way. For every banked word there is
+  an entry in resident memory:
+
+  ```
+  far:w    LD A,(page now) : PUSH AF : LD A,n : CALL page in
+           CALL word:w : POP AF : JP page in
+  page in  LD (page now),A : <the machine's port writes> : RET
+  ```
+
+  References from outside the word's page go to the entry, including the
+  address `IS` stores in a vector. A call from the same page goes straight
+  to the word. The entry preserves HL, DE and BC, which carry the
+  arguments and results, and restores whichever page the caller had, so
+  banked words can call words in other pages and recurse. Measured cost
+  of a call through the entry: 245 T-states on the 128K and 425 on the
+  Scorpion, plus 16 bytes of resident memory per banked word.
+- **What stays resident:** `main`, data, spill slots, vectors, runtime
+  routines and the stack, which starts just below #C000 on a paged
+  machine. Resident memory has to end below #C000 and a page holds 16K;
+  both are errors when exceeded.
+- **Snapshots.** `.z80` version 3 for all three machines: hardware 4 with
+  pages 3 to 10 for the 128K, hardware 10 with pages 3 to 18 and the
+  55-byte header extension holding the last write to #1FFD for the
+  Scorpion. `.sna` for the 48K (start address on the stack) and the 128K
+  (PC, the #7FFD value and the five remaining pages after the first 48K).
+  A Scorpion `.sna` is an error. Programs start with page 0 in the window.
+- **Vectors.** `VECTOR name ( sig )` is a `JP` whose operand `word IS name`
+  overwrites, so a call through it costs 10 T-states more than a direct
+  call. A word a vector leads to is compiled as a word of its own even
+  where its direct calls are inlined. An unset vector leads to a `RET`.
+- **Symbol map and profile.** `--map` writes every symbol's address.
+  `--profile` single-steps the program in the emulator and prints calls
+  and T-states per word. Blocks carry the name of the word they were
+  inlined from, so inlined code is credited to the word it was written in
+  and prelude helpers count for their user.
+- **Tuning by measured counts.** `--tune FILE` weighs each block by how
+  often it ran in an untuned build of the same program. The counts are
+  written to FILE and read back on later builds, so a build repeats.
+- **A closer estimate.** Measured counts first made k_bits worse, which
+  showed where the structural estimate was wrong: code reached once in 256
+  passes (the outer of two nested byte counts, the high-byte half of a
+  16-bit comparison) is now marked and weighed 1/256. With that, measured
+  and estimated counts tune all fifteen kernels to the same code.
+
+Decisions that differ from the plan in sections 7 and 8:
+
+- **Placement is by hand.** Section 7 has the compiler fill resident
+  memory by hotness and move cold call-graph clusters to pages. Today a
+  word is resident unless it says `BANK`, and `RESIDENT` only states the
+  intent. The trampolines, the rule that same-page calls stay near, and
+  the profile needed to decide are in place.
+- **Tuning does not race settings.** Section 8 has it try a small set of
+  global settings and keep the fastest. It only replaces the block
+  weights.
+- **Banked programs cannot be profiled or tuned.** The profiler steps a
+  48K memory image. `--profile` and `--tune` say so and stop.
+- **Data is never banked,** and there are no dispatch tables.
+- **Contended memory is ignored.** The harness counts no contention, and
+  pages 1, 3 and so on are treated alike, though on real 128K hardware
+  the odd pages are contended.
+- **Interrupts are left alone** while a page changes. The byte that
+  remembers the page is written before the port, so a handler that
+  changes pages can restore the right one, but no such handler can be
+  written in the language yet. The 128K ROM's own copy of the port value
+  (BANKM) is not kept up to date; the 48K ROM that is paged in does not
+  read it.
+
+Not verified: the paged snapshots have been checked against the format
+specification and by running their pages back through the harness, but
+not loaded in a full Spectrum emulator, and the Scorpion's paging has not
+been checked against real hardware or a Scorpion emulator.
+
 ### What comes next
 
 **Where the par gate stands.** The suite is at 0.990× of x80cc at `-O2`
@@ -950,9 +1037,11 @@ and no kernel is over 1.26×. The tests enforce both conditions.
    times per test of the counter (k_bytes, k_memset, k_sieve's fill).
    Ranges can also bound a count that is not constant, and the arms of an
    `IF` can be weighed as taken half the time.
-6. **Milestone 7** as planned: banking for 128K and 256K, `.sna`, vectors,
-   the profiler report, and a tuning mode that measures candidates in the
-   emulator for programs that terminate.
+6. **The rest of milestone 7.** Automatic placement of words in pages
+   by hotness, with cold call-graph clusters moved whole. Profiling and
+   tuning of banked programs, which needs the profiler to follow paging.
+   Racing a few global settings in the emulator for programs that
+   terminate. Banked data by attribute.
 
 Debts to clear along the way, none of them tied to a kernel:
 
@@ -960,7 +1049,10 @@ Debts to clear along the way, none of them tied to a kernel:
   slot-only generator.
 - The carry between the cells of a double could ride the CPU flag where
   the two additions end up next to each other.
-- The snapshot has not been loaded in a full Spectrum emulator.
+- No snapshot, for any of the three machines, has been loaded in a full
+  Spectrum emulator.
+- The entry to a banked word could be shorter where the caller's page is
+  known, and a word called only from its own page needs no entry at all.
 - Operands for the low and high byte of a label, so an exit test against
   an address needs no register.
 - IX, IY and the alternate register set, once the cheaper spills show what
@@ -981,9 +1073,10 @@ Debts to clear along the way, none of them tied to a kernel:
 - **x80cc is closed and versioned.** The reference figures belong to
   0.11.0. The binary is free for non-commercial use, which covers its role
   here as a reference.
-- **Scorpion paging details** (port #1FFD bit layout) and how emulators
-  expect a Scorpion `.z80` snapshot to be marked need checking in
-  milestone 7.
+- **Scorpion paging details.** Port #1FFD bit 4 as the high bit of the
+  page and hardware mode 10 with pages 3 to 18 in `.z80` come from the
+  format specification and descriptions of the machine. Neither has been
+  tried on an emulator of it.
 - **Not yet specified:** stack location, interrupt vector table placement,
   string representation, the `WALK` step variant, dispatch-table syntax,
   and the exact prelude word list.

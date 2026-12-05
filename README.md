@@ -14,9 +14,21 @@ what x80cc's builds cost.
 uv run zf80 kernels/k_sum.zf
 ```
 
-writes `kernels/k_sum.z80`, a 48K ZX Spectrum snapshot. `-o` chooses the
-output file and `--org` the address of the image. `-Os` compiles for small
-code, `-O3` for speed at any size; `-O2` is the default.
+writes `kernels/k_sum.z80`, a 48K ZX Spectrum snapshot.
+
+| Option | |
+|---|---|
+| `-o FILE` | the snapshot to write; a name ending in `.sna` chooses that format |
+| `--format {z80,sna}` | the snapshot format, whatever the file is called |
+| `--machine {48k,128k,scorpion}` | the machine to build for; on the last two, `BANK` places words in RAM pages |
+| `-Os`, `-O2`, `-O3` | small code, the default, speed at any size |
+| `--org ADDRESS` | where the image starts (default 0x8000) |
+| `--map FILE` | write the address of every symbol |
+| `--profile` | run the program and print calls and T-states per word |
+| `--tune FILE` | weigh code by how often it ran; counts are measured once, kept in FILE and reused |
+
+`.z80` describes all three machines, `.sna` the 48K and the 128K.
+`--profile` and `--tune` do not yet work on programs with banked words.
 
 ```sh
 uv run python -m zf80.bench kernels --report

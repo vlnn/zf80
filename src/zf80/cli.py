@@ -7,12 +7,14 @@ from pathlib import Path
 from zf80.compiler import DEFAULT_ORG, compile_source, measured_block_counts
 from zf80.errors import CompileError
 from zf80.harness import executed
-from zf80.instructions import Assembly
+from zf80.instructions import WINDOW, Assembly
 from zf80.levels import DEFAULT, LEVELS, Level
+from zf80.machines import MACHINES, SPECTRUM_48K, Machine
 from zf80.profile import report, word_costs
 from zf80.snapshot import sna_snapshot, z80_snapshot
 
 STACK_TOP = 0x0000
+NOT_MEASURABLE = "a program with words placed in RAM pages cannot be measured yet"
 WRITERS = {"z80": z80_snapshot, "sna": sna_snapshot}
 DEFAULT_FORMAT = "z80"
 
@@ -28,7 +30,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         return _fail(f"{arguments.source}: {error.strerror}")
     except ValueError as error:
         return _fail(f"{arguments.source}: {error}")
-    _output_path(arguments).write_bytes(_snapshot(assembly, _format(arguments)))
+    _output_path(arguments).write_bytes(_snapshot(assembly, arguments))
     if arguments.map:
         arguments.map.write_text(_symbol_map(assembly))
     if arguments.profile:
@@ -39,17 +41,23 @@ def main(argv: Sequence[str] | None = None) -> int:
 def _compiled(arguments: argparse.Namespace) -> Assembly:
     source = arguments.source.read_text()
     level = LEVELS[arguments.level]
-    measured = _counts(arguments.tune, source, level) if arguments.tune else None
-    assembly = compile_source(source, org=arguments.org, level=level, measured=measured)
-    _snapshot(assembly, _format(arguments))
+    machine = MACHINES[arguments.machine]
+    measured = _counts(arguments.tune, source, level, machine) if arguments.tune else None
+    assembly = compile_source(
+        source, org=arguments.org, level=level, measured=measured, machine=machine
+    )
+    if arguments.profile and assembly.banks:
+        raise ValueError(NOT_MEASURABLE)
+    _snapshot(assembly, arguments)
     return assembly
 
 
-def _counts(file: Path, source: str, level: Level) -> dict[str, int]:
+def _counts(file: Path, source: str, level: Level, machine: Machine) -> dict[str, int]:
     """Block counts from the file, measured and written there first if it
     does not exist yet."""
     if not file.exists():
-        file.write_text(json.dumps(measured_block_counts(source, level), indent=2))
+        counts = measured_block_counts(source, level, machine)
+        file.write_text(json.dumps(counts, indent=2))
     return json.loads(file.read_text())
 
 
@@ -90,6 +98,13 @@ def _parser() -> argparse.ArgumentParser:
         help="snapshot format (default: from the output file's name, else z80)",
     )
     parser.add_argument(
+        "--machine",
+        choices=list(MACHINES),
+        default=SPECTRUM_48K.name,
+        help="machine to build for (default: %(default)s); the others have "
+        "RAM pages that BANK can place words in",
+    )
+    parser.add_argument(
         "--org",
         type=lambda text: int(text, 0),
         default=DEFAULT_ORG,
@@ -98,12 +113,15 @@ def _parser() -> argparse.ArgumentParser:
     return parser
 
 
-def _snapshot(assembly: Assembly, format: str) -> bytes:
-    return WRITERS[format](
+def _snapshot(assembly: Assembly, arguments: argparse.Namespace) -> bytes:
+    machine = MACHINES[arguments.machine]
+    return WRITERS[_format(arguments)](
         assembly.image,
         org=assembly.org,
         start=assembly.symbols["start"],
-        stack_top=STACK_TOP,
+        stack_top=WINDOW if machine.is_paged else STACK_TOP,
+        machine=machine,
+        banks=assembly.banks,
     )
 
 
