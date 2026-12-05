@@ -1,6 +1,7 @@
 # zf80 design
 
-Status: agreed design, 2026-12-05. Milestones 0, 1 and 2 are done (section 11).
+Status: agreed design, 2026-12-05. Milestones 0 to 3 are done, with spilling
+still open (section 11).
 
 zf80 is a new minimal Forth-like language and a whole-program cross-compiler
 for the Z80. The compiler runs on a host machine, is written in Python, and
@@ -487,20 +488,56 @@ What the compiler does now:
 Language added in this milestone: `CREATE name n ALLOT`, `C@ C!`,
 `addr n WALK … NEXT`, `AND OR XOR`, `ROL8`, and `2*` in the prelude.
 
-Known gaps carried forward:
+**Milestone 3, done except for spilling.**
 
-- **No spilling.** A function that needs more than three pairs at once
-  falls back to static slots for all of its values: correct, but slow.
-  Since everything is inlined into `main`, one such loop slows the whole
-  program. This moves to milestone 3, where calls make it unavoidable.
-- **k_bytes is 26% behind x80cc, and the reason is loop unrolling.** x80cc's
+| Kernel | zf80 T-states | zf80 bytes | x80cc T-states | x80cc bytes | Ratio |
+|---|---:|---:|---:|---:|---:|
+| k_sum | 5 010 | 8 | 6 227 | 15 | 0.80 |
+| k_fill | 20 022 | 34 | 23 897 | 37 | 0.84 |
+| k_bytes | 23 862 | 38 | 18 929 | 75 | 1.26 |
+| k_calls | 29 021 | 68 | 24 637 | 65 | 1.18 |
+| k_fib | 253 487 | 45 | 217 952 | 30 | 1.16 |
+| Together | 331 402 | 193 | 291 642 | 222 | 1.14 |
+
+Language added: `IF … ELSE … THEN`, `EXIT`, `<`, `>` in the prelude, and
+recursion.
+
+How calls work now:
+
+- A word that can reach itself through calls keeps its calls and must have
+  a signature. Every other call is inlined.
+- Such a word takes up to three inputs and returns up to three results in
+  HL, DE and BC. Pairs holding values needed after a call are pushed before
+  it and popped after.
+- Comparisons subtract through A and need no particular register. When a
+  flag only feeds the next branch, the branch reads the sign and overflow
+  flags directly; a comparison with zero reads the sign bit alone.
+- Adding or subtracting a constant larger than 3 goes through A a byte at a
+  time, so it ties up no second pair.
+- Stack slots that a loop or an `IF` leaves untouched keep their value, so
+  named inputs stay valid after control flow.
+
+Known gaps:
+
+- **No spilling.** A word that needs more than three pairs at once falls
+  back to static slots for all of its values: correct, but slow. A
+  recursive word in that position is a compile error, because static slots
+  cannot survive recursion.
+- **k_fib is 16% behind.** Each saved value costs a `PUSH`, a `POP` and
+  usually a pair-to-pair copy. Hand-written code would keep the argument on
+  the stack and use `EX (SP),HL`; the allocator cannot split a value's
+  lifetime around a call yet.
+- **k_bytes is 26% behind, and the reason is loop unrolling.** x80cc's
   assembly for this kernel unrolls the read loop four times and the fill
   loop twice. Per byte, its loop bodies and zf80's are the same
   instructions; zf80 pays 14 T-states of loop control on every byte where
   x80cc pays it once per group. Unrolling belongs with the speed/size
   flags.
-- `@` and `!` for cells, the `WALK` step variant, `DO … LOOP`, `?IF` and
-  the `BEGIN` family are not implemented yet.
+- **k_calls is 18% behind.** The loop index minus 50 is recomputed from
+  the counter on every pass instead of being stepped, and the loop test
+  after the `IF` cannot reuse the counter's flags.
+- `=`, `@` and `!` for cells, the `WALK` step variant, `DO … LOOP`, `?IF`
+  and the `BEGIN` family are not implemented yet.
 
 ## 12. Risks and open points
 

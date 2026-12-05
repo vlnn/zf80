@@ -159,6 +159,8 @@ def _incoming(function: Function, target: Block, index: int) -> list[Value]:
 
 def _with_steps_last(function: Function, steps: frozenset[Value]) -> Function:
     def reordered(block: Block) -> Block:
+        if not isinstance(block.terminator, Jump):
+            return block
         read_here = {v for i in block.instructions for v in operands(i)}
         last = [
             i
@@ -204,11 +206,11 @@ def _legal_block(block: Block, immediates: dict[Value, int], ids) -> Block:
                 binary = _constant_on_the_right(instruction, immediates)
                 if steps_in_place(binary, immediates):
                     instructions.append(binary)
-                elif binary.op in BITWISE or binary.op == "lt":
+                elif binary.op == "lt":
                     instructions.append(
                         replace(
                             binary,
-                            left=in_register(binary.left),
+                            left=in_register_unless_number(binary.left),
                             right=in_register_unless_number(binary.right),
                         )
                     )
@@ -217,7 +219,7 @@ def _legal_block(block: Block, immediates: dict[Value, int], ids) -> Block:
                         replace(
                             binary,
                             left=in_register(binary.left),
-                            right=in_register(binary.right),
+                            right=in_register_unless_number(binary.right),
                         )
                     )
             case Unary(_, _, operand):
@@ -237,11 +239,27 @@ def _legal_block(block: Block, immediates: dict[Value, int], ids) -> Block:
     terminator = block.terminator
     if isinstance(terminator, BranchIfZero):
         terminator = replace(terminator, value=in_register(terminator.value))
-    return replace(
-        block,
-        instructions=tuple(_steps_sunk(instructions, immediates)),
-        terminator=terminator,
-    )
+    ordered = _branch_comparison_last(_steps_sunk(instructions, immediates), terminator)
+    return replace(block, instructions=tuple(ordered), terminator=terminator)
+
+
+def _branch_comparison_last(
+    instructions: list[Instruction], terminator: Terminator
+) -> list[Instruction]:
+    """Puts the comparison a branch tests right before it, so the two can fuse."""
+    if not isinstance(terminator, BranchIfZero):
+        return instructions
+    read_here = {value for i in instructions for value in operands(i)}
+    for comparison in instructions:
+        if (
+            isinstance(comparison, Binary)
+            and comparison.op == "lt"
+            and comparison.result == terminator.value
+            and comparison.result not in read_here
+        ):
+            rest = [i for i in instructions if i is not comparison]
+            return [*rest, comparison]
+    return instructions
 
 
 def _constant_on_the_right(binary: Binary, immediates: dict[Value, int]) -> Binary:

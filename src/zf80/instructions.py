@@ -48,6 +48,7 @@ def _fixed_rows() -> list[Row]:
         ("JP P,nn", "f2", Operand.WORD, 10),
         ("JP M,nn", "fa", Operand.WORD, 10),
         ("SBC A,n", "de", Operand.BYTE, 7),
+        ("ADC A,n", "ce", Operand.BYTE, 7),
         ("CALL nn", "cd", Operand.WORD, 17),
         ("RET", "c9", Operand.NONE, 10),
         ("RLCA", "07", Operand.NONE, 4),

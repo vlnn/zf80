@@ -138,6 +138,29 @@ PROGRAMS = [
         id="recursive-call-inside-a-loop",
     ),
     pytest.param(
+        ": depth ( n -- d ) dup 1 < if drop 0 exit then 1- depth 1+ ; "
+        ": main 300 depth ;",
+        (300,),
+        id="recursive-argument-wider-than-a-byte",
+    ),
+    pytest.param(": main 0 5 times i 1000 + + next ;", (5010,), id="add-a-large-constant"),
+    pytest.param(": main 0 5 times i 300 - + next ;", (0xFA2E,), id="subtract-a-large-constant"),
+    pytest.param(
+        ": main 0 6 times i 3 - 0 < if 1+ then next ;",
+        (3,),
+        id="less-than-zero",
+    ),
+    pytest.param(
+        ": main 0 6 times i 3 - 0 < + next ;",
+        (0xFFFD,),
+        id="less-than-zero-as-a-value",
+    ),
+    pytest.param(
+        ": main 0 6 times 3 i < if 1+ then next ;",
+        (2,),
+        id="constant-less-than-a-register",
+    ),
+    pytest.param(
         ": pair ( n -- a b ) dup 1 < if 7 exit then 1- pair swap 1+ swap ; "
         ": main 3 pair ;",
         (3, 7),

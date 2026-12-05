@@ -28,6 +28,10 @@ STEP = {"add": "INC", "sub": "DEC"}
 BITWISE = {"and": "AND", "or": "OR", "xor": "XOR"}
 BYTE_MASK = 0xFF
 SIGN_BIT = 0x80
+WIDE_OPERATIONS = {
+    "add": ((LOW, 0, "ADD A,"), (HIGH, 8, "ADC A,")),
+    "sub": ((LOW, 0, "SUB "), (HIGH, 8, "SBC A,")),
+}
 BYTE_OPERATIONS = {
     "add": "ADD A,",
     "sub": "SUB ",
@@ -91,6 +95,7 @@ class _RegisterCode:
         self._facts = allocation.facts
         self._zero_high: set[str] = set()
         self._local_labels = count()
+        self._sign_is_exact = False
         self._name = allocation.function.name
         self._blocks = {block.name: block for block in allocation.function.blocks}
         self._layout = [b for b in allocation.function.blocks if self._is_entered(b)]
@@ -170,14 +175,17 @@ class _RegisterCode:
 
     def _compare(self, binary: Binary) -> Iterator[Item]:
         """Subtracts right from left through A, leaving sign and overflow flags."""
-        left = self._register(binary.left)
-        constant = self._allocation.immediates.get(binary.right)
-        for half, shift, operation in ((LOW, 0, "SUB "), (HIGH, 8, "SBC A,")):
-            yield instruction(f"LD A,{half[left]}")
-            if constant is None:
-                yield instruction(f"{operation}{half[self._register(binary.right)]}")
-            else:
-                yield instruction(f"{operation}n", constant >> shift & BYTE_MASK)
+        immediates = self._allocation.immediates
+        self._sign_is_exact = (
+            immediates.get(binary.right) == 0 and binary.left not in immediates
+        )
+        if self._sign_is_exact:
+            yield instruction(f"LD A,{HIGH[self._register(binary.left)]}")
+            yield instruction("OR A")
+        else:
+            for half, shift, operation in ((LOW, 0, "SUB "), (HIGH, 8, "SBC A,")):
+                yield self._half_to_a(binary.left, half, shift)
+                yield self._half_applied(operation, binary.right, half, shift)
         if binary.result in self._allocation.fused:
             return
         yield from self._sign_fixed_for_overflow()
@@ -187,7 +195,31 @@ class _RegisterCode:
         yield instruction(f"LD {LOW[register]},A")
         yield instruction(f"LD {HIGH[register]},A")
 
+    def _wide_with_constant(self, binary: Binary) -> Iterator[Item]:
+        """Adds or subtracts a constant a byte at a time, tying up no other pair."""
+        to = self._register(binary.result)
+        for half, shift, operation in WIDE_OPERATIONS[binary.op]:
+            yield self._half_to_a(binary.left, half, shift)
+            yield self._half_applied(operation, binary.right, half, shift)
+            yield instruction(f"LD {half[to]},A")
+
+    def _half_to_a(self, value: Value, half: dict[str, str], shift: int) -> Item:
+        constant = self._allocation.immediates.get(value)
+        if constant is None:
+            return instruction(f"LD A,{half[self._register(value)]}")
+        return instruction("LD A,n", constant >> shift & BYTE_MASK)
+
+    def _half_applied(
+        self, operation: str, value: Value, half: dict[str, str], shift: int
+    ) -> Item:
+        constant = self._allocation.immediates.get(value)
+        if constant is None:
+            return instruction(f"{operation}{half[self._register(value)]}")
+        return instruction(f"{operation}n", constant >> shift & BYTE_MASK)
+
     def _sign_fixed_for_overflow(self) -> Iterator[Item]:
+        if self._sign_is_exact:
+            return
         plain = self._label(f"signed{next(self._local_labels)}")
         yield instruction("JP PO,nn", plain)
         yield instruction("XOR n", SIGN_BIT)
@@ -205,6 +237,8 @@ class _RegisterCode:
                 yield from self._bitwise(binary)
             case bytewise.COMPARE:
                 yield from self._compare(binary)
+            case bytewise.WIDE_WITH_CONSTANT:
+                yield from self._wide_with_constant(binary)
             case _ if binary.op == "add":
                 yield from self._add(binary)
             case _:

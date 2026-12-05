@@ -7,6 +7,7 @@ from zf80.ir import (
     Binary,
     Block,
     BranchIfZero,
+    Call,
     Const,
     Function,
     Instruction,
@@ -32,6 +33,7 @@ WIDE_WITH_BYTE = "wide-with-byte"
 THROUGH_HL = "through-hl"
 CELL_LOGIC = "cell-logic"
 COMPARE = "compare"
+WIDE_WITH_CONSTANT = "wide-with-constant"
 
 Immediates = dict[Value, int | str]
 
@@ -66,7 +68,11 @@ def path(binary: Binary, facts: ByteFacts, immediates: Immediates) -> str:
         return STEP
     if computable:
         return BYTE
-    return THROUGH_HL if binary.op in ARITHMETIC else CELL_LOGIC
+    if binary.op not in ARITHMETIC:
+        return CELL_LOGIC
+    if isinstance(immediates.get(binary.right), int):
+        return WIDE_WITH_CONSTANT
+    return THROUGH_HL
 
 
 def byte_facts(function: Function, immediates: Immediates) -> ByteFacts:
@@ -102,7 +108,7 @@ def _low_only(function: Function, immediates: Immediates) -> frozenset[Value]:
                     for argument, param in zip(arguments, params[target])
                     if param not in low
                 )
-            case BranchIfZero() | Return():
+            case BranchIfZero() | Return() | Call():
                 return operands(item)
             case _:
                 return ()
