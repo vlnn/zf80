@@ -1,0 +1,153 @@
+from collections.abc import Iterable
+from dataclasses import dataclass
+from enum import Enum
+
+MEMORY_SIZE = 0x10000
+WORD_MASK = 0xFFFF
+
+
+class Operand(Enum):
+    NONE = 0
+    WORD = 2
+
+
+@dataclass(frozen=True)
+class Opcode:
+    mnemonic: str
+    encoding: bytes
+    operand: Operand
+    ticks: int
+
+    @property
+    def size(self) -> int:
+        return len(self.encoding) + self.operand.value
+
+
+def _table(*rows: tuple[str, str, Operand, int]) -> dict[str, Opcode]:
+    return {
+        mnemonic: Opcode(mnemonic, bytes.fromhex(encoding), operand, ticks)
+        for mnemonic, encoding, operand, ticks in rows
+    }
+
+
+OPCODES = _table(
+    ("NOP", "00", Operand.NONE, 4),
+    ("LD HL,nn", "21", Operand.WORD, 10),
+    ("LD DE,nn", "11", Operand.WORD, 10),
+    ("LD HL,(nn)", "2a", Operand.WORD, 16),
+    ("LD (nn),HL", "22", Operand.WORD, 16),
+    ("LD DE,(nn)", "ed5b", Operand.WORD, 20),
+    ("LD (nn),DE", "ed53", Operand.WORD, 20),
+    ("LD A,H", "7c", Operand.NONE, 4),
+    ("EX DE,HL", "eb", Operand.NONE, 4),
+    ("ADD HL,DE", "19", Operand.NONE, 11),
+    ("SBC HL,DE", "ed52", Operand.NONE, 15),
+    ("OR A", "b7", Operand.NONE, 4),
+    ("OR L", "b5", Operand.NONE, 4),
+    ("DEC HL", "2b", Operand.NONE, 6),
+    ("PUSH HL", "e5", Operand.NONE, 11),
+    ("POP HL", "e1", Operand.NONE, 10),
+    ("JP nn", "c3", Operand.WORD, 10),
+    ("JP Z,nn", "ca", Operand.WORD, 10),
+    ("JP NZ,nn", "c2", Operand.WORD, 10),
+    ("CALL nn", "cd", Operand.WORD, 17),
+    ("RET", "c9", Operand.NONE, 10),
+    ("DI", "f3", Operand.NONE, 4),
+    ("HALT", "76", Operand.NONE, 4),
+)
+
+
+@dataclass(frozen=True)
+class Instruction:
+    opcode: Opcode
+    operand: int | str | None = None
+
+
+@dataclass(frozen=True)
+class Label:
+    name: str
+
+
+@dataclass(frozen=True)
+class Space:
+    size: int
+
+
+Item = Instruction | Label | Space
+
+
+@dataclass(frozen=True)
+class Assembly:
+    org: int
+    image: bytes
+    symbols: dict[str, int]
+
+
+def instruction(mnemonic: str, operand: int | str | None = None) -> Instruction:
+    opcode = OPCODES.get(mnemonic)
+    if opcode is None:
+        raise ValueError(f"unknown instruction '{mnemonic}'")
+    _check_operand(opcode, operand)
+    return Instruction(opcode, operand)
+
+
+def assemble(items: Iterable[Item], org: int) -> Assembly:
+    items = tuple(items)
+    symbols = _symbols(items, org)
+    image = b"".join(_encoded(item, symbols) for item in items)
+    if org + len(image) > MEMORY_SIZE:
+        raise ValueError(
+            f"image of {len(image)} bytes at {org:#06x} does not fit in memory"
+        )
+    return Assembly(org, image, symbols)
+
+
+def _check_operand(opcode: Opcode, operand: int | str | None) -> None:
+    if opcode.operand is Operand.NONE and operand is not None:
+        raise ValueError(f"{opcode.mnemonic} takes no operand")
+    if opcode.operand is Operand.WORD and operand is None:
+        raise ValueError(f"{opcode.mnemonic} needs an operand")
+    if isinstance(operand, int) and not 0 <= operand <= WORD_MASK:
+        raise ValueError(f"operand {operand} does not fit in 16 bits")
+
+
+def _symbols(items: tuple[Item, ...], org: int) -> dict[str, int]:
+    symbols: dict[str, int] = {}
+    address = org
+    for item in items:
+        if isinstance(item, Label):
+            if item.name in symbols:
+                raise ValueError(f"label '{item.name}' is defined twice")
+            symbols[item.name] = address
+        address += _size(item)
+    return symbols
+
+
+def _size(item: Item) -> int:
+    match item:
+        case Instruction(opcode):
+            return opcode.size
+        case Space(size):
+            return size
+        case Label():
+            return 0
+
+
+def _encoded(item: Item, symbols: dict[str, int]) -> bytes:
+    match item:
+        case Instruction(opcode, operand):
+            return opcode.encoding + _operand_bytes(operand, symbols)
+        case Space(size):
+            return bytes(size)
+        case Label():
+            return b""
+
+
+def _operand_bytes(operand: int | str | None, symbols: dict[str, int]) -> bytes:
+    if operand is None:
+        return b""
+    if isinstance(operand, str):
+        if operand not in symbols:
+            raise ValueError(f"undefined label '{operand}'")
+        operand = symbols[operand]
+    return operand.to_bytes(2, "little")
