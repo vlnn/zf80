@@ -32,6 +32,8 @@ CELL_COUNT = 0x10000
 BYTE_MAX = 0xFF
 LARGEST_POSITIVE = 0x7FFF
 FULL: Range = (0, CELL_MAX)
+# LINES is a product that the compiler checks before it becomes one.
+PRODUCTS = ("mul", "lines")
 PATIENCE = 3
 NARROWING_ROUNDS = 3
 
@@ -256,7 +258,7 @@ def _combined(op: str, left: Range, right: Range) -> Range:
         return 0, min(left[1], right[1])
     if op in ("or", "xor"):
         return 0, (1 << max(left[1], right[1]).bit_length()) - 1
-    if op == "mul" and left[1] * right[1] <= CELL_MAX:
+    if op in PRODUCTS and left[1] * right[1] <= CELL_MAX:
         return left[0] * right[0], left[1] * right[1]
     if op == "mulhi":
         return left[0] * right[0] // CELL_COUNT, left[1] * right[1] // CELL_COUNT

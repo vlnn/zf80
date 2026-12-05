@@ -20,11 +20,12 @@ from zf80.ir import (
     fresh_ids,
     substituted,
 )
-from zf80.ranges import FULL, value_ranges
+from zf80.ranges import CELL_MAX, FULL, value_ranges
 from zf80.errors import CompileError
 from zf80.pauses import delay
 from zf80.runtime import DIVIDERS, MULTIPLIERS, MULTIPLY_TO_DOUBLE, PAUSE, fastest, pause_for
 
+LINES = "lines"
 PRODUCT, HIGH_PRODUCT = "mul", "mulhi"
 QUOTIENT, REMAINDER = "udiv", "umod"
 FAMILIES = {
@@ -62,6 +63,7 @@ class _Expansion:
         self.same: dict[Value, Value] = {}
 
     def block(self, block: Block) -> Block:
+        block = replace(block, instructions=tuple(map(self._as_a_product, block.instructions)))
         partners = self._partners(block)
         instructions = [
             expanded
@@ -69,6 +71,19 @@ class _Expansion:
             for expanded in self._instruction(instruction, partners)
         ]
         return replace(block, instructions=tuple(instructions))
+
+    def _as_a_product(self, item: Instruction) -> Instruction:
+        """LINES is a multiplication, checked while it still says what it
+        is: a count known now must not come to more than a cell holds."""
+        if not isinstance(item, Binary) or item.op != LINES:
+            return item
+        count, per_line = self._only_value(item.left), self._only_value(item.right)
+        if count is not None and per_line is not None and count * per_line > CELL_MAX:
+            raise CompileError(
+                f"{count} LINES is {count * per_line} T-states, more than the "
+                f"{CELL_MAX} a cell holds"
+            )
+        return replace(item, op=PRODUCT)
 
     def _pause(self, call: Call) -> list[Instruction]:
         """A pause of a count known now becomes the code of that exact

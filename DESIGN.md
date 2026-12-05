@@ -1295,9 +1295,9 @@ kernels go from 1 220 257 to 1 197 551 T-states at `-O2` (0.935× to
 - **Each length is a routine of its own,** always written where it is
   used, with labels of its own. The peephole pass keeps a jump to the
   next instruction whose label says it is there to take time.
-- **The stripes.** The program of 14.1 is 106 bytes. In the harness its
-  eight border writes fall 8 599 T-states apart, the 8 512 of
-  `38 LINES PAUSE` and 87 for the loop and the write, starting about 170
+- **The stripes.** The program of 14.1 is 104 bytes. In the harness its
+  eight border writes fall 8 591 T-states apart, the 8 512 of
+  `38 LINES PAUSE` and 79 for the loop and the write, starting about 165
   after the frame interrupt, at the same points of every frame give or
   take the four T-states of a halted processor.
 - **The words for the machine are not reserved.** `P!`, `P@`, `SYNC`,
@@ -1305,12 +1305,40 @@ kernels go from 1 220 257 to 1 197 551 T-states at `-O2` (0.935× to
   names. The Tetris example, written before `LINES` and `PAUSE` existed,
   has a variable `lines` and a vector `pause`; with `LINES` a word it
   stopped compiling on `main`, and it compiles again unchanged. A core
-  word such as `DUP` still wins over a program's definition of the same
-  name without a word of warning, which is a debt.
-- **What can move the bands.** The tuner may write out or double the loop
-  around a pause, which takes the counter's test out of some passes and
-  makes those bands 14 T-states shorter. It did not here. Contended
-  memory and a real machine's border timing are not modelled.
+  word such as `DUP` cannot be defined again, which the next record adds.
+- **What can move the bands.** Contended memory and a real machine's
+  border timing, neither of which is modelled. The tuner could also have
+  written out or doubled the loop around a pause; the next record stops
+  that.
+
+**After milestone 7: traps closed.** Each of these passed in silence.
+
+- **A core word cannot be defined again.** `: dup … ;` compiled and was
+  never used, since a core word is found before any definition. It is now
+  an error, for words, data, vectors and constants alike. The six words
+  for the machine stay open to a program's own use of their names.
+- **`LINES` does not wrap in silence.** It stays an operation of its own
+  until the multiplications are expanded, and a count known by then that
+  comes to more than a cell holds is an error. `300 LINES PAUSE` used to
+  pause 1 664 T-states.
+- **A loop round a `PAUSE` keeps its shape.** It is never written out or
+  doubled, so every pass takes the same time. This was open in 14.1.
+- **A routine names the registers its arguments arrive in.** The port
+  routines take the port in BC, where `OUT (C),A` and `IN A,(C)` need it,
+  so nothing is moved from pair to pair: 36 T-states from one write to
+  the next where it was 44. The value still travels through HL; A as a
+  place for an argument would make it 29.
+- **`main` failed its own example test** between the merge of the frame
+  words and this: the Tetris example names a variable `lines`. Looking
+  the machine words up after a program's own names repaired it.
+- **Checked against sources:** a 48K frame is 69 888 T-states of 224 a
+  line and a 128K frame 70 908 of 228. For the Scorpion the sources
+  disagree: one gives 312 lines of 224, as here, another gives it the
+  Pentagon's 320 lines and 71 680. It stays 69 888 and unconfirmed.
+- **Still not done:** no snapshot has been loaded in an emulator that
+  draws the border, and contended memory is not modelled. `PAUSE` of a
+  count read at run time stays an error, and fourteen small counts stay
+  impossible, because no instructions that change nothing add up to them.
 
 ### What comes next
 
@@ -1343,9 +1371,9 @@ and no kernel is over 1.04×. The tests enforce both conditions.
 5. **More for loops in rounds.** An odd count, with the odd pass written
    out before the rounds. A count that is not constant, with the rounds
    followed by the passes left over.
-6. **Port access with the port straight in BC and the value in A,** 29
-   T-states a write where it is 44, and routines that say which
-   registers they destroy, of which only "none" exists.
+6. **Port access with the value straight in A,** 29 T-states a write
+   where it is 36, and routines that say which registers they destroy,
+   of which only "none" exists.
 7. **What milestone 7 left.** A page chosen at run time (section 14.2).
    Racing a few global settings in the emulator for programs that
    terminate. Preferring uncontended pages. Sizing the stack's room from
@@ -1494,8 +1522,6 @@ The program above compiles as written.
 - Whether the platform table of section 3 may say that #FE ignores the
   upper half of the port, which would let `OUT (n),A` and `IN A,(n)`
   save the load of BC there.
-- Whether the loop around a `PAUSE` should be kept from being written
-  out or doubled, so that every pass of it takes the same time.
 - The order of `AT`: row then column as in BASIC's `PRINT AT`, or column
   then row as in standard Forth's `AT-XY`.
 - `emit` and `type` above take the names the library of 4.10 will want.

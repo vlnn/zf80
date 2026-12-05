@@ -34,6 +34,7 @@ BINARY = {
     "ult": lambda left, right: -(left < right),
     "eq": lambda left, right: -(left == right),
     "mul": lambda left, right: left * right,
+    "lines": lambda left, right: left * right,
     "mulhi": lambda left, right: left * right >> 16,
     "udiv": lambda left, right: left // right,
     "umod": lambda left, right: left % right,

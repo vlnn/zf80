@@ -50,6 +50,7 @@ MOST_VALUES_IN_A_CALL = 3
 VECTOR_PREFIX = vector_label("")
 Effect = tuple[int, int]
 LOOP_INDEX = "i"
+EXIT = "exit"
 
 STACK_WORDS = {
     "dup": (1, lambda a: (a, a)),
@@ -76,6 +77,19 @@ DOUBLE_WORDS = {"d+": ("add", "carry"), "d-": ("sub", "borrow")}
 UNARY_WORDS = {"rol8": "rol8", "u2/": "shr1"}
 FETCHES = {"c@": Load8, "@": Load16}
 STORES = {"c!": Store8, "!": Store16}
+CORE_WORDS = frozenset(
+    {
+        *STACK_WORDS,
+        *BINARY_WORDS,
+        *PAIRED_WORDS,
+        *DOUBLE_WORDS,
+        *UNARY_WORDS,
+        *FETCHES,
+        *STORES,
+        LOOP_INDEX,
+        EXIT,
+    }
+)
 # The words for the machine, LINES and the routine words below, are looked
 # up after a program's own names: a program that has its own LINES or PAUSE
 # means its own.
@@ -92,6 +106,7 @@ ROUTINE_WORDS = {
 
 
 def lower(program: Program, machine: Machine = SPECTRUM_48K) -> Module:
+    _check_no_core_word_is_defined(program)
     definitions = _by_name(_prelude().definitions + program.definitions)
     data = _data_sizes(program.data, definitions)
     data_pages = _data_pages(program.data, machine)
@@ -181,6 +196,16 @@ def _no_such_page(name: str, page: int, machine: Machine, contents: str) -> str 
         pages = ", ".join(map(str, machine.bank_pages))
         return f"the {machine.name} has no RAM page {page} for {contents}; it has {pages}"
     return None
+
+
+def _check_no_core_word_is_defined(program: Program) -> None:
+    """A core word has its meaning built in and is found before any
+    definition, so one of its name would never be used."""
+    for named in (*program.definitions, *program.data, *program.vectors):
+        if named.name in CORE_WORDS:
+            raise CompileError(
+                f"'{named.name}' is a core word and cannot be defined again", named.token
+            )
 
 
 def _data_pages(declarations: Iterable[Data], machine: Machine) -> dict[str, int]:
@@ -494,7 +519,7 @@ class _WordLowering:
             self._push(*shuffle(*self._pop(arity, token)))
         elif name in BINARY_WORDS:
             self._push(self._binary(BINARY_WORDS[name], *self._pop(2, token)))
-        elif name == "exit":
+        elif name == EXIT:
             self._exit()
         elif name in UNARY_WORDS:
             result = self._value()
@@ -519,7 +544,7 @@ class _WordLowering:
         elif name == LINES:
             (count,) = self._pop(1, token)
             per_line = self._const(self._lowering.machine.line_ticks)
-            self._push(self._binary("mul", count, per_line))
+            self._push(self._binary(LINES, count, per_line))
         elif name in ROUTINE_WORDS:
             routine, taken, left = ROUTINE_WORDS[name]
             results = tuple(self._value() for _ in range(left))
