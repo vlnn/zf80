@@ -46,10 +46,27 @@ uv run python -m zf80.bench kernels --report
 measures the benchmark kernels and prints their T-states and bytes beside
 x80cc's, with the verdict on par. It takes the same level flags.
 
+## Examples
+
+[examples/tetris](examples/tetris) is a Tetris for the 48K that plays by
+itself, ported from `tetris.c`, a Tetris in C for the machines x80cc
+builds for.
+
+```sh
+uv run zf80 examples/tetris/tetris.zf -o tetris.z80
+```
+
 ## Tests
 
 ```sh
 uv run pytest
+```
+
+The examples are built and played in full only when asked, since that
+takes minutes:
+
+```sh
+ZF80_EXAMPLES=1 uv run pytest tests/test_examples.py
 ```
 
 ## Reproducing x80cc's published figures
