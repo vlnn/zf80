@@ -5,7 +5,7 @@ for the Z80. The design is in [DESIGN.md](DESIGN.md).
 
 The language as the compiler accepts it today is described in
 [LANGUAGE.md](LANGUAGE.md). Section 11 of the design tracks progress: all
-fifteen benchmark kernels are ported, and together they cost 0.997 times
+fifteen benchmark kernels are ported, and together they cost 0.990 times
 what x80cc's builds cost.
 
 ## Usage
@@ -15,7 +15,15 @@ uv run zf80 kernels/k_sum.zf
 ```
 
 writes `kernels/k_sum.z80`, a 48K ZX Spectrum snapshot. `-o` chooses the
-output file and `--org` the address of the image.
+output file and `--org` the address of the image. `-Os` compiles for small
+code, `-O3` for speed at any size; `-O2` is the default.
+
+```sh
+uv run python -m zf80.bench kernels --report
+```
+
+measures the benchmark kernels and prints their T-states and bytes beside
+x80cc's, with the verdict on par. It takes the same level flags.
 
 ## Tests
 
