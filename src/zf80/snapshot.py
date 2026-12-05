@@ -55,3 +55,27 @@ def _page(number: int, ram: bytes) -> bytes:
     start = PAGE_ADDRESSES[number] - RAM_START
     header = UNCOMPRESSED_PAGE.to_bytes(2, "little") + bytes([number])
     return header + ram[start : start + PAGE_SIZE]
+
+
+SNA_HEADER_SIZE = 27
+SNA_I_OFFSET = 0
+SNA_SP_OFFSET = 23
+SNA_INTERRUPT_MODE_OFFSET = 25
+RETURN_ADDRESS_SIZE = 2
+
+
+def sna_snapshot(image: bytes, *, org: int, start: int, stack_top: int) -> bytes:
+    """A 48K .sna file. It has no field for PC: the loader returns to the
+    address on top of the stack, so `start` is put there."""
+    ram = bytearray(_ram_with_image(image, org))
+    stack_pointer = (stack_top - RETURN_ADDRESS_SIZE) % MEMORY_SIZE
+    if stack_pointer < RAM_START or org - RETURN_ADDRESS_SIZE < stack_pointer < org + len(image):
+        raise ValueError(
+            f"the return address at {stack_pointer:#06x} would lie outside RAM or inside the image"
+        )
+    _put_word(ram, stack_pointer - RAM_START, start)
+    header = bytearray(SNA_HEADER_SIZE)
+    header[SNA_I_OFFSET] = ROM_I_REGISTER
+    _put_word(header, SNA_SP_OFFSET, stack_pointer)
+    header[SNA_INTERRUPT_MODE_OFFSET] = INTERRUPT_MODE_1
+    return bytes(header) + bytes(ram)

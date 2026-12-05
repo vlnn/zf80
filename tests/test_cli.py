@@ -3,7 +3,7 @@ import pytest
 from zf80.cli import main
 from zf80.compiler import compile_source
 from zf80.levels import DEFAULT, FAST, LEVELS, SMALL
-from zf80.snapshot import z80_snapshot
+from zf80.snapshot import sna_snapshot, z80_snapshot
 
 SOURCE = ": main 0 200 times i 1+ + next ;"
 PRODUCT = "create b 2 allot : main b c@ b 1+ c@ * ;"
@@ -158,3 +158,28 @@ def test_cli_levels_differ_where_a_limit_bites(tmp_path):
         sizes.append(len(compile_source(PRODUCT, level=LEVELS[flag[2:]]).image))
 
     assert sizes[0] < sizes[1], "-Os should produce a shorter image than -O2 for a multiplication"
+
+
+def sna_of(source):
+    assembly = compile_source(source)
+    return sna_snapshot(
+        assembly.image, org=assembly.org, start=assembly.symbols["start"], stack_top=0
+    )
+
+
+@pytest.mark.parametrize(
+    ("options", "written"),
+    [
+        pytest.param(["--format", "sna"], "total.sna", id="format-names-the-file"),
+        pytest.param(["-o", "out.sna"], "out.sna", id="output-suffix-chooses-the-format"),
+        pytest.param(["--format", "sna", "-o", "image.bin"], "image.bin", id="format-wins-over-the-suffix"),
+    ],
+)
+def test_cli_writes_a_sna_file_when_asked(source_file, options, written):
+    options = [o if not o.endswith((".sna", ".bin")) else str(source_file.parent / o) for o in options]
+
+    main([str(source_file), *options])
+
+    assert (source_file.parent / written).read_bytes() == sna_of(SOURCE), (
+        "zf80 should write a .sna file for --format sna or an output named *.sna"
+    )

@@ -6,15 +6,19 @@ from pathlib import Path
 from zf80.compiler import DEFAULT_ORG, compile_source
 from zf80.errors import CompileError
 from zf80.levels import DEFAULT, LEVELS, Level
-from zf80.snapshot import z80_snapshot
+from zf80.snapshot import sna_snapshot, z80_snapshot
 
 STACK_TOP = 0x0000
+WRITERS = {"z80": z80_snapshot, "sna": sna_snapshot}
+DEFAULT_FORMAT = "z80"
 
 
 def main(argv: Sequence[str] | None = None) -> int:
     arguments = _parser().parse_args(argv)
     try:
-        snapshot = _compiled_snapshot(arguments.source, arguments.org, LEVELS[arguments.level])
+        snapshot = _compiled_snapshot(
+            arguments.source, arguments.org, LEVELS[arguments.level], _format(arguments)
+        )
     except CompileError as error:
         separator = ":" if error.line else ": "
         return _fail(f"{arguments.source}{separator}{error}")
@@ -40,6 +44,11 @@ def _parser() -> argparse.ArgumentParser:
         help="s for small code, 2 for the default, 3 for speed at any size",
     )
     parser.add_argument(
+        "--format",
+        choices=sorted(WRITERS),
+        help="snapshot format (default: from the output file's name, else z80)",
+    )
+    parser.add_argument(
         "--org",
         type=lambda text: int(text, 0),
         default=DEFAULT_ORG,
@@ -48,9 +57,9 @@ def _parser() -> argparse.ArgumentParser:
     return parser
 
 
-def _compiled_snapshot(source: Path, org: int, level: Level) -> bytes:
+def _compiled_snapshot(source: Path, org: int, level: Level, format: str) -> bytes:
     assembly = compile_source(source.read_text(), org=org, level=level)
-    return z80_snapshot(
+    return WRITERS[format](
         assembly.image,
         org=assembly.org,
         start=assembly.symbols["start"],
@@ -58,8 +67,14 @@ def _compiled_snapshot(source: Path, org: int, level: Level) -> bytes:
     )
 
 
+def _format(arguments: argparse.Namespace) -> str:
+    """The format asked for, else the one the output file's name implies."""
+    suffix = arguments.output.suffix[1:] if arguments.output else ""
+    return arguments.format or (suffix if suffix in WRITERS else DEFAULT_FORMAT)
+
+
 def _output_path(arguments: argparse.Namespace) -> Path:
-    return arguments.output or arguments.source.with_suffix(".z80")
+    return arguments.output or arguments.source.with_suffix(f".{_format(arguments)}")
 
 
 def _fail(message: str) -> int:
