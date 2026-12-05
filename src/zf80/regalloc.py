@@ -8,6 +8,7 @@ for everything.
 from collections.abc import Iterator
 from collections import Counter, defaultdict
 from dataclasses import dataclass, field, replace
+from heapq import heapify, heappop, heappush
 from itertools import count
 
 from zf80.ir import (
@@ -1021,17 +1022,30 @@ def _coloured(
 
 
 def _simplification_order(constraints: _Constraints) -> list[Value]:
+    """The values, each time taking the one with the fewest neighbours left
+    and forbidden registers; the lower id among equals."""
     remaining = set(constraints.values)
+    pressure = {
+        value: len(constraints.interferes[value] & remaining) + len(constraints.forbidden[value])
+        for value in remaining
+    }
+    counted_by: dict[Value, list[Value]] = defaultdict(list)
+    for value in remaining:
+        for neighbour in constraints.interferes[value] & remaining:
+            counted_by[neighbour].append(value)
+    waiting = [(pressure[value], value.id, value) for value in remaining]
+    heapify(waiting)
     order = []
-
-    def pressure(value: Value) -> tuple[int, int]:
-        neighbours = len(constraints.interferes[value] & remaining)
-        return neighbours + len(constraints.forbidden[value]), value.id
-
-    while remaining:
-        easiest = min(remaining, key=pressure)
+    while waiting:
+        was, _, easiest = heappop(waiting)
+        if easiest not in remaining or was != pressure[easiest]:
+            continue
         remaining.remove(easiest)
         order.append(easiest)
+        for value in counted_by[easiest]:
+            if value in remaining:
+                pressure[value] -= 1
+                heappush(waiting, (pressure[value], value.id, value))
     return order
 
 
