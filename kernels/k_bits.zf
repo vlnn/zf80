@@ -1,0 +1,17 @@
+create text z" The quick brown fox jumps over the lazy dog, twice over the lazy dog."
+create src 2 allot
+create buf 1 allot
+create left 1 allot
+
+: refill ( -- )   src @  dup c@ buf c!  1+ src !  8 left c! ;
+
+: bit ( -- b )
+  left c@ 0= if  refill  then
+  buf c@  dup rol8 1 and  swap 2* buf c!
+  left c@ 1- left c! ;
+
+: k_bits ( -- s )
+  text src !  0 left c!
+  0  480 times  bit if  479 i - +  else  $55 xor  then  next ;
+
+: main ( -- s )   k_bits ;

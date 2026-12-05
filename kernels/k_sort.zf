@@ -1,0 +1,13 @@
+create arr 64 allot
+
+: fill ( -- )
+  12345  arr 32 times
+    swap 25173 * 13849 +  dup u2/ u2/ u2/ u2/  rot tuck !  2 +
+  next  2drop ;
+
+: sort-pair ( p -- )   p @  p 2 + @  > if  p @  p 2 + @ p !  p 2 + !  then ;
+: pass ( n -- )        arr swap times  dup sort-pair  2 +  next  drop ;
+
+: k_sort ( -- x )      fill  31 times  i 1+ pass  next  arr @  arr 30 + @ xor  arr 62 + @ xor ;
+
+: main ( -- x )        k_sort ;

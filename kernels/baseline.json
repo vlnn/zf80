@@ -1,4 +1,8 @@
 {
+  "k_bits": {
+    "ticks": 158284,
+    "size": 132
+  },
   "k_bytes": {
     "ticks": 23862,
     "size": 38
@@ -6,6 +10,10 @@
   "k_calls": {
     "ticks": 29021,
     "size": 68
+  },
+  "k_columns": {
+    "ticks": 724741,
+    "size": 244
   },
   "k_crc": {
     "ticks": 156860,
@@ -22,6 +30,18 @@
   "k_memset": {
     "ticks": 55317,
     "size": 59
+  },
+  "k_sieve": {
+    "ticks": 596834,
+    "size": 145
+  },
+  "k_sort": {
+    "ticks": 330878,
+    "size": 448
+  },
+  "k_string": {
+    "ticks": 516031,
+    "size": 330
   },
   "k_sum": {
     "ticks": 5010,

@@ -1,0 +1,13 @@
+create flags 1024 allot
+
+: set-all ( -- )      flags 1024 walk  1 swap c!  next ;
+: strike ( n -- )     dup 2*  begin  dup 1024 <  while  0 over flags + c!  over +  repeat  2drop ;
+: prime? ( n -- flag )  flags + c@ ;
+
+: k_sieve ( -- count )
+  set-all
+  0  1022 times
+    1023 i -  dup prime? if  swap 1+ swap  dup strike  then  drop
+  next ;
+
+: main ( -- count )   k_sieve ;
