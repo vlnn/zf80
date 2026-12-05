@@ -71,24 +71,26 @@ Affine = tuple[Value | None, int]
 def optimize(module: Module, level: Level = DEFAULT) -> Module:
     """Inlines, folds and expands every word reachable from the entry.
 
-    A word stays a call when it calls itself, or when the level finds it too
-    large to copy to each of several call sites. One of the latter that then
-    cannot be given registers is inlined after all.
+    A word stays a call when it calls itself, when it is placed in a RAM
+    page, or when the level finds it too large to copy to each of several
+    call sites. One of the last kind that then cannot be given registers is
+    inlined after all.
     """
-    recursive = _recursive(module)
-    called = _worth_calling(module, level.inline_limit) - recursive
+    kept = _recursive(module) | set(module.banks)
+    called = _worth_calling(module, level.inline_limit) - kept
     while True:
-        functions = _optimized(module, recursive | called)
+        functions = _optimized(module, kept | called)
         unplaced = {
             name
             for name in called.intersection(functions)
             if placed(functions[name], False, level) is None
         }
         if not unplaced:
-            return Module(
-                functions,
-                _data_used(functions.values(), module.data),
-                vectors_used(functions.values(), module.vectors),
+            return replace(
+                module,
+                functions=functions,
+                data=_data_used(functions.values(), module.data),
+                vectors=vectors_used(functions.values(), module.vectors),
             )
         called -= unplaced
 

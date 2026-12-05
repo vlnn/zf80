@@ -27,6 +27,7 @@ from zf80.ir import (
 )
 from zf80.labels import data_label, vector_label, word_label, word_named_by
 from zf80.lexer import Token
+from zf80.machines import SPECTRUM_48K, Machine
 from zf80.parser import parse
 from zf80.syntax import (
     Begin,
@@ -44,7 +45,7 @@ from zf80.syntax import (
 )
 
 ENTRY = "main"
-MOST_VALUES_THROUGH_A_VECTOR = 3
+MOST_VALUES_IN_A_CALL = 3
 VECTOR_PREFIX = vector_label("")
 Effect = tuple[int, int]
 LOOP_INDEX = "i"
@@ -75,7 +76,7 @@ FETCHES = {"c@": Load8, "@": Load16}
 STORES = {"c!": Store8, "!": Store16}
 
 
-def lower(program: Program) -> Module:
+def lower(program: Program, machine: Machine = SPECTRUM_48K) -> Module:
     definitions = _by_name(_prelude().definitions + program.definitions)
     data = _data_sizes(program.data, definitions)
     vectors = _vector_effects(program.vectors, definitions, data)
@@ -83,7 +84,39 @@ def lower(program: Program) -> Module:
     for definition in program.definitions:
         lowering.function(definition.name)
     functions = _reachable_from_entry(lowering)
-    return Module(functions, data, vectors_used(functions.values(), vectors))
+    banks = _pages(program.definitions, functions, machine)
+    return Module(functions, data, vectors_used(functions.values(), vectors), banks)
+
+
+def _pages(
+    definitions: Iterable[Definition], functions: dict[str, Function], machine: Machine
+) -> dict[str, int]:
+    """The RAM page of every reachable word that is placed in one."""
+    placed = [d for d in definitions if d.bank is not None]
+    for definition in placed:
+        _check_placement(definition, functions.get(definition.name), machine)
+    return {d.name: d.bank for d in placed if d.name in functions}
+
+
+def _check_placement(
+    definition: Definition, function: Function | None, machine: Machine
+) -> None:
+    name, page = definition.name, definition.bank
+    if name == ENTRY:
+        problem = f"'{name}' is where the program starts and cannot be placed in a page"
+    elif not machine.is_paged:
+        problem = (
+            f"'{name}' is placed in RAM page {page}, but the {machine.name} "
+            "has no paged memory"
+        )
+    elif page not in machine.bank_pages:
+        pages = ", ".join(map(str, machine.bank_pages))
+        problem = f"the {machine.name} has no RAM page {page} for code; it has {pages}"
+    elif function and max(len(function.params), function.result_count) > MOST_VALUES_IN_A_CALL:
+        problem = f"'{name}' is placed in a page and passes more than three values one way"
+    else:
+        return
+    raise CompileError(problem, definition.token)
 
 
 def _vector_effects(
@@ -97,7 +130,7 @@ def _vector_effects(
         if vector.name in effects or vector.name in definitions or vector.name in data:
             raise CompileError(f"'{vector.name}' is already defined", vector.token)
         effect = len(vector.signature.inputs), len(vector.signature.outputs)
-        if max(effect) > MOST_VALUES_THROUGH_A_VECTOR:
+        if max(effect) > MOST_VALUES_IN_A_CALL:
             raise CompileError(
                 f"vector '{vector.name}' passes more than three values one way",
                 vector.token,

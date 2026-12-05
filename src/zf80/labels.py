@@ -23,6 +23,15 @@ def word_named_by(label: object) -> str | None:
     return None
 
 
+PAGE_IN = "page in"
+PAGE_NOW = "page now"
+
+
+def far_label(name: str) -> str:
+    """Where a word placed in a RAM page is entered from outside that page."""
+    return f"far:{name}"
+
+
 def vector_label(name: str) -> str:
     """Where a vector keeps the address it jumps to."""
     return f"vector:{name}"

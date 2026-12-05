@@ -23,7 +23,7 @@ RESERVED = frozenset(
         ":", ";", "(", ")", "--",
         "times", "walk", "next", "if", "else", "then", "create", "allot",
         "begin", "until", "again", "while", "repeat", "c,", ",",
-        "constant", "variable", "vector", "is",
+        "constant", "variable", "vector", "is", "bank", "resident",
     }
 )
 CELL_SIZE = 2
@@ -164,7 +164,33 @@ def _definition(tokens: _Tokens) -> Definition:
     unclosed = CompileError(
         f"definition of '{name.text}' is not closed with ';'", colon
     )
-    return Definition(name.word, signature, _body(tokens, ";", unclosed), name)
+    body = _body(tokens, ";", unclosed)
+    return Definition(name.word, signature, body, name, _placement(tokens))
+
+
+def _placement(tokens: _Tokens) -> int | None:
+    """Reads BANK n and RESIDENT after a definition; the page, if one is named."""
+    page = None
+    resident = False
+    while tokens.next_is("bank") or tokens.next_is("resident"):
+        attribute = tokens.take()
+        if attribute.word == "bank":
+            page = _page_number(tokens, attribute)
+        else:
+            resident = True
+        if resident and page is not None:
+            raise CompileError(
+                "a word cannot be placed both in a page and in memory that is always there",
+                attribute,
+            )
+    return page
+
+
+def _page_number(tokens: _Tokens, attribute: Token) -> int:
+    missing = CompileError("BANK needs a page number", attribute)
+    if not tokens.next_is_number():
+        raise missing
+    return _as_cell(_literal_value(tokens.take().text), attribute)
 
 
 def _definition_name(tokens: _Tokens, colon: Token) -> Token:

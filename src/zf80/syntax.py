@@ -77,10 +77,13 @@ class Data:
 
 @dataclass(frozen=True)
 class Definition:
+    """`bank` is the RAM page the word is to be placed in, if it names one."""
+
     name: str
     signature: Signature | None
     body: tuple[Node, ...]
     token: Token = _position()
+    bank: int | None = None
 
 
 @dataclass(frozen=True)

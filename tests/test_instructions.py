@@ -7,6 +7,7 @@ from zf80.harness import run_image
 from zf80.instructions import (
     OPCODES,
     Address,
+    Bank,
     Label,
     Operand,
     Space,
@@ -242,3 +243,41 @@ def test_an_address_item_assembles_to_where_its_label_is():
 def test_an_address_item_needs_its_label_defined():
     with pytest.raises(ValueError, match="undefined label 'nowhere'"):
         image_of(Address("nowhere"))
+
+
+def test_items_after_a_bank_go_into_that_page_from_the_window_start():
+    assembly = assemble(
+        [
+            instruction("CALL nn", "far"),
+            Bank(3),
+            Label("far"),
+            instruction("RET"),
+            Bank(None),
+            Label("back"),
+            instruction("NOP"),
+        ],
+        ORG,
+    )
+
+    assert (assembly.image, assembly.banks, assembly.symbols) == (
+        b"\xcd\x00\xc0\x00",
+        {3: b"\xc9"},
+        {"far": 0xC000, "back": ORG + 3},
+    ), "a Bank item should send what follows to its page, addressed from #C000"
+
+
+def test_a_bank_continues_where_its_page_left_off():
+    assembly = assemble(
+        [Bank(1), instruction("NOP"), Bank(4), Label("other"), instruction("RET"), Bank(1), Label("second"), instruction("RET")],
+        ORG,
+    )
+
+    assert (assembly.banks, assembly.symbols) == (
+        {1: b"\x00\xc9", 4: b"\xc9"},
+        {"other": 0xC000, "second": 0xC001},
+    ), "returning to a page should continue after what is already there"
+
+
+def test_a_page_holds_no_more_than_the_window():
+    with pytest.raises(ValueError, match="does not fit in RAM page 6"):
+        assemble([Bank(6), Space(0x4001)], ORG)
