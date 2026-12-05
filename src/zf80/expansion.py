@@ -20,9 +20,12 @@ from zf80.ir import (
     fresh_ids,
     substituted,
 )
-from zf80.ranges import FULL, value_ranges
-from zf80.runtime import DIVIDERS, MULTIPLIERS, MULTIPLY_TO_DOUBLE, fastest
+from zf80.ranges import CELL_MAX, FULL, value_ranges
+from zf80.errors import CompileError
+from zf80.pauses import delay
+from zf80.runtime import DIVIDERS, MULTIPLIERS, MULTIPLY_TO_DOUBLE, PAUSE, fastest, pause_for
 
+LINES = "lines"
 PRODUCT, HIGH_PRODUCT = "mul", "mulhi"
 QUOTIENT, REMAINDER = "udiv", "umod"
 FAMILIES = {
@@ -60,6 +63,7 @@ class _Expansion:
         self.same: dict[Value, Value] = {}
 
     def block(self, block: Block) -> Block:
+        block = replace(block, instructions=tuple(map(self._as_a_product, block.instructions)))
         partners = self._partners(block)
         instructions = [
             expanded
@@ -67,6 +71,35 @@ class _Expansion:
             for expanded in self._instruction(instruction, partners)
         ]
         return replace(block, instructions=tuple(instructions))
+
+    def _as_a_product(self, item: Instruction) -> Instruction:
+        """LINES is a multiplication, checked while it still says what it
+        is: a count known now must not come to more than a cell holds."""
+        if not isinstance(item, Binary) or item.op != LINES:
+            return item
+        count, per_line = self._only_value(item.left), self._only_value(item.right)
+        if count is not None and per_line is not None and count * per_line > CELL_MAX:
+            raise CompileError(
+                f"{count} LINES is {count * per_line} T-states, more than the "
+                f"{CELL_MAX} a cell holds"
+            )
+        return replace(item, op=PRODUCT)
+
+    def _pause(self, call: Call) -> list[Instruction]:
+        """A pause of a count known now becomes the code of that exact
+        length, which takes no argument when the program runs."""
+        (count,) = call.arguments
+        ticks = self._only_value(count)
+        if ticks is None:
+            raise CompileError("PAUSE needs a number of T-states that is known when compiling")
+        if ticks == 0:
+            return []
+        if delay(ticks) is None:
+            raise CompileError(
+                f"PAUSE cannot take exactly {ticks} T-states; it can take 4, "
+                "any even number from 8, 21, 25, and anything from 28"
+            )
+        return [Call(pause_for(ticks), (), ())]
 
     def _partners(self, block: Block) -> Partners:
         """Results that one call can deliver together: both cells of a product,
@@ -86,6 +119,8 @@ class _Expansion:
         )
 
     def _instruction(self, item: Instruction, partners: Partners) -> list[Instruction]:
+        if isinstance(item, Call) and item.callee == PAUSE:
+            return self._pause(item)
         if not isinstance(item, Binary) or item.op not in KNOWN_BY_RANGE:
             return [item]
         if item.result in self._computed:

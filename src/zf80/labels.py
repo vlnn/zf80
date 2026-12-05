@@ -76,6 +76,7 @@ def word_written_in(
 
 
 SELDOM = ".seldom"
+TIMING = ".takes-time"
 PASSES_PER_ARRIVAL = 256
 
 
@@ -88,3 +89,13 @@ def seldom_label(function: str, block: str, number: int) -> str:
 
 def is_seldom(label: str) -> bool:
     return SELDOM in label
+
+
+def timing_label(number: int) -> str:
+    """A label inside code that is there to take time. A jump to it stays
+    even where it leads to the next instruction."""
+    return f"pause{number}{TIMING}"
+
+
+def is_timing(label: object) -> bool:
+    return isinstance(label, str) and TIMING in label

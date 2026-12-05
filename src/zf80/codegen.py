@@ -58,7 +58,13 @@ from zf80.errors import CompileError
 from zf80.placement import placed
 from zf80.regalloc import ABI_REGISTERS
 from zf80.regcode import register_code
-from zf80.runtime import COMPACT, NEED_THE_FRAME_INTERRUPT, ROUTINES, Routine
+from zf80.runtime import (
+    COMPACT,
+    NEED_THE_FRAME_INTERRUPT,
+    ROUTINES,
+    Routine,
+    argument_registers,
+)
 
 SLOT_SIZE = 2
 JUMP = OPCODES["JP nn"].encoding
@@ -467,7 +473,9 @@ class _FunctionCode:
         yield self._store(result)
 
     def _call(self, call: Call) -> Iterator[Item]:
-        for argument, register in zip(call.arguments, ABI_REGISTERS):
+        for argument, register in zip(
+            call.arguments, argument_registers(call.callee, ABI_REGISTERS)
+        ):
             yield instruction(f"LD {register},(nn)", self._slot(argument))
         yield instruction("CALL nn", word_label(call.callee))
         for result, register in zip(call.results, ABI_REGISTERS):

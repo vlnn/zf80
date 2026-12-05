@@ -212,6 +212,7 @@ Nothing answers a port where these examples are run, so the read leaves
 | `SYNC` | `( -- )` | waits for the next frame to start |
 | `FRAMES` | `( -- n )` | the frames counted since the program started |
 | `LINES` | `( n -- t )` | the T-states of n scan lines on the machine built for |
+| `PAUSE` | `( t -- )` | takes exactly t T-states and changes nothing else |
 
 The machine interrupts the processor once a frame, fifty times a second.
 A program that uses `SYNC` or `FRAMES` gets a handler for that interrupt,
@@ -224,6 +225,35 @@ every frame, give or take the four T-states a stopped processor steps in.
 : main ( -- frames t )   sync sync  frames  38 lines ;
 \ main leaves 2 8512
 ```
+
+`PAUSE` is for timing by hand. Its count has to be known when
+compiling, and the code for it takes exactly that many T-states: no
+register is saved or moved for its sake, and none is changed by it. It
+can take 4, any even number from 8, 21, 25, and anything from 28. A count
+is a cell, so the longest pause is 65 535 T-states, a little under a
+frame. `LINES` of a count known when compiling is an error when it comes
+to more than that; of a count only known when the program runs it wraps
+like any multiplication.
+
+```forth
+8 constant bands
+: border ( colour -- )   $fe p! ;
+: band ( colour -- )     border  38 lines pause ;
+: main ( -- n )          sync  bands times  i band  next  frames ;
+\ main leaves 1
+```
+
+This paints eight bands of 38 lines down the border of one frame. The
+bands start 8 591 T-states apart: the 8 512 of the pause and 79 for the
+loop and the write, the same every time. A loop with a `PAUSE` in it is
+compiled as it is written, never written out or doubled, so that every
+pass of it takes the same time.
+
+None of the words for the machine is reserved: `P!`, `P@`, `SYNC`,
+`FRAMES`, `LINES` and `PAUSE`. A program that defines a word, data or a
+vector of one of these names means its own wherever it writes the name.
+Every other word in these tables is a core word, and defining its name
+again is an error.
 
 A frame is 69 888 T-states and a line 224 on the 48K and the Scorpion;
 on the 128K they are 70 908 and 228. A program with the handler has to
@@ -457,6 +487,11 @@ as the machine is on ends its `main` in a loop with no way out, such as
 | Source | Message |
 |---|---|
 | `: helper 1 ;` | program has no 'main' word |
+| `: dup ( n -- m ) 1+ ; : main 5 dup ;` | 'dup' is a core word and cannot be defined again |
+| `variable swap : main 1 ;` | 'swap' is a core word and cannot be defined again |
+| `: main 300 lines ;` | 300 LINES is 67200 T-states, more than the 65535 a cell holds |
+| `create b 100 , : main b @ pause ;` | PAUSE needs a number of T-states that is known when compiling |
+| `: main 5 pause ;` | PAUSE cannot take exactly 5 T-states; it can take 4, any even number from 8, 21, 25, and anything from 28 |
 | `: main dup ;` | 'main' cannot take inputs |
 | `: main foo ;` | unknown word 'foo' |
 | `: x 1 ; : x 2 ; : main x ;` | 'x' is already defined |

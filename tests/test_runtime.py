@@ -105,10 +105,10 @@ def test_every_routine_that_computes_has_an_expected_result():
         pytest.param(0, 0xBFFD, (0xBFFD, 0), id="zero"),
     ],
 )
-def test_port_out_routine_writes_the_low_byte_of_hl_to_the_port_in_de(table, value, port, written):
+def test_port_out_routine_writes_the_low_byte_of_hl_to_the_port_in_bc(table, value, port, written):
     caller = [
         instruction("LD HL,nn", value),
-        instruction("LD DE,nn", port),
+        instruction("LD BC,nn", port),
         instruction("CALL nn", word_label(runtime.PORT_OUT)),
         instruction("RET"),
     ]
@@ -121,9 +121,9 @@ def test_port_out_routine_writes_the_low_byte_of_hl_to_the_port_in_de(table, val
 
 @pytest.mark.parametrize("table", TABLES)
 @pytest.mark.parametrize("port", [0xFEFE, 0x7FFE, 0x00FE])
-def test_port_in_routine_returns_the_answer_of_the_port_in_hl_as_a_byte(table, port):
+def test_port_in_routine_returns_the_answer_of_the_port_in_bc_as_a_byte(table, port):
     caller = [
-        instruction("LD HL,nn", port),
+        instruction("LD BC,nn", port),
         instruction("CALL nn", word_label(runtime.PORT_IN)),
         instruction("RET"),
     ]

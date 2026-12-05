@@ -1,8 +1,11 @@
 from collections.abc import Iterator
 from itertools import count
 
+from dataclasses import replace
+
 from zf80 import bytewise
 from zf80.addresses import half_of
+from zf80.instructions import Instruction as Emitted
 from zf80.instructions import Item, Label, instruction
 from zf80.ir import (
     Binary,
@@ -32,7 +35,7 @@ from zf80.labels import block_label, result_slot, seldom_label, word_label
 from zf80.levels import DEFAULT, Level
 from zf80.liveness import backwards, live_out
 from zf80.peephole import tidy
-from zf80.runtime import ROUTINES
+from zf80.runtime import argument_registers, routine_called
 from zf80.regalloc import ABI_REGISTERS, ACCUMULATOR, OVERLAPS, Allocation
 
 HIGH = {"HL": "H", "DE": "D", "BC": "B"}
@@ -301,7 +304,9 @@ class _RegisterCode:
         yield from parallel_moves(
             [
                 (register, self._source(argument))
-                for argument, register in zip(call.arguments, ABI_REGISTERS)
+                for argument, register in zip(
+                    call.arguments, argument_registers(call.callee, ABI_REGISTERS)
+                )
             ]
         )
         yield from self._entered(call.callee)
@@ -316,11 +321,29 @@ class _RegisterCode:
 
     def _entered(self, callee: str) -> Iterator[Item]:
         """A call, or the routine itself where it is short and speed counts."""
-        routine = ROUTINES.get(callee)
-        if routine is not None and routine.short and self._short_routines_in_place:
-            yield from routine.body
+        routine = routine_called(callee)
+        in_place = routine is not None and routine.short
+        if in_place and (self._short_routines_in_place or routine.never_called):
+            yield from self._written_here(routine.body)
         else:
             yield instruction("CALL nn", word_label(callee))
+
+    def _written_here(self, body: tuple[Item, ...]) -> Iterator[Item]:
+        """A routine's body with labels of its own, since it may stand in
+        more than one place."""
+        site = next(self._local_labels)
+        own = {
+            item.name: self._label(f"{item.name}.{site}")
+            for item in body
+            if isinstance(item, Label)
+        }
+        for item in body:
+            if isinstance(item, Label):
+                yield Label(own[item.name])
+            elif isinstance(item, Emitted) and item.operand in own:
+                yield replace(item, operand=own[item.operand])
+            else:
+                yield item
 
     def _compare(self, binary: Binary) -> Iterator[Item]:
         """Subtracts right from left through A, leaving sign and overflow flags."""
