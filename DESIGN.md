@@ -1195,6 +1195,42 @@ kernels go from 1 220 257 to 1 197 551 T-states at `-O2` (0.935× to
   entered on 172 of them. That is about 33 000 T-states, and it needs a
   value to live in a register on one path and in memory on another.
 
+**After milestone 7: ports and a `main` that does not end.** Decided
+2026-12-05 from the first four points of the proposal in 14.1.
+
+- **`P!` is `( value port -- )` and `P@` is `( port -- value )`.** The
+  low byte of the value is written; the answer is a byte.
+- **All sixteen bits of the port reach the bus.** The port goes through
+  BC to `OUT (C),A` and `IN A,(C)`. The short forms that put A on the
+  upper half are not used; whether the platform table may allow them for
+  #FE stays open in 14.1.
+- **Port access is left alone by every pass.** A port word is a call to a
+  runtime routine marked as acting. Such a call is never worked out when
+  compiling, and like any call it is never dropped, merged or moved
+  across another effect. So every `P!` that runs makes its write, in
+  order, and every `P@` asks its port again. One point went beyond the
+  proposal: a read whose answer is dropped is still made, since reading
+  a port can itself mean something to the hardware.
+- **Checked at every stage.** The same programs are run on the
+  intermediate form after lowering, after optimising and after tuning,
+  by an interpreter with the harness's port model, and on the code at
+  each level. Each must make the same writes in the same order and the
+  same number of reads.
+- **Written in place.** The two routines are four and five instructions.
+  At `-O2` and `-O3` they stand where the call was: 44 T-states from one
+  write to the next, where a call takes 71. `-Os` calls. Going through
+  the routine's registers still costs: `LD BC,port : LD A,value :
+  OUT (C),A` would be 29, and needs the allocator to put a value in BC
+  and another in A on request.
+- **`main` may loop for ever.** `BEGIN … AGAIN` in `main` compiled
+  already. The harness gained `run_for`, which runs an image for a given
+  number of T-states and hands back registers, memory and port writes as
+  they stand. Each port write carries the T-state it was made at, so a
+  test can check when the border changed. `zf80 --profile` and `--tune`
+  say that the program did not return.
+- **Not built:** `SYNC`, `PAUSE`, `lines` and the interrupt handler they
+  need, which stay proposed in 14.1.
+
 ### What comes next
 
 **Where the par gate stands.** The suite is at 0.918× of x80cc at `-O2`
@@ -1225,7 +1261,9 @@ and no kernel is over 1.04×. The tests enforce both conditions.
 5. **More for loops in rounds.** An odd count, with the odd pass written
    out before the rounds. A count that is not constant, with the rounds
    followed by the passes left over.
-6. **What milestone 7 left.** A page chosen at run time (section 14.2).
+6. **Time.** The interrupt handler, `SYNC`, `PAUSE` and `lines` (section
+   14.1), and port access with the port straight in BC and the value in A.
+7. **What milestone 7 left.** A page chosen at run time (section 14.2).
    Racing a few global settings in the emulator for programs that
    terminate. Preferring uncontended pages. Sizing the stack's room from
    the call graph.
@@ -1296,9 +1334,11 @@ once it is decided.
 Proposed 2026-12-05. The program is a line of text over colour stripes in
 the border. It is the first candidate for the examples of section 10.
 
-**What exists.** This version compiles today, to 139 bytes at `-O2`. It
+**What exists.** This version compiles today, to 206 bytes at `-O2`; it
+was 139 when this was written, before long loops ran in rounds. It
 reads the glyphs from the ROM font and paints its stripes into the
-attribute area, because the border cannot be reached yet.
+attribute area, because the border could not be reached when it was
+written. It can be now, with `P!`, though not yet in time with the beam.
 
 ```forth
 $4000 constant screen
@@ -1333,7 +1373,8 @@ The border stayed as it was. Only a write to port #FE changes it, and the
 colour has to be changed while the beam moves down the frame, so the
 program must keep running and must keep time.
 
-**What the border needs.** None of this compiles today.
+**What the border needs.** Of this, `border` and the `main` that never
+ends compile today. `lines`, `pause` and `sync` do not.
 
 ```forth
 8 constant bands
@@ -1349,38 +1390,24 @@ program must keep running and must keep time.
 Eight bands of 38 lines cover 304 of a frame's 312 lines. The rest is slack
 for the loop itself, so `sync` always finds the frame it expects.
 
+**Decided 2026-12-05 and built:** `P!` and `P@`, the port as a cell with
+all sixteen bits on the bus, port access as an effect no pass touches, and
+a `main` that loops for ever with a harness that can run it for a number
+of T-states. Section 11 records how.
+
 **Proposed.**
 
-1. **`P!` is `( value port -- )` and `P@` is `( port -- value )`,** the
-   order of `!` and `@`. Both words are in the core list (4.5) with no
-   stated effect.
-2. **A port is a cell, and all sixteen bits reach the bus.** The Spectrum
-   decodes the upper half of the address: keyboard rows are selected by
-   it, and #7FFD, #BFFD and #FFFD differ only there. The general form is
-   `OUT (C),r` and `IN r,(C)` with the port in BC. `OUT (n),A` and
-   `IN A,(n)` put A on the upper half and save the load of BC; they are
-   correct only where the machine ignores those bits. Whether
-   the platform table of section 3 may say so for #FE is open.
-3. **Port access is an effect the optimiser leaves alone.** A write is
-   never dropped, merged with another or moved across another effect. A
-   read is never reused or folded. The reference interpreter of section 9
-   gets the same port model the harness has.
-4. **`main` may loop for ever.** The compiler already accepts
-   `BEGIN … AGAIN` with no `EXIT` in `main`. The harness does not: it
-   stops only at the exit trap and raises when the budget runs out. It
-   needs a way to run for a given number of T-states and hand back the
-   port writes and memory as they stand.
-5. **`SYNC ( -- )` waits for the next frame.** It is `HALT`, and depends
+1. **`SYNC ( -- )` waits for the next frame.** It is `HALT`, and depends
    on the handler of section 6, which is not built.
-6. **`n PAUSE` takes exactly n T-states when n is a constant.** The
+2. **`n PAUSE` takes exactly n T-states when n is a constant.** The
    instruction table knows the cost of everything the compiler emits, so
    it can build a counted loop and pad the remainder. An empty
    `TIMES … NEXT` is then free to be removed as dead code, and delays do
    not need `CODE` words. Exact means uncontended T-states with no
    interrupt inside the pause, the measure of section 2.3.
-7. **`lines ( n -- t )` comes from the platform layer.** A line is 224
+3. **`lines ( n -- t )` comes from the platform layer.** A line is 224
    T-states on a 48K and 228 on a 128K.
-8. **Memory the interrupt handler writes is read afresh every time.** A
+4. **Memory the interrupt handler writes is read afresh every time.** A
    loop that waits on the frame counter reads it twice with no store in
    between; "Reading memory once" (section 11, what comes next) would
    merge the two reads and the loop would never end. The whole program is
@@ -1390,6 +1417,9 @@ for the loop itself, so `sync` always finds the frame it expects.
 
 **Open.**
 
+- Whether the platform table of section 3 may say that #FE ignores the
+  upper half of the port, which would let `OUT (n),A` and `IN A,(n)`
+  save the load of BC there.
 - The name of the frame counter and its width. A cell wraps after about
   22 minutes at 50 frames a second.
 - `PAUSE` with a count that is not a constant: a loop with a stated cost
@@ -1401,14 +1431,9 @@ for the loop itself, so `sync` always finds the frame it expects.
 
 **Order of work,** test-first as in section 9.
 
-1. `OUT` and `IN` in the instruction table, each checked against the
-   emulator like every other entry.
-2. `P!`, tested on the port writes the harness records.
-3. `P@`, tested with the harness's port input.
-4. Running for a number of T-states; an endless `main` whose border writes
-   are the test's evidence.
-5. `SYNC`, `PAUSE` and `lines`, together with the interrupt handler in
-   milestone 7.
+1. The interrupt handler of section 6 and a frame counter.
+2. `SYNC`, tested on the frame an endless `main` writes its border in.
+3. `PAUSE` and `lines`, tested on the T-states between two border writes.
 
 ### 14.2 A page chosen at run time, and data moved between pages
 

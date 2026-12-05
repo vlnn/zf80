@@ -421,6 +421,11 @@ fit, that is an error.
 returns the top one in HL to whoever called the image, which is how the
 benchmark kernels report their checksums.
 
+`main` may also never return. A program that draws or plays for as long
+as the machine is on ends its `main` in a loop with no way out, such as
+`: main ( -- ) begin 1 $fe p! 2 $fe p! again ;`. It leaves nothing, and
+`zf80 --profile` and `--tune`, which run a program to its end, refuse it.
+
 ## What the compiler rejects
 
 | Source | Message |
