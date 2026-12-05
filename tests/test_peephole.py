@@ -2,6 +2,7 @@ import pytest
 
 from zf80.effects import ALL
 from zf80.instructions import Label, instruction
+from zf80.labels import timing_label
 from zf80.peephole import tidy
 
 
@@ -246,4 +247,14 @@ def test_tidy_leaves_a_byte_in_a_through_a_chain_of_comparisons():
     assert tidied(lines) == without(lines, 2, 6, 9, 14, 19), (
         "tidy should keep the tested byte in A alone: no copy kept in C, no "
         "reload before each comparison, no jump to the next instruction"
+    )
+
+
+def test_a_jump_that_is_there_to_take_time_stays():
+    onward = timing_label(0)
+    items = [instruction("JP nn", onward), Label(onward), instruction("RET")]
+
+    assert tidy(items, ()) == items, (
+        "a jump to the next instruction inside a pause is ten T-states "
+        "someone asked for"
     )

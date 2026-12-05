@@ -29,7 +29,7 @@ from zf80.labels import data_label, vector_label, word_label, word_named_by
 from zf80.lexer import Token
 from zf80.machines import SPECTRUM_48K, Machine
 from zf80.parser import parse
-from zf80.runtime import FRAMES, PORT_IN, PORT_OUT, SYNC, is_routine
+from zf80.runtime import FRAMES, PAUSE, PORT_IN, PORT_OUT, SYNC, is_routine
 from zf80.syntax import (
     Begin,
     Data,
@@ -84,6 +84,7 @@ ROUTINE_WORDS = {
     "p@": (PORT_IN, 1, 1),
     "sync": (SYNC, 0, 0),
     "frames": (FRAMES, 0, 1),
+    "pause": (PAUSE, 1, 0),
 }
 
 

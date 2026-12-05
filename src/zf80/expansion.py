@@ -21,7 +21,9 @@ from zf80.ir import (
     substituted,
 )
 from zf80.ranges import FULL, value_ranges
-from zf80.runtime import DIVIDERS, MULTIPLIERS, MULTIPLY_TO_DOUBLE, fastest
+from zf80.errors import CompileError
+from zf80.pauses import delay
+from zf80.runtime import DIVIDERS, MULTIPLIERS, MULTIPLY_TO_DOUBLE, PAUSE, fastest, pause_for
 
 PRODUCT, HIGH_PRODUCT = "mul", "mulhi"
 QUOTIENT, REMAINDER = "udiv", "umod"
@@ -68,6 +70,22 @@ class _Expansion:
         ]
         return replace(block, instructions=tuple(instructions))
 
+    def _pause(self, call: Call) -> list[Instruction]:
+        """A pause of a count known now becomes the code of that exact
+        length, which takes no argument when the program runs."""
+        (count,) = call.arguments
+        ticks = self._only_value(count)
+        if ticks is None:
+            raise CompileError("PAUSE needs a number of T-states that is known when compiling")
+        if ticks == 0:
+            return []
+        if delay(ticks) is None:
+            raise CompileError(
+                f"PAUSE cannot take exactly {ticks} T-states; it can take 4, "
+                "any even number from 8, 21, 25, and anything from 28"
+            )
+        return [Call(pause_for(ticks), (), ())]
+
     def _partners(self, block: Block) -> Partners:
         """Results that one call can deliver together: both cells of a product,
         or the quotient and remainder of one division."""
@@ -86,6 +104,8 @@ class _Expansion:
         )
 
     def _instruction(self, item: Instruction, partners: Partners) -> list[Instruction]:
+        if isinstance(item, Call) and item.callee == PAUSE:
+            return self._pause(item)
         if not isinstance(item, Binary) or item.op not in KNOWN_BY_RANGE:
             return [item]
         if item.result in self._computed:

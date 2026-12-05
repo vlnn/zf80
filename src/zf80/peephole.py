@@ -5,6 +5,7 @@ from itertools import islice, takewhile
 
 from zf80.effects import ALL, effect
 from zf80.instructions import Instruction, Item, Label
+from zf80.labels import is_timing
 
 SINGLES = "ABCDEHL"
 PAIRS = ("BC", "DE", "HL")
@@ -57,7 +58,7 @@ def _without_jumps_to_what_follows(items: list[Item]) -> list[Item]:
 
 def _jumps_to_what_follows(items: list[Item], index: int) -> bool:
     item = items[index]
-    if not (_mnemonic(item) or "").startswith(JUMPS):
+    if not (_mnemonic(item) or "").startswith(JUMPS) or is_timing(item.operand):
         return False
     following = islice(items, index + 1, None)
     labels = takewhile(lambda later: isinstance(later, Label), following)

@@ -11,6 +11,7 @@ from functools import cache
 from itertools import count
 
 from zf80.instructions import Item, Label, instruction
+from zf80.labels import timing_label
 
 NOP, JUMP_ON, COMPARE = 4, 10, 7
 SAVING_AF = 11 + 10
@@ -21,7 +22,6 @@ MOST_PASSES = 256
 A_FULL_INNER_LOOP = LOADING_A_COUNT + MOST_PASSES * A_PASS + A_PASS
 AROUND_NESTED_LOOPS = SAVING_AF_AND_BC + LOADING_A_COUNT
 SHORTEST_LOOP = SAVING_AF_AND_BC + LOADING_A_COUNT + 2 * A_PASS
-LABEL = "pause"
 
 
 def delay(ticks: int) -> tuple[Item, ...] | None:
@@ -102,7 +102,7 @@ class _Delay:
             yield Label(onward)
 
     def _label(self) -> str:
-        return f"{LABEL}{next(self._labels)}"
+        return timing_label(next(self._labels))
 
 
 @cache

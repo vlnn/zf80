@@ -58,6 +58,7 @@ from zf80.bytewise import (
 from zf80.labels import spill_slot
 from zf80.loops import loop_depths
 from zf80.ranges import unsigned_comparisons, value_ranges
+from zf80.runtime import routine_called
 from zf80.liveness import backwards, live_before_instructions, live_out
 
 REGISTERS = ("HL", "DE", "BC")
@@ -242,7 +243,7 @@ def _split_block(
     index = 0
     while index < len(instructions):
         call = instructions[index]
-        if isinstance(call, Call):
+        if isinstance(call, Call) and not _keeps_everything(call):
             rest = replace(
                 block,
                 instructions=tuple(instructions[index + 1 :]),
@@ -265,6 +266,13 @@ def _split_block(
             index = len(head) + len(pops) - 1
         index += 1
     return replace(block, instructions=tuple(instructions), terminator=terminator)
+
+
+def _keeps_everything(call: Call) -> bool:
+    """Whether the call is to a routine that changes no register or flag,
+    so nothing has to be put out of its way."""
+    routine = routine_called(call.callee)
+    return routine is not None and routine.keeps_everything
 
 
 def _parking_place(instructions: list[Instruction], call: int, value: Value) -> int:
@@ -949,9 +957,8 @@ class _Constraints:
                 case Call(_, returned, passed):
                     self._wish_abi(passed)
                     self._wish_abi(returned)
-                    self.saved[item] = tuple(
-                        sorted(live_after - set(returned), key=lambda v: v.id)
-                    )
+                    held = () if _keeps_everything(item) else live_after - set(returned)
+                    self.saved[item] = tuple(sorted(held, key=lambda v: v.id))
         entering = live_before_instructions(block, live_after_block, self._unregistered)
         for param in block.params:
             self._definition(param, entering | set(block.params))

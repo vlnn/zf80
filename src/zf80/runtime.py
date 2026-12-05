@@ -7,10 +7,12 @@ smaller the promise, the faster the routine.
 """
 
 from collections.abc import Iterable, Iterator
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
+from functools import cache
 
 from zf80.instructions import Item, Label, instruction
 from zf80.labels import FRAME_COUNTER, word_label
+from zf80.pauses import delay
 
 SMALL_MAX = 0x80
 BYTE_MAX = 0xFF
@@ -30,6 +32,7 @@ PORT_OUT = "runtime port out"
 PORT_IN = "runtime port in"
 SYNC = "runtime sync"
 FRAMES = "runtime frames"
+PAUSE = "runtime pause"
 
 Line = str | tuple[str, int | str]
 
@@ -48,7 +51,10 @@ class Routine:
     """`returns` names the operation each result is, in the order returned.
     A routine that `acts` does something besides working out its results,
     so a call to it is never dropped, repeated or worked out when compiling.
-    A `short` one is a few instructions that can stand where it is called."""
+    A `short` one is a few instructions that can stand where it is called,
+    and one that is `never_called` only ever stands there. A routine that
+    `keeps_everything` leaves every register and flag as it found them, so
+    a call to it saves none."""
 
     name: str
     returns: tuple[str, ...]
@@ -56,6 +62,8 @@ class Routine:
     items: tuple[Item, ...]
     acts: bool = False
     short: bool = False
+    keeps_everything: bool = False
+    never_called: bool = False
 
     @property
     def body(self) -> tuple[Item, ...]:
@@ -255,7 +263,10 @@ def _table(spelled_out: bool) -> dict[str, Routine]:
         _routine(DIVIDE, QUOTIENT_AND_REMAINDER, (CELL_MAX, CELL_MAX), _divide(DIVIDE)),
         _routine(PORT_OUT, (), (CELL_MAX, CELL_MAX), _port_out(), acts=True, short=True),
         _routine(PORT_IN, (PORT_ANSWER,), (CELL_MAX, CELL_MAX), _port_in(), acts=True, short=True),
-        _routine(SYNC, (), (CELL_MAX, CELL_MAX), _sync(), acts=True, short=True),
+        replace(
+            _routine(SYNC, (), (CELL_MAX, CELL_MAX), _sync(), acts=True, short=True),
+            keeps_everything=True,
+        ),
         _routine(FRAMES, (FRAME_COUNT,), (CELL_MAX, CELL_MAX), _frames(), acts=True, short=True),
     ]
     return {routine.name: routine for routine in routines}
@@ -273,5 +284,28 @@ def fastest(candidates: Iterable[str], largest: tuple[int, int]) -> str:
     return next(name for name in candidates if ROUTINES[name].accepts(largest))
 
 
+def pause_for(ticks: int) -> str:
+    """The name of the pause of exactly that many T-states."""
+    return f"{PAUSE} {ticks}"
+
+
+@cache
+def _pause(name: str) -> Routine | None:
+    """The routine for a pause by name. Its code depends on its length, so
+    each length is a routine of its own, made when first asked for."""
+    body = delay(int(name.removeprefix(PAUSE)))
+    if body is None:
+        return None
+    made = _routine(name, (), (CELL_MAX, CELL_MAX), body, acts=True, short=True)
+    return replace(made, keeps_everything=True, never_called=True)
+
+
+def routine_called(callee: str) -> Routine | None:
+    """The routine of that name, if it is one that has code."""
+    if callee.startswith(f"{PAUSE} "):
+        return _pause(callee)
+    return ROUTINES.get(callee)
+
+
 def is_routine(callee: str) -> bool:
-    return callee in ROUTINES
+    return callee in ROUTINES or callee.startswith(PAUSE)
