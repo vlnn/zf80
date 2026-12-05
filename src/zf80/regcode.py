@@ -35,7 +35,7 @@ from zf80.labels import block_label, result_slot, seldom_label, word_label
 from zf80.levels import DEFAULT, Level
 from zf80.liveness import backwards, live_out
 from zf80.peephole import tidy
-from zf80.runtime import routine_called
+from zf80.runtime import argument_registers, routine_called
 from zf80.regalloc import ABI_REGISTERS, ACCUMULATOR, OVERLAPS, Allocation
 
 HIGH = {"HL": "H", "DE": "D", "BC": "B"}
@@ -304,7 +304,9 @@ class _RegisterCode:
         yield from parallel_moves(
             [
                 (register, self._source(argument))
-                for argument, register in zip(call.arguments, ABI_REGISTERS)
+                for argument, register in zip(
+                    call.arguments, argument_registers(call.callee, ABI_REGISTERS)
+                )
             ]
         )
         yield from self._entered(call.callee)

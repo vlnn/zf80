@@ -54,7 +54,8 @@ class Routine:
     A `short` one is a few instructions that can stand where it is called,
     and one that is `never_called` only ever stands there. A routine that
     `keeps_everything` leaves every register and flag as it found them, so
-    a call to it saves none."""
+    a call to it saves none. `takes` names the register pair each argument
+    arrives in, which is HL then DE unless the routine wants another."""
 
     name: str
     returns: tuple[str, ...]
@@ -64,6 +65,7 @@ class Routine:
     short: bool = False
     keeps_everything: bool = False
     never_called: bool = False
+    takes: tuple[str, ...] = ("HL", "DE")
 
     @property
     def body(self) -> tuple[Item, ...]:
@@ -87,9 +89,9 @@ def _routine(
 
 
 def _port_out() -> Iterator[Item]:
-    """The low byte of HL to the port in DE. The port goes through BC, so
-    all sixteen bits of it reach the address bus."""
-    yield from _code("LD B,D", "LD C,E", "LD A,L", "OUT (C),A")
+    """The low byte of HL to the port in BC, where it has to be for all
+    sixteen bits of it to reach the address bus."""
+    yield from _code("LD A,L", "OUT (C),A")
 
 
 def _sync() -> Iterator[Item]:
@@ -104,8 +106,8 @@ def _frames() -> Iterator[Item]:
 
 
 def _port_in() -> Iterator[Item]:
-    """What the port in HL answers, as a byte in HL."""
-    yield from _code("LD B,H", "LD C,L", "IN A,(C)", "LD L,A", ("LD H,n", 0))
+    """What the port in BC answers, as a byte in HL."""
+    yield from _code("IN A,(C)", "LD L,A", ("LD H,n", 0))
 
 
 def _code(*lines: Line) -> Iterator[Item]:
@@ -261,8 +263,14 @@ def _table(spelled_out: bool) -> dict[str, Routine]:
             for name, limits, bits, may_overflow in BYTE_DIVISIONS
         ),
         _routine(DIVIDE, QUOTIENT_AND_REMAINDER, (CELL_MAX, CELL_MAX), _divide(DIVIDE)),
-        _routine(PORT_OUT, (), (CELL_MAX, CELL_MAX), _port_out(), acts=True, short=True),
-        _routine(PORT_IN, (PORT_ANSWER,), (CELL_MAX, CELL_MAX), _port_in(), acts=True, short=True),
+        replace(
+            _routine(PORT_OUT, (), (CELL_MAX, CELL_MAX), _port_out(), acts=True, short=True),
+            takes=("HL", "BC"),
+        ),
+        replace(
+            _routine(PORT_IN, (PORT_ANSWER,), (CELL_MAX, CELL_MAX), _port_in(), acts=True, short=True),
+            takes=("BC",),
+        ),
         replace(
             _routine(SYNC, (), (CELL_MAX, CELL_MAX), _sync(), acts=True, short=True),
             keeps_everything=True,
@@ -305,6 +313,13 @@ def routine_called(callee: str) -> Routine | None:
     if callee.startswith(f"{PAUSE} "):
         return _pause(callee)
     return ROUTINES.get(callee)
+
+
+def argument_registers(callee: str, by_convention: tuple[str, ...]) -> tuple[str, ...]:
+    """Where a call puts its arguments: where the routine says it takes
+    them, or by the convention of words."""
+    routine = routine_called(callee)
+    return by_convention if routine is None else routine.takes
 
 
 def is_routine(callee: str) -> bool:

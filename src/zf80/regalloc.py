@@ -58,7 +58,7 @@ from zf80.bytewise import (
 from zf80.labels import spill_slot
 from zf80.loops import loop_depths
 from zf80.ranges import unsigned_comparisons, value_ranges
-from zf80.runtime import routine_called
+from zf80.runtime import argument_registers, routine_called
 from zf80.liveness import backwards, live_before_instructions, live_out
 
 REGISTERS = ("HL", "DE", "BC")
@@ -954,8 +954,8 @@ class _Constraints:
                     self.forbidden[address].update(OTHER_PAIRS)
                     if value != address:
                         self.forbidden[value].update(OVERLAPS[ACCUMULATOR])
-                case Call(_, returned, passed):
-                    self._wish_abi(passed)
+                case Call(callee, returned, passed):
+                    self._wish_abi(passed, argument_registers(callee, ABI_REGISTERS))
                     self._wish_abi(returned)
                     held = () if _keeps_everything(item) else live_after - set(returned)
                     self.saved[item] = tuple(sorted(held, key=lambda v: v.id))
@@ -980,8 +980,10 @@ class _Constraints:
             return frozenset(operands(item))
         return frozenset()
 
-    def _wish_abi(self, values: tuple[Value, ...]) -> None:
-        for value, register in zip(values, ABI_REGISTERS):
+    def _wish_abi(
+        self, values: tuple[Value, ...], registers: tuple[str, ...] = ABI_REGISTERS
+    ) -> None:
+        for value, register in zip(values, registers):
             self.preferred[value].insert(0, register)
             self.by_convention.add(value)
 
