@@ -1,6 +1,7 @@
 # zf80 design
 
-Status: agreed design, 2026-12-05. Nothing is implemented yet.
+Status: agreed design, 2026-12-05. Milestone 0 (the measurement harness) is
+done. The compiler is not started.
 
 zf80 is a new minimal Forth-like language and a whole-program cross-compiler
 for the Z80. The compiler runs on a host machine, is written in Python, and
@@ -71,6 +72,26 @@ For context, the same page gives SDCC 4.6 a total of 1 965 749 cycles.
 - Cycles are plain Z80 T-states, uncontended.
 - Kernel inputs are runtime values. The compiler may not evaluate a kernel
   at compile time, matching x80cc's `-fno-eval-loops`.
+
+Reproduction (milestone 0, 2026-12-05): the zf80 harness measures x80cc's
+own builds at exactly the published figure for 14 of the 15 kernels. k_long
+measures 53 657 against the published 53 777, which puts the reproduced
+total at 1 304 741. The cause of that 120-cycle difference is not
+established:
+
+- x80cc's own 8080 runner reproduces its published 8080 figures for k_long
+  and k_sum, built here from the same source with the same flags. The
+  builds are therefore the ones x80cc measured.
+- The eight opcodes only k_long executes all take their documented Z80
+  T-states in the harness.
+
+Each kernel returns a checksum in HL. Those values are recorded in
+`zf80.x80cc_reference` and are the oracle for the zf80 ports.
+
+x80cc's published figures use its default 8080 code. With its Z80
+instructions, self-modifying spills and `-O3` enabled
+(`-mcpu=z80 -fsmc-spills -O3`) the same suite measures 1 277 505 cycles in
+the harness, about 2% lower. Par stays defined against the published table.
 
 ### 2.4 Rules for porting kernels
 
@@ -419,9 +440,10 @@ Banking and tooling come last because no kernel needs them.
   Z80-specific register allocator (milestones 2 to 4) decides whether zf80
   gets there. The full Z80 instruction set and self-modifying code are
   headroom x80cc does not use.
-- **Emulator agreement is unverified.** x80cc's figures come from
-  z88dk-ticks; zf80 measures with the `z80` package. Milestone 0 must show
-  they agree before any comparison means anything.
+- **Emulator agreement is close but not complete.** x80cc's figures come
+  from z88dk-ticks; zf80 measures with the `z80` package. They agree
+  exactly on 14 kernels and differ by 120 cycles (0.2%) on k_long, cause
+  unknown (section 2.3). Published code sizes have not been re-derived.
 - **x80cc is closed and versioned.** The reference figures belong to
   0.11.0. The binary is free for non-commercial use, which covers its role
   here as a reference.
