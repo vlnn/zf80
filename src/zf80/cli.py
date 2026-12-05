@@ -14,7 +14,6 @@ from zf80.profile import report, word_costs
 from zf80.snapshot import sna_snapshot, z80_snapshot
 
 STACK_TOP = 0x0000
-NOT_MEASURABLE = "a program with words placed in RAM pages cannot be measured yet"
 WRITERS = {"z80": z80_snapshot, "sna": sna_snapshot}
 DEFAULT_FORMAT = "z80"
 
@@ -34,7 +33,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     if arguments.map:
         arguments.map.write_text(_symbol_map(assembly))
     if arguments.profile:
-        print(report(word_costs(assembly, executed(assembly.image, assembly.org))))
+        print(report(word_costs(assembly, _executed(assembly, arguments))))
     return 0
 
 
@@ -46,10 +45,13 @@ def _compiled(arguments: argparse.Namespace) -> Assembly:
     assembly = compile_source(
         source, org=arguments.org, level=level, measured=measured, machine=machine
     )
-    if arguments.profile and assembly.banks:
-        raise ValueError(NOT_MEASURABLE)
     _snapshot(assembly, arguments)
     return assembly
+
+
+def _executed(assembly: Assembly, arguments: argparse.Namespace) -> dict[int, int]:
+    machine = MACHINES[arguments.machine]
+    return executed(assembly.image, assembly.org, machine=machine, banks=assembly.banks)
 
 
 def _counts(file: Path, source: str, level: Level, machine: Machine) -> dict[str, int]:

@@ -45,10 +45,9 @@ def measured_block_counts(
     blocks that tuning will later weigh. It has to return for the run to end.
     """
     module = optimize(lower(parse(source), machine), level)
-    if module.banks:
-        raise ValueError("a program with words placed in RAM pages cannot be measured yet")
-    assembly = assemble(generate(module, level), DEFAULT_ORG)
-    counted = block_counts(assembly, executed(assembly.image, assembly.org))
+    assembly = assemble(generate(module, level, machine), DEFAULT_ORG)
+    ran = executed(assembly.image, assembly.org, machine=machine, banks=assembly.banks)
+    counted = block_counts(assembly, ran)
     return counted | _counts_of_folded_blocks(module, counted)
 
 

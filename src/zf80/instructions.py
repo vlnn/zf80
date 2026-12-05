@@ -200,6 +200,7 @@ class Address:
 
 ADDRESS_SIZE = 2
 WINDOW = 0xC000
+ADDRESS_BITS = 16
 Item = Instruction | Label | Space | Bytes | Address | Bank
 
 
@@ -213,6 +214,16 @@ class Assembly:
     symbols: dict[str, int]
     timing: dict[int, int] = field(default_factory=dict)
     banks: dict[int, bytes] = field(default_factory=dict)
+    pages: dict[str, int] = field(default_factory=dict)
+
+    def location(self, label: str) -> int:
+        return location(self.pages.get(label), self.symbols[label])
+
+
+def location(page: int | None, address: int) -> int:
+    """One number for where an instruction is: its address, with the RAM
+    page above the address bits when it is in one. Pages share addresses."""
+    return address if page is None else (page + 1) << ADDRESS_BITS | address
 
 
 def instruction(mnemonic: str, operand: int | str | None = None) -> Instruction:
@@ -235,7 +246,7 @@ def assemble(items: Iterable[Item], org: int) -> Assembly:
     for page, content in sections.items():
         _check_fits(content, WINDOW, MEMORY_SIZE, f"RAM page {page}")
     banks = {page: bytes(content) for page, content in sections.items() if content}
-    return Assembly(org, image, symbols, _timing(placed), banks)
+    return Assembly(org, image, symbols, _timing(placed), banks, _label_pages(placed))
 
 
 def _check_fits(content: bytes, start: int, end: int, where: str) -> None:
@@ -263,9 +274,17 @@ def _placed(items: tuple[Item, ...], org: int) -> Iterator[Placed]:
 
 def _timing(placed: tuple[Placed, ...]) -> dict[int, int]:
     return {
-        address: item.opcode.ticks
+        location(page, address): item.opcode.ticks
         for page, address, item in placed
-        if page is None and isinstance(item, Instruction)
+        if isinstance(item, Instruction)
+    }
+
+
+def _label_pages(placed: tuple[Placed, ...]) -> dict[str, int]:
+    return {
+        item.name: page
+        for page, _, item in placed
+        if page is not None and isinstance(item, Label)
     }
 
 

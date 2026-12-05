@@ -4,7 +4,7 @@ from dataclasses import dataclass, field, fields
 
 from z80 import Z80Machine
 
-from zf80.instructions import WINDOW
+from zf80.instructions import WINDOW, location
 from zf80.machines import PAGE_AT_START, SPECTRUM_48K, Machine
 
 MEMORY_SIZE = 0x10000
@@ -128,6 +128,10 @@ class _Paging:
             self._cpu.set_memory_block(WINDOW, bytes(self._pages[page]))
             self.page = page
 
+    def location(self, address: int) -> int:
+        in_window = self._machine.is_paged and address >= WINDOW
+        return location(self.page if in_window else None, address)
+
     def contents(self) -> dict[int, bytes]:
         if self._machine.is_paged:
             self._keep_window()
@@ -193,20 +197,26 @@ def executed(
     image: bytes,
     org: int,
     *,
-    stack_top: int = DEFAULT_STACK_TOP,
+    stack_top: int | None = None,
     most_instructions: int = DEFAULT_INSTRUCTION_BUDGET,
+    machine: Machine = SPECTRUM_48K,
+    banks: Mapping[int, bytes] | None = None,
 ) -> dict[int, int]:
-    """How often the instruction at each address ran before the program
+    """How often the instruction at each location ran before the program
     returned, stepping one instruction at a time."""
-    machine = _machine_with_image(image, org)
-    _call_from_exit_trap(machine, org, stack_top)
+    cpu = _machine_with_image(image, org)
+    paging = _Paging(cpu, machine, banks or {})
+    if stack_top is None:
+        stack_top = WINDOW if machine.is_paged else DEFAULT_STACK_TOP
+    _call_from_exit_trap(cpu, org, stack_top)
+    cpu.set_output_callback(paging.written)
     counts: Counter[int] = Counter()
-    while machine.pc != EXIT_TRAP:
+    while cpu.pc != EXIT_TRAP:
         if counts.total() == most_instructions:
             raise TickBudgetExceeded(
                 f"program did not return within {most_instructions} instructions"
             )
-        counts[machine.pc] += 1
-        machine.ticks_to_stop = 1
-        machine.run()
+        counts[paging.location(cpu.pc)] += 1
+        cpu.ticks_to_stop = 1
+        cpu.run()
     return dict(counts)

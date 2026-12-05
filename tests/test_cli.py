@@ -294,16 +294,6 @@ def test_cli_builds_for_the_machine_asked_for(banked_file, name, format, writer)
             "a .sna file cannot describe the scorpion",
             id="scorpion-sna",
         ),
-        pytest.param(
-            ["--machine", "128k", "--profile"],
-            "cannot be measured yet",
-            id="profile-of-banked-words",
-        ),
-        pytest.param(
-            ["--machine", "128k", "--tune", "counts.json"],
-            "cannot be measured yet",
-            id="tuning-of-banked-words",
-        ),
     ],
 )
 def test_cli_refuses_what_a_machine_cannot_do(banked_file, capsys, options, message):
@@ -314,3 +304,22 @@ def test_cli_refuses_what_a_machine_cannot_do(banked_file, capsys, options, mess
         True,
         False,
     ), f"zf80 {' '.join(options)} should fail saying '{message}' and write nothing"
+
+
+def test_cli_profiles_a_program_with_words_in_pages(banked_file, capsys):
+    status = main([str(banked_file), "--machine", "128k", "--profile"])
+    rows = {line.split()[0]: line.split()[1] for line in capsys.readouterr().out.splitlines()}
+
+    assert (status, rows.get("far"), "(paging)" in rows) == (0, "1", True), (
+        "--profile should follow a banked program into its pages: one call "
+        "of 'far', and a row for what changing pages cost"
+    )
+
+
+def test_cli_tunes_a_program_with_words_in_pages(banked_file, tmp_path):
+    counts_file = tmp_path / "counts.json"
+    status = main([str(banked_file), "--machine", "128k", "--tune", str(counts_file)])
+
+    assert (status, json.loads(counts_file.read_text()).get("block:far/entry")) == (0, 1), (
+        "--tune should measure a banked program and record that far's entry ran once"
+    )
