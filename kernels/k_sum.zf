@@ -1,0 +1,3 @@
+: k_sum ( -- total )  0  200 times  i 1+ +  next ;
+
+: main ( -- total )  k_sum ;
