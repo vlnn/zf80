@@ -202,3 +202,24 @@ def test_lines_of_a_constant_costs_nothing_when_the_program_runs():
     with_lines, plain = (ran(source)[1].ticks for source in (": main 38 lines ;", ": main 8512 ;"))
 
     assert with_lines == plain, "38 LINES should be the constant 8512 in the code"
+
+
+@pytest.mark.parametrize(
+    ("source", "expected"),
+    [
+        pytest.param("variable lines : main ( -- n ) 3 lines ! lines @ ;", 3, id="a-variable-called-lines"),
+        pytest.param(
+            "vector pause ( -- ) : nothing ( -- ) ; : main ( -- n ) nothing is pause pause 7 ;",
+            7,
+            id="a-vector-called-pause",
+        ),
+        pytest.param(": frames ( -- n ) 42 ; : main ( -- n ) frames ;", 42, id="a-word-called-frames"),
+        pytest.param(": sync ( n -- m ) 1+ ; : main ( -- n ) 5 sync ;", 6, id="a-word-called-sync"),
+        pytest.param("create p! 9 c, : main ( -- n ) p! c@ ;", 9, id="data-called-like-the-port-store"),
+    ],
+)
+def test_a_program_that_has_its_own_name_for_a_machine_word_means_its_own(source, expected):
+    assert left(source) == expected, (
+        "the words for ports, frames and pauses are not reserved: a "
+        "program's own word, data or vector of that name takes their place"
+    )

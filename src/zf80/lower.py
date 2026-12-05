@@ -76,6 +76,9 @@ DOUBLE_WORDS = {"d+": ("add", "carry"), "d-": ("sub", "borrow")}
 UNARY_WORDS = {"rol8": "rol8", "u2/": "shr1"}
 FETCHES = {"c@": Load8, "@": Load16}
 STORES = {"c!": Store8, "!": Store16}
+# The words for the machine, LINES and the routine words below, are looked
+# up after a program's own names: a program that has its own LINES or PAUSE
+# means its own.
 # The word that turns scan lines into T-states, which depends on the machine.
 LINES = "lines"
 # Words that are calls to routines: (routine, values taken, values left).
@@ -503,15 +506,6 @@ class _WordLowering:
             self._push(result)
         elif name in STORES:
             self._emit(STORES[name](*self._pop(2, token)))
-        elif name == LINES:
-            (count,) = self._pop(1, token)
-            per_line = self._const(self._lowering.machine.line_ticks)
-            self._push(self._binary("mul", count, per_line))
-        elif name in ROUTINE_WORDS:
-            routine, taken, left = ROUTINE_WORDS[name]
-            results = tuple(self._value() for _ in range(left))
-            self._emit(Call(routine, results, tuple(self._pop(taken, token))))
-            self._push(*results)
         elif name in DOUBLE_WORDS:
             self._push(*self._double(*DOUBLE_WORDS[name], *self._pop(4, token)))
         elif name in PAIRED_WORDS:
@@ -522,6 +516,15 @@ class _WordLowering:
             self._push(self._const(data_label(name)))
         elif self._lowering.defines(name) or self._lowering.is_vector(name):
             self._call(node)
+        elif name == LINES:
+            (count,) = self._pop(1, token)
+            per_line = self._const(self._lowering.machine.line_ticks)
+            self._push(self._binary("mul", count, per_line))
+        elif name in ROUTINE_WORDS:
+            routine, taken, left = ROUTINE_WORDS[name]
+            results = tuple(self._value() for _ in range(left))
+            self._emit(Call(routine, results, tuple(self._pop(taken, token))))
+            self._push(*results)
         else:
             raise CompileError(f"unknown word '{name}'", token)
 

@@ -245,6 +245,10 @@ This paints eight bands of 38 lines down the border of one frame. The
 bands start 8 599 T-states apart: the 8 512 of the pause and 87 for the
 loop and the write, the same every time.
 
+None of the words for the machine is reserved: `P!`, `P@`, `SYNC`,
+`FRAMES`, `LINES` and `PAUSE`. A program that defines a word, data or a
+vector of one of these names means its own wherever it writes the name.
+
 A frame is 69 888 T-states and a line 224 on the 48K and the Scorpion;
 on the 128K they are 70 908 and 228. A program with the handler has to
 end below #FDFD on the 48K and below #BDBD on the other two, where the

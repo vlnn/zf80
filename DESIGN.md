@@ -1300,6 +1300,13 @@ kernels go from 1 220 257 to 1 197 551 T-states at `-O2` (0.935× to
   `38 LINES PAUSE` and 87 for the loop and the write, starting about 170
   after the frame interrupt, at the same points of every frame give or
   take the four T-states of a halted processor.
+- **The words for the machine are not reserved.** `P!`, `P@`, `SYNC`,
+  `FRAMES`, `LINES` and `PAUSE` are looked up after a program's own
+  names. The Tetris example, written before `LINES` and `PAUSE` existed,
+  has a variable `lines` and a vector `pause`; with `LINES` a word it
+  stopped compiling on `main`, and it compiles again unchanged. A core
+  word such as `DUP` still wins over a program's definition of the same
+  name without a word of warning, which is a debt.
 - **What can move the bands.** The tuner may write out or double the loop
   around a pause, which takes the counter's test out of some passes and
   makes those bands 14 T-states shorter. It did not here. Contended
