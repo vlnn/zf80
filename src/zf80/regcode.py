@@ -13,6 +13,8 @@ from zf80.ir import (
     Jump,
     Load8,
     LoadSlot,
+    Pop,
+    Push,
     Return,
     Store8,
     StoreSlot,
@@ -90,7 +92,7 @@ def _rotation(pending: dict[str, str]) -> list[Item]:
 def _last_flag_setter(block: Block) -> Instruction | None:
     """The block's last instruction, ignoring trailing ones that leave flags alone."""
     for item in reversed(block.instructions):
-        if not isinstance(item, LoadSlot | StoreSlot | Const):
+        if not isinstance(item, LoadSlot | StoreSlot | Const | Push | Pop):
             return item
     return None
 
@@ -162,6 +164,10 @@ class _RegisterCode:
                 yield from self._store(item)
             case Call():
                 yield from self._call(item)
+            case Push(value):
+                yield instruction(f"PUSH {self._register(value)}")
+            case Pop(result):
+                yield instruction(f"POP {self._register(result)}")
             case LoadSlot(result, slot):
                 yield instruction(f"LD {self._register(result)},(nn)", slot)
             case StoreSlot(value, slot):

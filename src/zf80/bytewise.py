@@ -13,6 +13,7 @@ from zf80.ir import (
     Instruction,
     Jump,
     Load8,
+    Push,
     Return,
     Store8,
     StoreSlot,
@@ -109,7 +110,7 @@ def _low_only(function: Function, immediates: Immediates) -> frozenset[Value]:
                     for argument, param in zip(arguments, params[target])
                     if param not in low
                 )
-            case BranchIfZero() | Return() | Call() | StoreSlot():
+            case BranchIfZero() | Return() | Call() | StoreSlot() | Push():
                 return operands(item)
             case _:
                 return ()

@@ -20,6 +20,8 @@ from zf80.ir import (
     Return,
     Load8,
     LoadSlot,
+    Pop,
+    Push,
     Store8,
     StoreSlot,
     Terminator,
@@ -76,6 +78,7 @@ def allocate(function: Function, is_entry: bool = True) -> Allocation | None:
         return None
     legal, immediates = _legalised(function)
     ids = count(max(v.id for v in (*defined_values(legal), *immediates, Value(0))) + 1)
+    legal = _split_around_calls(legal, immediates, ids)
     slots: list[str] = []
     temporaries: set[Value] = set()
     for _ in range(SPILL_LIMIT):
@@ -105,6 +108,69 @@ def allocate(function: Function, is_entry: bool = True) -> Allocation | None:
         legal = spill.applied_to(legal)
         temporaries |= spill.temporaries
     return None
+
+
+def _split_around_calls(
+    function: Function, immediates: dict[Value, int | str], ids
+) -> Function:
+    """Parks values on the stack across calls instead of holding a pair for them.
+
+    A value needed after a call, and only within the same block, is pushed
+    just before its last use ahead of the call and popped into a new value
+    afterwards. Its register is free in between, so that last use can
+    overwrite it, and the copy that comes back may land in any pair.
+    """
+    after_block = live_out(function, immediates)
+    blocks = tuple(
+        _split_block(block, after_block[block.name], immediates, ids)
+        for block in function.blocks
+    )
+    return replace(function, blocks=blocks)
+
+
+def _split_block(
+    block: Block, live_after_block: frozenset[Value], immediates, ids
+) -> Block:
+    instructions = list(block.instructions)
+    terminator = block.terminator
+    index = 0
+    while index < len(instructions):
+        call = instructions[index]
+        if isinstance(call, Call):
+            rest = replace(
+                block,
+                instructions=tuple(instructions[index + 1 :]),
+                terminator=terminator,
+            )
+            needed = live_before_instructions(rest, live_after_block, immediates)
+            parked = sorted(
+                needed - set(call.results) - live_after_block,
+                key=lambda v: (_parking_place(instructions, index, v), v.id),
+            )
+            back = {value: Value(next(ids)) for value in parked}
+            head = instructions[: index + 1]
+            for value in reversed(parked):
+                head.insert(_parking_place(instructions, index, value), Push(value))
+            pops = [Pop(back[value]) for value in reversed(parked)]
+            rename = lambda value, back=back: back.get(value, value)  # noqa: E731
+            tail = [with_operands(item, rename) for item in instructions[index + 1 :]]
+            terminator = with_operands(terminator, rename)
+            instructions = [*head, *pops, *tail]
+            index = len(head) + len(pops) - 1
+        index += 1
+    return replace(block, instructions=tuple(instructions), terminator=terminator)
+
+
+def _parking_place(instructions: list[Instruction], call: int, value: Value) -> int:
+    """Where to push `value` ahead of the call: before its last use, if nothing
+    else touches the stack between that use and the call."""
+    for index in range(call - 1, -1, -1):
+        item = instructions[index]
+        if isinstance(item, Call | Push | Pop) or value in results(item):
+            break
+        if value in operands(item):
+            return index
+    return call
 
 
 def _spill_candidate(
@@ -437,6 +503,7 @@ class _Constraints:
         self._is_entry = is_entry
         self._unregistered = set(immediates) | facts.in_a | fused
         self.saved: dict[Call, tuple[Value, ...]] = {}
+        self.by_convention: set[Value] = set()
         self.values = [
             v for v in defined_values(function) if v not in self._unregistered
         ]
@@ -493,6 +560,7 @@ class _Constraints:
     def _wish_abi(self, values: tuple[Value, ...]) -> None:
         for value, register in zip(values, ABI_REGISTERS):
             self.preferred[value].insert(0, register)
+            self.by_convention.add(value)
 
     def _definition(self, value: Value, live: frozenset[Value]) -> None:
         for other in live - {value}:
@@ -571,8 +639,38 @@ def _choice(
         for wish in constraints.preferred[partner]
         if isinstance(wish, str)
     ]
-    for wish in (*wishes, *inherited):
-        register = wish if isinstance(wish, str) else registers.get(wish)
-        if register in free:
-            return register
+    claimed = _claimed_by_neighbours(value, constraints, registers)
+    wanted = [
+        wish if isinstance(wish, str) else registers.get(wish)
+        for wish in (*wishes, *inherited)
+    ]
+    for candidates in (
+        [r for r in wanted if r not in claimed],
+        [r for r in free if r not in claimed],
+        wanted,
+    ):
+        for register in candidates:
+            if register in free:
+                return register
     return free[0]
+
+
+def _claimed_by_neighbours(
+    value: Value, constraints: _Constraints, registers: dict[Value, str]
+) -> set[str]:
+    """Registers that a competing, still uncoloured value needs by convention.
+
+    Losing such a register costs that value a copy; a value with a looser wish
+    gives way.
+    """
+    if value in constraints.by_convention:
+        return set()
+    return {
+        constraints.preferred[other][0]
+        for other in constraints.interferes[value]
+        if other not in registers
+        and constraints.preferred[other]
+        and isinstance(constraints.preferred[other][0], str)
+        and constraints.preferred[other][0] in ABI_REGISTERS
+        and other in constraints.by_convention
+    }

@@ -1,7 +1,6 @@
 # zf80 design
 
-Status: agreed design, 2026-12-05. Milestones 0 to 3 are done, with spilling
-still open (section 11).
+Status: agreed design, 2026-12-05. Milestones 0 to 3 are done (section 11).
 
 zf80 is a new minimal Forth-like language and a whole-program cross-compiler
 for the Z80. The compiler runs on a host machine, is written in Python, and
@@ -488,7 +487,7 @@ What the compiler does now:
 Language added in this milestone: `CREATE name n ALLOT`, `C@ C!`,
 `addr n WALK … NEXT`, `AND OR XOR`, `ROL8`, and `2*` in the prelude.
 
-**Milestone 3, done except for spilling.**
+**Milestone 3, done.**
 
 | Kernel | zf80 T-states | zf80 bytes | x80cc T-states | x80cc bytes | Ratio |
 |---|---:|---:|---:|---:|---:|
@@ -496,8 +495,8 @@ Language added in this milestone: `CREATE name n ALLOT`, `C@ C!`,
 | k_fill | 20 022 | 34 | 23 897 | 37 | 0.84 |
 | k_bytes | 23 862 | 38 | 18 929 | 75 | 1.26 |
 | k_calls | 29 021 | 68 | 24 637 | 65 | 1.18 |
-| k_fib | 253 487 | 45 | 217 952 | 30 | 1.16 |
-| Together | 331 402 | 193 | 291 642 | 222 | 1.14 |
+| k_fib | 214 031 | 37 | 217 952 | 30 | 0.98 |
+| Together | 291 946 | 185 | 291 642 | 222 | 1.00 |
 
 Language added: `IF … ELSE … THEN`, `EXIT`, `<`, `>` in the prelude, and
 recursion.
@@ -507,8 +506,12 @@ How calls work now:
 - A word that can reach itself through calls keeps its calls and must have
   a signature. Every other call is inlined.
 - Such a word takes up to three inputs and returns up to three results in
-  HL, DE and BC. Pairs holding values needed after a call are pushed before
-  it and popped after.
+  HL, DE and BC.
+- A value needed after a call, and only within the same block, is pushed
+  just before its last use ahead of the call and popped into a new value
+  afterwards. Its register is free in between and the copy that comes back
+  may land in any pair. Other values needed after a call are pushed and
+  popped around it.
 - Comparisons subtract through A and need no particular register. When a
   flag only feeds the next branch, the branch reads the sign and overflow
   flags directly; a comparison with zero reads the sign bit alone.
@@ -517,16 +520,24 @@ How calls work now:
 - Stack slots that a loop or an `IF` leaves untouched keep their value, so
   named inputs stay valid after control flow.
 
+How spilling works:
+
+- When colouring fails, the least-read value competing for a register moves
+  to a static slot. Each read loads a short-lived copy just before it and
+  each definition stores just after; allocation is retried until it fits.
+- A spilled block parameter stops being a parameter: every jump into the
+  block stores the argument instead.
+- A word that can be re-entered pushes its slots around each call, with
+  `EX (SP),HL` so that HL is undisturbed.
+- No test program falls back to the slot-only code generator any more. It
+  remains as a safety net for words with more than three inputs or results.
+
 Known gaps:
 
-- **No spilling.** A word that needs more than three pairs at once falls
-  back to static slots for all of its values: correct, but slow. A
-  recursive word in that position is a compile error, because static slots
-  cannot survive recursion.
-- **k_fib is 16% behind.** Each saved value costs a `PUSH`, a `POP` and
-  usually a pair-to-pair copy. Hand-written code would keep the argument on
-  the stack and use `EX (SP),HL`; the allocator cannot split a value's
-  lifetime around a call yet.
+- **Spilled code is correct but not tuned.** The choice of what to spill
+  ignores loop depth, and a rotation of four values through a loop ends up
+  with four slots and about 220 T-states an iteration. Slots are plain
+  memory cells, not instruction operands as section 5.4 intends.
 - **k_bytes is 26% behind, and the reason is loop unrolling.** x80cc's
   assembly for this kernel unrolls the read loop four times and the fill
   loop twice. Per byte, its loop bodies and zf80's are the same

@@ -1,0 +1,65 @@
+from pathlib import Path
+
+import pytest
+from programs import PROGRAMS
+
+from zf80.ir import Pop, Push
+from zf80.lower import lower
+from zf80.optimize import optimize
+from zf80.parser import parse
+from zf80.regalloc import allocate
+
+KERNELS = Path(__file__).parent.parent / "kernels"
+SOURCES = [pytest.param(p.values[0], id=p.id) for p in PROGRAMS]
+
+
+def allocations_of(source):
+    module = optimize(lower(parse(source)))
+    return {
+        name: allocate(function, is_entry=name == "main")
+        for name, function in module.functions.items()
+    }
+
+
+@pytest.mark.parametrize("source", SOURCES)
+def test_every_word_is_allocated_registers(source):
+    assert None not in allocations_of(source).values(), (
+        "no word should need the slot-only code generator now that values can spill"
+    )
+
+
+@pytest.mark.parametrize(
+    ("source", "spills"),
+    [
+        pytest.param(": main 1 2 3 times swap next ;", False, id="three-live-pairs"),
+        pytest.param(": main 1 2 3 4 times rot next ;", True, id="four-live-pairs"),
+        pytest.param(
+            ": main 1 2 3 4 5 6 9 times swap rot next ;",
+            False,
+            id="slots-a-loop-leaves-alone-take-no-pair",
+        ),
+    ],
+)
+def test_values_spill_only_when_the_pairs_run_out(source, spills):
+    assert bool(allocations_of(source)["main"].spill_slots) == spills, (
+        "static slots should be used exactly when three pairs are not enough"
+    )
+
+
+def test_the_recursive_kernel_parks_two_values_on_the_stack():
+    fib = allocations_of((KERNELS / "k_fib.zf").read_text())["fib"]
+    stack_traffic = [
+        type(item)
+        for block in fib.function.blocks
+        for item in block.instructions
+        if isinstance(item, Push | Pop)
+    ]
+
+    assert (stack_traffic, fib.saved and any(fib.saved.values()), fib.spill_slots) == (
+        [Push, Pop, Push, Pop],
+        False,
+        (),
+    ), (
+        "fib should push its argument and its first result across the two calls, "
+        "with nothing saved around a call and no static slot"
+    )
