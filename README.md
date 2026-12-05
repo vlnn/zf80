@@ -58,6 +58,15 @@ builds for.
 uv run zf80 examples/tetris/tetris.zf -o tetris.z80
 ```
 
+[examples/plasma-128k](examples/plasma-128k) is a colour plasma for the
+128K on its two screens, steered with Q, A, O and P, with a Bach invention
+on the AY. It is ported from two examples of
+[zt](https://github.com/vlnn/zt).
+
+```sh
+uv run zf80 examples/plasma-128k/plasma-128k.zf --machine 128k -o plasma-128k.z80
+```
+
 ## Tests
 
 ```sh

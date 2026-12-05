@@ -7,11 +7,13 @@ import pytest
 from zf80.compiler import compile_source
 from zf80.harness import Run, run_image
 from zf80.lower import lower
+from zf80.machines import SPECTRUM_48K, SPECTRUM_128K, Machine
 from zf80.parser import parse
 
 EXAMPLES = Path(__file__).parent.parent / "examples"
 SOURCES = sorted(EXAMPLES.rglob("*.zf"))
 TETRIS = EXAMPLES / "tetris" / "tetris.zf"
+WRITTEN_FOR = {"plasma-128k": SPECTRUM_128K}
 
 PLAYED_IN_FULL = pytest.mark.skipif(
     not os.environ.get("ZF80_EXAMPLES"),
@@ -76,12 +78,17 @@ def board_rows(run: Run, board: int) -> list[str]:
     return [letters[start : start + WIDTH] for start in range(0, len(letters), WIDTH)]
 
 
+def machine_of(path: Path) -> Machine:
+    return WRITTEN_FOR.get(path.stem, SPECTRUM_48K)
+
+
 @pytest.mark.parametrize("path", SOURCES, ids=lambda path: path.stem)
 def test_examples_are_in_the_language_the_compiler_accepts(path):
-    module = lower(parse(path.read_text()))
+    module = lower(parse(path.read_text()), machine_of(path))
 
     assert "main" in module.functions, (
-        f"{path.name} should parse and resolve every word it uses, down to its main"
+        f"{path.name} should parse and resolve every word it uses, down to its "
+        f"main, on the {machine_of(path).name} it is written for"
     )
 
 
