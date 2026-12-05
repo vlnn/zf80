@@ -504,4 +504,78 @@ PROGRAMS = [
         (5,),
         id="byte-compared-with-constants-in-turn",
     ),
+    pytest.param(": main 6 7 * ;", (42,), id="multiply-constants"),
+    pytest.param(": main 0 20 times i i * + next ;", (2470,), id="multiply-bytes"),
+    pytest.param(
+        ": main 0 5 times i 300 + i 1000 + * + next ;",
+        (5702,),
+        id="multiply-cells",
+    ),
+    pytest.param(
+        ": scale ( n k -- m ) * ; : main 0 4 times i 7 scale + next ;",
+        (42,),
+        id="multiply-by-a-literal-met-after-inlining",
+    ),
+    pytest.param(
+        ": main 0 10 times i 100 * 7 + i 3 + u/mod + + next ;",
+        (559,),
+        id="divide-with-remainder",
+    ),
+    pytest.param(
+        ": main 0 30 times i 1000 * 50000 + i 1+ u/ + next ;",
+        (54417,),
+        id="quotient-alone",
+    ),
+    pytest.param(
+        ": main 0 30 times i 1000 * 50000 + i 1+ umod + next ;",
+        (177,),
+        id="remainder-alone",
+    ),
+    pytest.param(
+        "create b 2 allot : main 200 b c! 7 b 1+ c! b c@ b 1+ c@ u/mod ;",
+        (4, 28),
+        id="divide-bytes",
+    ),
+    pytest.param(
+        ": main 0 3 times 60000 i + 40000 i + u/mod + + next ;",
+        (60003,),
+        id="divide-by-a-large-divisor",
+    ),
+    pytest.param(
+        ": main 0 20 times i 2500 * 9 + 300 i + u/mod + + next ;",
+        (4449,),
+        id="divide-cells",
+    ),
+    pytest.param(
+        ": main 0 10 times i 1000 * 8 u/ + next ;",
+        (5625,),
+        id="divide-by-a-power-of-two",
+    ),
+    pytest.param(
+        ": main 0 10 times i 7 * 8 umod + next ;",
+        (35,),
+        id="remainder-of-a-power-of-two",
+    ),
+    pytest.param(
+        "create b 2 allot : main 1234 b ! b @ 1 u/mod ;",
+        (0, 1234),
+        id="divide-by-one",
+    ),
+    pytest.param(
+        "create w 4 allot : main 50000 w ! 3000 w 2 + ! w @ w 2 + @ um* ;",
+        (53632, 2288),
+        id="multiply-to-a-double",
+    ),
+    pytest.param(
+        "create b 1 allot : main 49 b c! b c@ 1000 um* ;",
+        (49000, 0),
+        id="multiply-to-a-double-that-fits-a-cell",
+    ),
+    pytest.param(
+        "create b 1 allot : main 177 b c! b c@ 63 and 1000 um* ;",
+        (49000, 0),
+        id="multiply-to-a-double-proven-to-fit-a-cell",
+    ),
+    pytest.param(": main 1 2 3 4 2swap ;", (3, 4, 1, 2), id="2swap"),
+    pytest.param(": main 1 2 3 4 2over ;", (1, 2, 3, 4, 1, 2), id="2over"),
 ]

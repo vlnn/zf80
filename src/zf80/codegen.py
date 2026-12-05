@@ -34,6 +34,7 @@ from zf80.lower import ENTRY
 from zf80.errors import CompileError
 from zf80.regalloc import ABI_REGISTERS, allocate
 from zf80.regcode import register_code
+from zf80.runtime import ROUTINES, is_routine
 
 SLOT_SIZE = 2
 
@@ -64,7 +65,25 @@ def generate(module: Module) -> list[Item]:
             slots += _result_slots(function)
             for slot in allocation.spill_slots:
                 slots += [Label(slot), Space(SLOT_SIZE)]
-    return [*_startup(module.functions[ENTRY]), *code, *slots, *_data(module)]
+    return [
+        *_startup(module.functions[ENTRY]),
+        *code,
+        *_routines_called(module),
+        *slots,
+        *_data(module),
+    ]
+
+
+def _routines_called(module: Module) -> Iterator[Item]:
+    called = {
+        item.callee
+        for function in module.functions.values()
+        for block in function.blocks
+        for item in block.instructions
+        if isinstance(item, Call) and is_routine(item.callee)
+    }
+    for name in sorted(called):
+        yield from ROUTINES[name].items
 
 
 def _data(module: Module) -> Iterator[Item]:

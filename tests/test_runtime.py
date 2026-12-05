@@ -2,34 +2,18 @@ from itertools import product
 
 import pytest
 
+from runtime_models import DIVISIONS, EXPECTED
+
 from zf80 import runtime
 from zf80.harness import run_image
 from zf80.instructions import assemble, instruction
 from zf80.labels import word_label
 
 ORG = 0x8000
-CELL = 0x10000
 SMALL = (1, 2, 7, 100, 128)
 BYTES = (0, 1, 2, 7, 99, 128, 129, 200, 255)
 CELLS = (*BYTES, 256, 1000, 9801, 12345, 0x7FFF, 0x8000, 0x8001, 0xFFFF)
 SAMPLES = {runtime.SMALL_MAX: SMALL, runtime.BYTE_MAX: BYTES, runtime.CELL_MAX: CELLS}
-
-
-def quotient_and_remainder(dividend, divisor):
-    return dividend // divisor, dividend % divisor
-
-
-EXPECTED = {
-    runtime.MULTIPLY: lambda a, b: (a * b % CELL,),
-    runtime.MULTIPLY_BYTES: lambda a, b: (a * b,),
-    runtime.MULTIPLY_TO_DOUBLE: lambda a, b: (a * b % CELL, a * b // CELL),
-    runtime.DIVIDE: quotient_and_remainder,
-    runtime.DIVIDE_BY_BYTE: quotient_and_remainder,
-    runtime.DIVIDE_BY_SMALL: quotient_and_remainder,
-    runtime.DIVIDE_BYTES: quotient_and_remainder,
-    runtime.DIVIDE_BYTE_BY_SMALL: quotient_and_remainder,
-}
-DIVISIONS = {name for name, model in EXPECTED.items() if model is quotient_and_remainder}
 
 
 def calls(name):

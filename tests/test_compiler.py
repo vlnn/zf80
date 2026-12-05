@@ -83,3 +83,31 @@ def test_unreachable_words_add_no_code():
     assert with_unused.image == without.image, (
         "words main cannot reach should not appear in the image"
     )
+
+
+@pytest.mark.parametrize(
+    ("source", "included"),
+    [
+        pytest.param(": main 1 2 + ;", [], id="no-arithmetic-routines-needed"),
+        pytest.param(
+            "create b 4 allot : main b @ b 2 + @ * ;",
+            ["word:runtime multiply"],
+            id="multiply",
+        ),
+        pytest.param(
+            "create b 4 allot : main b @ b 2 + @ 2dup * rot rot u/mod ;",
+            ["word:runtime divide", "word:runtime multiply"],
+            id="multiply-and-divide",
+        ),
+    ],
+)
+def test_only_the_routines_a_program_calls_are_included(source, included):
+    symbols = compile_source(source).symbols
+
+    routines = sorted(
+        name for name in symbols if name.startswith("word:runtime") and "." not in name
+    )
+
+    assert routines == included, (
+        "a runtime routine should be part of the image only when something calls it"
+    )

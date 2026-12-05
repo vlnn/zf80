@@ -7,3 +7,5 @@
 : tuck  ( a b -- b a b )     swap over ;
 : 2dup  ( a b -- a b a b )   over over ;
 : 2drop ( a b -- )           drop drop ;
+: u/    ( a b -- quotient )  u/mod nip ;
+: umod  ( a b -- remainder ) u/mod drop ;

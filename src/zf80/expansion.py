@@ -1,0 +1,164 @@
+"""Turns multiplication and division into what the machine can do.
+
+A result whose range is a single number becomes that number. A constant
+multiplier becomes shifts and adds, and a power of two as divisor a shift or a
+mask. Everything else is a call to the fastest runtime routine that takes
+arguments as large as the ranges say these can be.
+"""
+
+from dataclasses import replace
+
+from zf80.ir import (
+    Binary,
+    Block,
+    Call,
+    Const,
+    Function,
+    Instruction,
+    Unary,
+    Value,
+    fresh_ids,
+    substituted,
+)
+from zf80.ranges import FULL, value_ranges
+from zf80.runtime import DIVIDERS, MULTIPLIERS, MULTIPLY_TO_DOUBLE, fastest
+
+PRODUCT, HIGH_PRODUCT = "mul", "mulhi"
+QUOTIENT, REMAINDER = "udiv", "umod"
+FAMILIES = {
+    PRODUCT: PRODUCT,
+    HIGH_PRODUCT: PRODUCT,
+    QUOTIENT: QUOTIENT,
+    REMAINDER: QUOTIENT,
+}
+KNOWN_BY_RANGE = (*FAMILIES, "carry", "borrow")
+
+Partners = dict[tuple[str, Value, Value], dict[str, Value]]
+
+
+def expanded(function: Function) -> Function:
+    expansion = _Expansion(function)
+    blocks = tuple(expansion.block(block) for block in function.blocks)
+    return substituted(replace(function, blocks=blocks), expansion.same)
+
+
+def _is_power_of_two(number: int | str | None) -> bool:
+    return isinstance(number, int) and number > 0 and number & (number - 1) == 0
+
+
+class _Expansion:
+    def __init__(self, function: Function) -> None:
+        self._ranges = value_ranges(function)
+        self._constants = {
+            i.result: i.value
+            for block in function.blocks
+            for i in block.instructions
+            if isinstance(i, Const)
+        }
+        self._ids = fresh_ids(function)
+        self._computed: set[Value] = set()
+        self.same: dict[Value, Value] = {}
+
+    def block(self, block: Block) -> Block:
+        partners = self._partners(block)
+        instructions = [
+            expanded
+            for instruction in block.instructions
+            for expanded in self._instruction(instruction, partners)
+        ]
+        return replace(block, instructions=tuple(instructions))
+
+    def _partners(self, block: Block) -> Partners:
+        """Results that one call can deliver together: both cells of a product,
+        or the quotient and remainder of one division."""
+        partners: Partners = {}
+        for item in block.instructions:
+            if self._needs_work(item):
+                key = (FAMILIES[item.op], item.left, item.right)
+                partners.setdefault(key, {})[item.op] = item.result
+        return partners
+
+    def _needs_work(self, item: Instruction) -> bool:
+        return (
+            isinstance(item, Binary)
+            and item.op in FAMILIES
+            and self._only_value(item.result) is None
+        )
+
+    def _instruction(self, item: Instruction, partners: Partners) -> list[Instruction]:
+        if not isinstance(item, Binary) or item.op not in KNOWN_BY_RANGE:
+            return [item]
+        if item.result in self._computed:
+            return []
+        known = self._only_value(item.result)
+        if known is not None:
+            return [Const(item.result, known)]
+        if item.op not in FAMILIES:
+            return [item]
+        together = partners[FAMILIES[item.op], item.left, item.right]
+        if FAMILIES[item.op] == PRODUCT:
+            return self._multiplication(item, together)
+        return self._division(item, together)
+
+    def _only_value(self, value: Value) -> int | None:
+        low, high = self._ranges.get(value, FULL)
+        return low if low == high else None
+
+    def _largest(self, value: Value) -> int:
+        return self._ranges.get(value, FULL)[1]
+
+    def _fresh(self) -> Value:
+        return Value(next(self._ids))
+
+    def _multiplication(self, item: Binary, together: dict[str, Value]) -> list[Instruction]:
+        if HIGH_PRODUCT in together:
+            results = (together.get(PRODUCT) or self._fresh(), together[HIGH_PRODUCT])
+            self._computed.update(results)
+            return [Call(MULTIPLY_TO_DOUBLE, results, (item.left, item.right))]
+        for value, multiplier in ((item.left, item.right), (item.right, item.left)):
+            if isinstance(self._constants.get(multiplier), int):
+                return self._shifts_and_adds(item.result, value, self._constants[multiplier])
+        smaller_first = tuple(sorted((item.left, item.right), key=self._largest))
+        routine = fastest(MULTIPLIERS, tuple(map(self._largest, smaller_first)))
+        return [Call(routine, (item.result,), smaller_first)]
+
+    def _shifts_and_adds(self, result: Value, value: Value, multiplier: int) -> list[Instruction]:
+        """Multiplies by a constant, its highest bit first."""
+        steps: list[Binary] = []
+
+        def add(left: Value, right: Value) -> Value:
+            steps.append(Binary("add", self._fresh(), left, right))
+            return steps[-1].result
+
+        product = value
+        for bit in f"{multiplier:b}"[1:]:
+            product = add(product, product)
+            if bit == "1":
+                product = add(product, value)
+        if not steps:
+            self.same[result] = value
+            return []
+        return [*steps[:-1], replace(steps[-1], result=result)]
+
+    def _division(self, item: Binary, together: dict[str, Value]) -> list[Instruction]:
+        divisor = self._constants.get(item.right)
+        if _is_power_of_two(divisor):
+            return self._shift_or_mask(item, divisor)
+        results = (
+            together.get(QUOTIENT) or self._fresh(),
+            together.get(REMAINDER) or self._fresh(),
+        )
+        self._computed.update(results)
+        routine = fastest(DIVIDERS, (self._largest(item.left), self._largest(item.right)))
+        return [Call(routine, results, (item.left, item.right))]
+
+    def _shift_or_mask(self, item: Binary, divisor: int) -> list[Instruction]:
+        if item.op == REMAINDER:
+            mask = self._fresh()
+            return [Const(mask, divisor - 1), Binary("and", item.result, item.left, mask)]
+        halvings = divisor.bit_length() - 1
+        if not halvings:
+            self.same[item.result] = item.left
+            return []
+        steps = [item.left, *(self._fresh() for _ in range(halvings - 1)), item.result]
+        return [Unary("shr1", after, before) for before, after in zip(steps, steps[1:])]

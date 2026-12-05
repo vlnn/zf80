@@ -30,9 +30,17 @@ DIVIDE_BYTE_BY_SMALL = "runtime divide byte by small"
 Line = str | tuple[str, int | str]
 
 
+PRODUCT = ("mul",)
+DOUBLE_PRODUCT = ("mul", "mulhi")
+QUOTIENT_AND_REMAINDER = ("udiv", "umod")
+
+
 @dataclass(frozen=True)
 class Routine:
+    """`returns` names the operation each result is, in the order returned."""
+
     name: str
+    returns: tuple[str, ...]
     limits: tuple[int, int]
     items: tuple[Item, ...]
 
@@ -40,8 +48,11 @@ class Routine:
         return all(value <= limit for value, limit in zip(largest, self.limits))
 
 
-def _routine(name: str, limits: tuple[int, int], body: Iterable[Item]) -> Routine:
-    return Routine(name, limits, (Label(word_label(name)), *body, instruction("RET")))
+def _routine(
+    name: str, returns: tuple[str, ...], limits: tuple[int, int], body: Iterable[Item]
+) -> Routine:
+    items = (Label(word_label(name)), *body, instruction("RET"))
+    return Routine(name, returns, limits, items)
 
 
 def _code(*lines: Line) -> Iterator[Item]:
@@ -138,34 +149,39 @@ def _divide_by_byte(name: str, bits: int, may_overflow: bool) -> Iterator[Item]:
 ROUTINES = {
     routine.name: routine
     for routine in (
-        _routine(MULTIPLY_BYTES, (BYTE_MAX, BYTE_MAX), _multiply_bytes(MULTIPLY_BYTES)),
-        _routine(MULTIPLY, (CELL_MAX, CELL_MAX), _multiply(MULTIPLY)),
+        _routine(MULTIPLY_BYTES, PRODUCT, (BYTE_MAX, BYTE_MAX), _multiply_bytes(MULTIPLY_BYTES)),
+        _routine(MULTIPLY, PRODUCT, (CELL_MAX, CELL_MAX), _multiply(MULTIPLY)),
         _routine(
             MULTIPLY_TO_DOUBLE,
+            DOUBLE_PRODUCT,
             (CELL_MAX, CELL_MAX),
             _multiply_to_double(MULTIPLY_TO_DOUBLE),
         ),
         _routine(
             DIVIDE_BYTE_BY_SMALL,
+            QUOTIENT_AND_REMAINDER,
             (BYTE_MAX, SMALL_MAX),
             _divide_by_byte(DIVIDE_BYTE_BY_SMALL, BYTE_BITS, may_overflow=False),
         ),
         _routine(
             DIVIDE_BYTES,
+            QUOTIENT_AND_REMAINDER,
             (BYTE_MAX, BYTE_MAX),
             _divide_by_byte(DIVIDE_BYTES, BYTE_BITS, may_overflow=True),
         ),
         _routine(
             DIVIDE_BY_SMALL,
+            QUOTIENT_AND_REMAINDER,
             (CELL_MAX, SMALL_MAX),
             _divide_by_byte(DIVIDE_BY_SMALL, CELL_BITS, may_overflow=False),
         ),
         _routine(
             DIVIDE_BY_BYTE,
+            QUOTIENT_AND_REMAINDER,
             (CELL_MAX, BYTE_MAX),
             _divide_by_byte(DIVIDE_BY_BYTE, CELL_BITS, may_overflow=True),
         ),
-        _routine(DIVIDE, (CELL_MAX, CELL_MAX), _divide(DIVIDE)),
+        _routine(DIVIDE, QUOTIENT_AND_REMAINDER, (CELL_MAX, CELL_MAX), _divide(DIVIDE)),
     )
 }
 MULTIPLIERS = (MULTIPLY_BYTES, MULTIPLY)

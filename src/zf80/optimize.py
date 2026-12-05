@@ -1,6 +1,7 @@
 from collections import Counter
 from collections.abc import Callable, Iterable, Iterator
 from dataclasses import replace
+from itertools import filterfalse
 
 from zf80.ir import (
     fresh_ids,
@@ -28,9 +29,11 @@ from zf80.ir import (
     Unary,
     Value,
 )
+from zf80.expansion import expanded
 from zf80.labels import data_label
 from zf80.loops import loop_order
 from zf80.lower import ENTRY
+from zf80.runtime import is_routine
 
 CELL_MODULUS = 0x10000
 LARGEST_ADDEND = 0x7FFF
@@ -41,12 +44,22 @@ def _less(left: int, right: int) -> int:
     return 0xFFFF if (left ^ SIGN_BIT) < (right ^ SIGN_BIT) else 0
 
 
-BITWISE = {
+def _unless_by_zero(divide: Callable[[int, int], int]) -> Callable[[int, int], int | None]:
+    return lambda left, right: divide(left, right) if right else None
+
+
+FOLDED = {
     "and": int.__and__,
     "or": int.__or__,
     "xor": int.__xor__,
     "lt": _less,
     "eq": lambda left, right: 0xFFFF if left == right else 0,
+    "mul": lambda left, right: left * right % CELL_MODULUS,
+    "mulhi": lambda left, right: left * right // CELL_MODULUS,
+    "udiv": _unless_by_zero(int.__floordiv__),
+    "umod": _unless_by_zero(int.__mod__),
+    "carry": lambda left, right: (left + right) // CELL_MODULUS,
+    "borrow": lambda left, right: int(left < right),
 }
 
 Rename = Callable[[Value], Value]
@@ -60,8 +73,8 @@ def optimize(module: Module) -> Module:
     while pending:
         name = pending.pop()
         if name not in functions:
-            functions[name] = tidied(inliner.inlined(name))
-            pending += _callees(functions[name])
+            functions[name] = tidied(expanded(tidied(inliner.inlined(name))))
+            pending += filterfalse(is_routine, _callees(functions[name]))
     return Module(functions, _data_used(functions.values(), module.data))
 
 
@@ -239,8 +252,8 @@ class _Simplifier:
 
     def _binary(self, binary: Binary) -> list[Instruction]:
         left, right = self._affine_of(binary.left), self._affine_of(binary.right)
-        if binary.op in BITWISE and left[0] is None and right[0] is None:
-            folded = BITWISE[binary.op](left[1], right[1])
+        folded = self._folded(binary.op, left, right)
+        if folded is not None:
             self._affine[binary.result] = (None, folded)
             return [Const(binary.result, folded)]
         combined = _combined(binary.op, left, right)
@@ -256,6 +269,13 @@ class _Simplifier:
         if base == binary.left and right[0] is None:
             return [binary]
         return self._offset_from(binary.result, base, offset)
+
+    def _folded(self, op: str, left: Affine, right: Affine) -> int | None:
+        """What an operation on two constants comes to; division by zero is left
+        for the machine."""
+        if op not in FOLDED or left[0] is not None or right[0] is not None:
+            return None
+        return FOLDED[op](left[1], right[1])
 
     def _affine_of(self, value: Value) -> Affine:
         return self._affine.get(value, (value, 0))

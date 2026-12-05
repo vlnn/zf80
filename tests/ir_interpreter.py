@@ -15,6 +15,8 @@ from zf80.ir import (
     Unary,
     Value,
 )
+from runtime_models import EXPECTED as ROUTINES
+
 from zf80.labels import data_label
 
 CELL_MASK = 0xFFFF
@@ -28,6 +30,12 @@ BINARY = {
     "xor": lambda left, right: left ^ right,
     "lt": lambda left, right: -((left ^ 0x8000) < (right ^ 0x8000)),
     "eq": lambda left, right: -(left == right),
+    "mul": lambda left, right: left * right,
+    "mulhi": lambda left, right: left * right >> 16,
+    "udiv": lambda left, right: left // right,
+    "umod": lambda left, right: left % right,
+    "carry": lambda left, right: left + right >> 16,
+    "borrow": lambda left, right: int(left < right),
 }
 UNARY = {
     "rol8": lambda value: ((value << 1) | ((value & 0xFF) >> 7)) & 0xFF,
@@ -91,6 +99,9 @@ def _execute(machine: _Machine, block: Block, environment: Environment) -> None:
                 at = environment[address]
                 machine.memory[at] = environment[value] & 0xFF
                 machine.memory[at + 1 & CELL_MASK] = environment[value] >> 8
+            case Call(callee, results, passed) if callee in ROUTINES:
+                values = ROUTINES[callee](*(environment[a] for a in passed))
+                environment.update(zip(results, values))
             case Call(callee, results, passed):
                 values = _run(machine, callee, tuple(environment[a] for a in passed))
                 environment.update(zip(results, values, strict=True))
