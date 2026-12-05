@@ -68,6 +68,11 @@ def run_function(module: Module, name: str, *arguments: int) -> tuple[int, ...]:
     return _run(_Machine(module), name, arguments)
 
 
+def data_addresses(module: Module) -> dict[str, int]:
+    """Where the interpreter puts each piece of data, by its label."""
+    return dict(_Machine(module).addresses)
+
+
 def _run(machine: _Machine, name: str, arguments: tuple[int, ...]) -> tuple[int, ...]:
     function = machine.module.functions[name]
     environment = dict(zip(function.params, arguments, strict=True))

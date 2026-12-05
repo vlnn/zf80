@@ -1,10 +1,11 @@
 from dataclasses import replace
 
 import pytest
-from ir_interpreter import run_function
+from ir_interpreter import data_addresses, run_function
 from programs import PROGRAMS
 
-from zf80.induction import exit_replacements, reductions
+from zf80.addresses import Offset
+from zf80.induction import bound_replacements, exit_replacements, reductions
 from zf80.ir import Binary, Const
 from zf80.loops import natural_loops
 from zf80.lower import lower
@@ -20,7 +21,14 @@ def rewrites(function):
     for reduced in reductions(function):
         yield reduced
         yield from exit_replacements(tidied(reduced))
+        yield from bound_replacements(tidied(reduced))
     yield from exit_replacements(function)
+    yield from bound_replacements(function)
+
+
+def holds_where_the_interpreter_puts_data(module, function):
+    addresses = data_addresses(module)
+    return all(addresses[label] + room <= 0xFFFF for label, room in function.assumes)
 
 
 def loop_instructions(function):
@@ -50,6 +58,7 @@ def test_every_rewrite_preserves_results(source, expected, tidy):
         )
         for name, function in module.functions.items()
         for rewritten in rewrites(function)
+        if holds_where_the_interpreter_puts_data(module, rewritten)
     }
 
     assert results <= {expected}, (
@@ -123,4 +132,92 @@ def test_exit_replacement_lets_the_counter_go():
 def test_exit_replacement_needs_a_spare_counter_and_a_matching_step(source):
     assert list(exit_replacements(optimized(source).functions["main"])) == [], (
         "exit_replacements should offer nothing here"
+    )
+
+
+STRIKES = (
+    "create flags 64 allot create steps 3 c, "
+    ": main steps c@ dup 2* begin dup 64 < while 1 over flags + c! over + repeat 2drop flags 6 + c@ ;"
+)
+
+
+def on_pointers(source):
+    main = optimized(source).functions["main"]
+    return [
+        tidied(rewrite)
+        for start in (main, *map(tidied, reductions(main)))
+        for rewrite in bound_replacements(start)
+    ]
+
+
+def test_bound_replacement_ends_the_loop_on_its_pointer_and_lets_the_index_go():
+    (rewritten,) = on_pointers(STRIKES)
+    ops = sorted(i.op for i in loop_instructions(rewritten) if isinstance(i, Binary))
+    limits = [
+        i.value for i in loop_instructions(rewritten) if isinstance(i, Const) and not isinstance(i.value, int)
+    ]
+
+    assert (len(header_params(rewritten)), ops, limits) == (1, ["add", "ult"], [Offset("data:flags", 64)]), (
+        "the loop should carry only the pointer and run while it is below "
+        "the address 64 bytes past the data"
+    )
+
+
+def test_bound_replacement_says_what_it_assumes_of_the_layout():
+    (rewritten,) = on_pointers(STRIKES)
+
+    assert rewritten.assumes == (("data:flags", 2 * 255),), (
+        "the index starts at twice a step read from a byte, so the data has "
+        "to lie that far below the top of memory for the pointer not to wrap"
+    )
+
+
+def test_bound_replacement_with_a_distance_that_is_a_number_assumes_nothing():
+    source = (
+        "create steps 3 c, "
+        ": both ( n -- q ) 0 100 begin over 64 < while n + swap n + swap repeat nip ; "
+        ": main steps c@ both ;"
+    )
+    main = optimized(source).functions["main"]
+
+    assert [rewrite.assumes for rewrite in bound_replacements(main)] == [()], (
+        "a value a fixed number above the index can stand in for it with "
+        "nothing assumed, since the sums are known not to pass 65535"
+    )
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        pytest.param(
+            "create flags 64 allot create steps 3 c, "
+            ": main 0 steps c@ dup 2* begin dup 64 < while rot over + rot rot 1 over flags + c! over + repeat 2drop ;",
+            id="index-read-in-the-body",
+        ),
+        pytest.param(
+            "create flags 64 allot create steps 3 c, 64 c, "
+            ": main steps c@ dup 2* begin dup steps 1+ c@ < while 1 over flags + c! over + repeat 2drop flags 6 + c@ ;",
+            id="bound-read-from-memory",
+        ),
+        pytest.param(
+            "create flags 64 allot create steps 3 c, "
+            ": main steps c@ dup 2* begin dup 64 < while 1 over flags + c! over + 1+ repeat 2drop flags 6 + c@ ;",
+            id="pointer-not-stepped-apart",
+        ),
+        pytest.param(
+            "create flags 64 allot create steps 3 , "
+            ": main steps @ dup 2* begin dup 64 < while 1 over flags + c! over + repeat 2drop flags 6 + c@ ;",
+            id="step-that-may-be-negative",
+        ),
+    ],
+)
+def test_bound_replacement_is_not_offered_where_it_could_change_the_loop(source):
+    rewritten = on_pointers(source)
+    still_on_the_index = [
+        f for f in rewritten if any(i.op == "lt" for i in loop_instructions(f) if isinstance(i, Binary))
+    ]
+
+    assert rewritten == still_on_the_index, (
+        "the loop should keep its test of the index when the index is read "
+        "elsewhere, the bound is not a constant, or the order is not unsigned"
     )

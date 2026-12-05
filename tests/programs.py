@@ -184,6 +184,20 @@ PROGRAMS = [
     ),
     pytest.param(": main 3 5 u< 5 3 u< -1 1 u< 1 -1 u< ;", (0xFFFF, 0, 0, 0xFFFF), id="unsigned-less-than-of-constants"),
     pytest.param(
+        "create flags 64 allot create steps 3 c, "
+        ": main steps c@ dup 2* begin dup 64 < while 1 over flags + c! over + repeat 2drop "
+        "flags 6 + c@ flags 9 + c@ + flags 7 + c@ + ;",
+        (2,),
+        id="index-bounded-loop-that-stores-through-a-pointer",
+    ),
+    pytest.param(
+        "create flags 64 allot create steps 5 c, 3 c, "
+        ": strike ( n -- ) dup 2* begin dup 64 < while 1 over flags + c! over + repeat 2drop ; "
+        ": main 0 2 times steps i + c@ strike 1+ next flags 10 + c@ + flags 6 + c@ + flags 63 + c@ + ;",
+        (5,),
+        id="index-bounded-loop-inside-a-counted-loop",
+    ),
+    pytest.param(
         ": main 0 10 times i 5 - -2 < if 1+ then next ;",
         (3,),
         id="less-than-negative-constant",

@@ -5,7 +5,7 @@ from dataclasses import dataclass, replace
 from zf80.banking import STACK_ROOM, PagesFull, coldest_first, fitted
 from zf80.codegen import generate
 from zf80.harness import executed
-from zf80.instructions import WINDOW, Assembly, assemble
+from zf80.instructions import WINDOW, Assembly, LayoutAssumptionBroken, assemble
 from zf80.ir import Jump, Module
 from zf80.labels import block_label, word_label
 from zf80.levels import DEFAULT, Level
@@ -35,7 +35,11 @@ def compile_source(
     often called words are moved to RAM pages until it does.
     """
     lowered = lower(parse(source), machine)
-    build = _builder(lowered, org, level, machine, lambda module: tuned(module, level, measured))
+
+    def finished(module: Module, trusting_layout: bool) -> Module:
+        return tuned(module, level, measured, trusting_layout)
+
+    build = _builder(lowered, org, level, machine, finished)
     return _fitting(lowered, build, machine, measured).assembly
 
 
@@ -54,7 +58,7 @@ def measured_block_counts(
     which ones move.
     """
     lowered = lower(parse(source), machine)
-    build = _builder(lowered, org, level, machine, lambda module: module)
+    build = _builder(lowered, org, level, machine, lambda module, trusting_layout: module)
     calls = _calls_of_movable_words(lowered, build, machine)
     built = _fitting(lowered, build, machine, calls)
     counted = block_counts(built.assembly, _executed(built.assembly, machine))
@@ -75,12 +79,23 @@ def _builder(
     org: int,
     level: Level,
     machine: Machine,
-    finished: Callable[[Module], Module],
+    finished: Callable[[Module, bool], Module],
 ) -> _Builder:
-    """Builds the program with the given words left to be placed in pages."""
+    """Builds the program with the given words left to be placed in pages.
+
+    The code may assume things of the layout that only assembling can
+    confirm. When one of them fails, the program is built again without
+    any such assumption.
+    """
 
     def built(floating: tuple[str, ...]) -> _Built:
-        module = finished(optimize(replace(lowered, floating=floating), level))
+        optimized = optimize(replace(lowered, floating=floating), level)
+        try:
+            return assembled(finished(optimized, True))
+        except LayoutAssumptionBroken:
+            return assembled(finished(optimized, False))
+
+    def assembled(module: Module) -> _Built:
         assembly = assemble(generate(module, level, machine), org)
         return _Built(replace(assembly, moved=module.floating), module)
 
