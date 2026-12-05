@@ -1,0 +1,112 @@
+import pytest
+
+from zf80.cli import main
+from zf80.compiler import compile_source
+from zf80.snapshot import z80_snapshot
+
+SOURCE = ": main 0 200 times i 1+ + next ;"
+
+
+def expected_snapshot(source, org=0x8000):
+    assembly = compile_source(source, org=org)
+    return z80_snapshot(
+        assembly.image, org=org, start=assembly.symbols["start"], stack_top=0
+    )
+
+
+@pytest.fixture
+def source_file(tmp_path):
+    path = tmp_path / "total.zf"
+    path.write_text(SOURCE)
+    return path
+
+
+def test_cli_writes_a_snapshot_next_to_the_source(source_file):
+    status = main([str(source_file)])
+
+    assert (status, source_file.with_suffix(".z80").read_bytes()) == (
+        0,
+        expected_snapshot(SOURCE),
+    ), "zf80 FILE.zf should write FILE.z80 holding the compiled program"
+
+
+def test_cli_honours_the_output_option(source_file, tmp_path):
+    output = tmp_path / "elsewhere" / "game.z80"
+    output.parent.mkdir()
+
+    status = main([str(source_file), "-o", str(output)])
+
+    assert (status, output.read_bytes()) == (0, expected_snapshot(SOURCE)), (
+        "-o should choose where the snapshot is written"
+    )
+
+
+@pytest.mark.parametrize(
+    ("argument", "org"),
+    [
+        pytest.param("0x6000", 0x6000, id="hex"),
+        pytest.param("49152", 0xC000, id="decimal"),
+    ],
+)
+def test_cli_honours_the_org_option(source_file, argument, org):
+    main([str(source_file), "--org", argument])
+
+    assert source_file.with_suffix(".z80").read_bytes() == expected_snapshot(
+        SOURCE, org
+    ), "--org should move the image"
+
+
+def test_cli_reports_compile_errors_with_file_and_position(tmp_path, capsys):
+    path = tmp_path / "broken.zf"
+    path.write_text(": main\n  nosuch ;")
+
+    status = main([str(path)])
+
+    assert (status, capsys.readouterr().err.strip()) == (
+        1,
+        f"{path}:2:3: unknown word 'nosuch'",
+    ), "a compile error should print as file:line:column: message and exit 1"
+
+
+def test_cli_writes_nothing_when_compilation_fails(tmp_path):
+    path = tmp_path / "broken.zf"
+    path.write_text(": main nosuch ;")
+
+    main([str(path)])
+
+    assert not path.with_suffix(".z80").exists(), (
+        "a failed compilation should not leave a snapshot behind"
+    )
+
+
+def test_cli_reports_a_missing_source_file(tmp_path, capsys):
+    status = main([str(tmp_path / "absent.zf")])
+
+    assert (status, "absent.zf" in capsys.readouterr().err) == (1, True), (
+        "a missing source file should be reported on stderr with exit status 1"
+    )
+
+
+@pytest.mark.parametrize(
+    ("source", "options", "message"),
+    [
+        pytest.param(": helper ;", [], "program has no 'main' word", id="no-main"),
+        pytest.param(
+            SOURCE,
+            ["--org", "0x1000"],
+            "image at 0x1000 starts below RAM",
+            id="org-in-rom",
+        ),
+    ],
+)
+def test_cli_reports_errors_without_a_position(
+    tmp_path, capsys, source, options, message
+):
+    path = tmp_path / "program.zf"
+    path.write_text(source)
+
+    status = main([str(path), *options])
+
+    assert (status, capsys.readouterr().err.strip()) == (1, f"{path}: {message}"), (
+        "errors without a source position should print as file: message"
+    )

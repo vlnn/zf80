@@ -10,6 +10,9 @@ dependencies = [
     "z80>=1.2.0",
 ]
 
+[project.scripts]
+zf80 = "zf80.cli:main"
+
 [build-system]
 requires = ["uv_build>=0.11.32,<0.12.0"]
 build-backend = "uv_build"
