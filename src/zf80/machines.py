@@ -8,11 +8,15 @@ emulation of that paging and the snapshot headers are all derived from this.
 from collections.abc import Iterator
 from dataclasses import dataclass
 
-from zf80.instructions import Item, instruction
+from zf80.instructions import MEMORY_SIZE, WINDOW, Item, instruction
 
 ALWAYS_AT_4000 = 5
 ALWAYS_AT_8000 = 2
 PAGE_AT_START = 0
+WINDOW_START = WINDOW
+PAGE_OF_MEMORY = 0x100
+FRAME_OF_A_48K = 69_888
+LINE_OF_A_48K = 224
 
 
 @dataclass(frozen=True)
@@ -44,14 +48,38 @@ class PageField:
 
 @dataclass(frozen=True)
 class Machine:
+    """`frame_ticks` is the T-states from one frame interrupt to the next
+    and `line_ticks` those of one scan line."""
+
     name: str
     pages: int
     fields: tuple[PageField, ...]
     z80_hardware: int
+    frame_ticks: int = FRAME_OF_A_48K
+    line_ticks: int = LINE_OF_A_48K
 
     @property
     def is_paged(self) -> bool:
         return bool(self.fields)
+
+    @property
+    def stack_top(self) -> int:
+        """Where the stack starts: the top of the memory that is always there."""
+        return WINDOW_START if self.is_paged else MEMORY_SIZE
+
+    @property
+    def interrupt_table(self) -> int:
+        """Where the 257 bytes of the mode 2 vector table go: the last whole
+        page but one below the stack's top, which leaves the stack 255 bytes."""
+        return self.stack_top - 2 * PAGE_OF_MEMORY
+
+    @property
+    def interrupt_jump(self) -> int:
+        """Where the jump to the handler goes. Every entry of the table
+        holds the same byte twice over, so the address is that byte twice;
+        it lies just below the table."""
+        byte = (self.interrupt_table >> 8) - 1
+        return byte << 8 | byte
 
     @property
     def bank_pages(self) -> tuple[int, ...]:
@@ -104,6 +132,8 @@ SPECTRUM_128K = Machine(
     pages=8,
     fields=(PageField(PAGING_PORT, from_bit=0, width=3, to_bit=0, always=ROM_48K),),
     z80_hardware=4,
+    frame_ticks=70_908,
+    line_ticks=228,
 )
 SCORPION = Machine(
     "scorpion",

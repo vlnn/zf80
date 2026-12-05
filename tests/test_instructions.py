@@ -50,6 +50,9 @@ def disassemble(code, placeholder="nn"):
     name, _, operands = text.partition("(")
     mnemonic = f"{name} {operands[:-1].replace(', ', ',')}".strip()
     mnemonic = mnemonic.replace("JP CF,", "JP C,")  # the carry condition, not register C
+    mnemonic = mnemonic.replace("IReg", "I")
+    if name == "IM":  # the mode is part of the instruction's name, not an operand
+        return f"IM {constants.pop()}", size, constants
     return mnemonic, size, constants
 
 

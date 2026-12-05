@@ -13,6 +13,8 @@ DEFAULT_STACK_TOP = MEMORY_SIZE
 DEFAULT_TICK_BUDGET = 100_000_000
 DEFAULT_INSTRUCTION_BUDGET = 2_000_000
 FLOATING_BUS = 0xFF
+# The emulator's own frame, round which it counts T-states.
+EMULATOR_FRAME = 100_000
 
 PortInput = Callable[[int], int]
 
@@ -88,14 +90,16 @@ def run_image(
     port_input: PortInput = floating_bus,
     machine: Machine = SPECTRUM_48K,
     banks: Mapping[int, bytes] | None = None,
+    interrupt_bus: int = FLOATING_BUS,
 ) -> Run:
     """Runs an image until it returns. On a machine with paging the stack
-    starts below the window, since what is in the window comes and goes."""
+    starts below the window, since what is in the window comes and goes.
+    The frame interrupt comes round as on the machine; a program that
+    never enables interrupts does not notice."""
     started = _started(image, org, entry, stack_top, tick_budget, port_input, machine, banks)
+    started.cpu.set_get_int_vector_callback(lambda: interrupt_bus)
     started.run()
-    # The emulator clamps an overshot budget to zero, so a count is exact
-    # only while ticks remain.
-    if not started.cpu.ticks_to_stop:
+    if started.cpu.pc != EXIT_TRAP:
         raise TickBudgetExceeded(
             f"program did not reach the exit trap within {tick_budget} T-states"
         )
@@ -124,21 +128,41 @@ def run_for(
 
 @dataclass
 class _Started:
-    """A machine set up to run an image, with what the run is allowed."""
+    """A machine set up to run an image, with the T-states the run may take.
+
+    The emulator counts T-states round a frame of its own. Reading that
+    count after every stretch gives the exact time, also past the
+    instruction that used up a stretch."""
 
     cpu: Z80Machine
     paging: "_Paging"
-    port_writes: list[PortWrite]
     budget: int
+    frame_ticks: int
+    port_writes: list[PortWrite] = field(default_factory=list)
+    elapsed: int = 0
+    seen: int = 0
+
+    def now(self) -> int:
+        """T-states since the run began, exact also inside an instruction."""
+        return self.elapsed + (self.cpu.frame_tick - self.seen) % EMULATOR_FRAME
 
     def run(self) -> None:
-        self.cpu.ticks_to_stop = self.budget
-        while self.cpu.pc != EXIT_TRAP and self.cpu.ticks_to_stop:
+        """Runs to the exit trap or the end of the budget, raising the
+        frame interrupt whenever a frame of the machine has passed."""
+        self.seen = self.cpu.frame_tick
+        next_frame = self.frame_ticks
+        while self.cpu.pc != EXIT_TRAP and self.elapsed < self.budget:
+            self.cpu.ticks_to_stop = min(next_frame, self.budget) - self.elapsed
             self.cpu.run()
+            self.elapsed, self.seen = self.now(), self.cpu.frame_tick
+            if self.elapsed >= next_frame and self.cpu.pc != EXIT_TRAP:
+                self.cpu.on_handle_active_int()
+                self.elapsed, self.seen = self.now(), self.cpu.frame_tick
+                next_frame += self.frame_ticks
 
     def so_far(self) -> Run:
         return Run(
-            ticks=self.budget - self.cpu.ticks_to_stop,
+            ticks=self.elapsed,
             registers=_registers(self.cpu),
             memory=bytes(self.cpu.memory),
             port_writes=tuple(self.port_writes),
@@ -162,9 +186,11 @@ def _started(
     if stack_top is None:
         stack_top = WINDOW if machine.is_paged else DEFAULT_STACK_TOP
     _call_from_exit_trap(cpu, org if entry is None else entry, stack_top)
-    port_writes = _recorded_port_writes(cpu, paging, budget)
+    started = _Started(cpu, paging, budget, machine.frame_ticks)
+    _record_port_writes(started)
     cpu.set_input_callback(port_input)
-    return _Started(cpu, paging, port_writes, budget)
+    cpu.set_get_int_vector_callback(lambda: FLOATING_BUS)
+    return started
 
 
 class _Paging:
@@ -224,17 +250,14 @@ def _call_from_exit_trap(machine: Z80Machine, entry: int, stack_top: int) -> Non
     machine.set_breakpoint(EXIT_TRAP)
 
 
-def _recorded_port_writes(machine: Z80Machine, paging: _Paging, budget: int) -> list[PortWrite]:
-    """The writes as they happen, each with the T-state it happens at:
-    what the run has used of its budget by then."""
-    writes: list[PortWrite] = []
+def _record_port_writes(started: _Started) -> None:
+    """Notes the writes as they happen, each with the T-state it happens at."""
 
     def written(port: int, value: int) -> None:
-        writes.append(PortWrite(port, value, budget - machine.ticks_to_stop))
-        paging.written(port, value)
+        started.port_writes.append(PortWrite(port, value, started.now()))
+        started.paging.written(port, value)
 
-    machine.set_output_callback(written)
-    return writes
+    started.cpu.set_output_callback(written)
 
 
 def _registers(machine: Z80Machine) -> Registers:
