@@ -1,7 +1,6 @@
 # zf80 design
 
-Status: agreed design, 2026-12-05. Milestone 0 (the measurement harness) is
-done. The compiler is not started.
+Status: agreed design, 2026-12-05. Milestones 0 and 1 are done (section 11).
 
 zf80 is a new minimal Forth-like language and a whole-program cross-compiler
 for the Z80. The compiler runs on a host machine, is written in Python, and
@@ -173,7 +172,8 @@ The stack comment is the signature. It is checked by the compiler.
 - A width tag marks a byte: `( addr len:b -- total )`. A bare name is a
   16-bit cell.
 - Signatures are optional, except on recursive words, words used as vector
-  or dispatch targets, and `CODE` words.
+  or dispatch targets, and `CODE` words. A word without one has its inputs
+  inferred from what its body consumes.
 
 Values produced inside a body are named with `{ a b }`, which pops from the
 compile-time stack. `TO a` rebinds a name. Names are free: each one is a
@@ -433,6 +433,27 @@ One `LANGUAGE.md`, written for human and LLM readers alike.
 | 7 | Banking for 128K and 256K, vectors, profiler report, tuning mode | n/a |
 
 Banking and tooling come last because no kernel needs them.
+
+### Progress
+
+**Milestone 0, done.** The harness reproduces x80cc's figures (section 2.3).
+
+**Milestone 1, done.** The pipeline runs end to end: lexer, parser,
+SSA-style intermediate form, naive code generation, instruction table and
+assembler, 48K `.z80` snapshot, and the `zf80` command.
+
+- Language subset: colon definitions, signatures with named inputs, number
+  literals, `+ -`, `DUP DROP SWAP OVER ROT`, `TIMES … NEXT` with `I`, calls,
+  and the prelude words `1+ 1- NIP TUCK 2DUP 2DROP`.
+- Code generation keeps every value in a static 16-bit slot. It is correct
+  and deliberately slow: k_sum takes 106 576 T-states against x80cc's 6 227.
+  That is the starting point for milestone 2.
+- `entry` returns `main`'s top result in HL, which is how kernels report
+  their checksum. `start` calls `entry`, then disables interrupts and halts;
+  snapshots begin there.
+- Recursion is rejected until milestone 3.
+- Snapshots are checked by rebuilding memory from the file and running it in
+  the emulator core. They have not been loaded in a full Spectrum emulator.
 
 ## 12. Risks and open points
 

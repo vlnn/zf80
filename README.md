@@ -1,8 +1,20 @@
 # zf80
 
 A minimal Forth-like language and an optimising whole-program cross-compiler
-for the Z80. The design is in [DESIGN.md](DESIGN.md). The compiler itself is
-not written yet; the repository currently holds the measurement harness.
+for the Z80. The design is in [DESIGN.md](DESIGN.md).
+
+The compiler is a walking skeleton: it compiles a small subset of the
+language end to end, correctly but slowly. Section 11 of the design tracks
+progress.
+
+## Usage
+
+```sh
+uv run zf80 kernels/k_sum.zf
+```
+
+writes `kernels/k_sum.z80`, a 48K ZX Spectrum snapshot. `-o` chooses the
+output file and `--org` the address of the image.
 
 ## Tests
 
