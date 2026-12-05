@@ -705,16 +705,61 @@ Not done on this branch:
   another allocation of the function. The whole test suite takes about
   seven seconds.
 
+**Flags and compares (branch `flags-in-branches`).** k_string was
+28 322 T-states over x80cc, all but 778 of them in its vowel test; it is
+now 746 over. The twelve together cost 1.07× of x80cc.
+
+| Kernel | Before this round | Now | x80cc | Ratio now |
+|---|---:|---:|---:|---:|
+| k_sum | 5 010 | 5 010 | 6 227 | 0.80 |
+| k_fill | 20 013 | 20 013 | 23 897 | 0.84 |
+| k_bytes | 23 861 | 23 861 | 18 929 | 1.26 |
+| k_crc | 46 621 | 42 525 | 34 104 | 1.25 |
+| k_sort | 167 245 | 161 077 | 153 634 | 1.05 |
+| k_sieve | 263 514 | 261 794 | 222 781 | 1.18 |
+| k_string | 102 657 | 75 081 | 74 335 | 1.01 |
+| k_calls | 29 022 | 27 732 | 24 637 | 1.13 |
+| k_fib | 214 031 | 214 031 | 217 952 | 0.98 |
+| k_memset | 42 158 | 42 158 | 39 119 | 1.08 |
+| k_columns | 174 135 | 170 039 | 152 088 | 1.12 |
+| k_bits | 99 423 | 93 063 | 94 167 | 0.99 |
+| All twelve ported | 1 187 690 | 1 136 384 | 1 061 870 | 1.07 |
+
+What was added:
+
+- **Branches where a flag is produced** (`optimize.py`). A jump that hands
+  a flag to a block that only tests it branches itself: on the flag when
+  it is computed, straight to the chosen side when it is a constant.
+  Branches and jumps skip blocks that only jump on. After inlining, a
+  word that returns a flag from several exits and is tested by `IF`
+  costs no flag: the true exits of `vowel?` jump to the count, and its
+  last comparison is the branch.
+- **Equality branches compare with `CP`,** which leaves A as it was.
+- **A clean-up pass over each word's machine code** (`peephole.py`, on
+  `effects.py`). `effects.py` says which 8-bit registers every
+  instruction reads and overwrites; a test checks each entry against the
+  emulator. From that the pass finds, over all paths, which registers
+  hold the same byte and which are read later, and drops
+  - a copy between registers that are already equal, so a byte compared
+    with several constants is loaded into A once, also round a loop;
+  - a register copy or constant load that nothing reads, where a return
+    reads only the registers that carry results;
+  - a jump to the instruction that follows it.
+  The pass is part of code generation, so the cost estimate sees it.
+
+With these the inner loops of k_string are instruction for instruction
+x80cc's. What is left is the outer loop: both sums and the 16-bit pass
+counter live in memory, and the counter is loaded again right after it
+is stored (cheaper spills, below).
+
 ### What comes next
 
 **Where the par gate stands.** The gate is the whole suite within 10% of
 x80cc's 1 304 861 T-states, which is 1 435 347. The twelve ported kernels
-cost 1 187 690. That leaves 247 657 for k_muldiv, k_long and k_struct,
-against x80cc's 242 991 for the three: they would have to land at 1.02×
-with nothing else improving. So both halves are needed: the three missing
-kernels, and more off the twelve. The twelve are 125 820 T-states over
-x80cc; the steps below are ordered by how much of that each can remove and
-how many kernels it touches.
+cost 1 136 384. That leaves 298 963 for k_muldiv, k_long and k_struct,
+against x80cc's 242 991 for the three: they have to land within 1.23×.
+The twelve are 74 514 T-states over x80cc; the steps below are ordered by
+how much of that each can remove and how many kernels it touches.
 
 1. **Milestone 5: runtime library and the last three kernels.** This is the
    largest unknown, 19% of the suite, and k_muldiv alone is 180 277.
@@ -738,11 +783,7 @@ how many kernels it touches.
 3. **Reading memory once.** Value numbering for sums, and reuse of a
    fetched cell or byte while no store can have changed it (k_sort's swap,
    k_columns' double `C@`).
-4. **Branches on known values.** A jump into a block that only tests a
-   value the jump itself supplies goes straight to the right target, so a
-   word that returns a flag from several exits costs no flag (k_string's
-   `vowel?`, 28 322 T-states over x80cc today). A byte compared several
-   times stays in A.
+4. **Branches on known values.** Done; see "Flags and compares" above.
 5. **A better estimate, then unrolling.** The estimate learns trip counts
    that are constants or bounded by ranges and treats the arms of an `IF`
    as taken half the time; that fixes the k_sieve choice recorded above.

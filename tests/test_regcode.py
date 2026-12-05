@@ -1,16 +1,17 @@
-from itertools import permutations
+from itertools import permutations, takewhile
 
 import pytest
 
 from zf80.bench import kernel_cost
 from zf80.compiler import compile_source
 from zf80.harness import run_image
-from zf80.instructions import assemble, instruction
+from zf80.instructions import Instruction, Label, assemble, instruction
 from zf80.lower import lower
 from zf80.optimize import optimize
 from zf80.parser import parse
 from zf80.regalloc import allocate
-from zf80.regcode import parallel_moves
+from zf80.regcode import parallel_moves, register_code
+from zf80.tuning import tuned
 
 ORG = 0x8000
 PAIRS = ("HL", "DE", "BC")
@@ -215,3 +216,76 @@ def test_a_byte_fetched_only_to_be_tested_goes_no_further_than_a():
     assert (cost("x" * 30) - cost("x" * 10)) / 20 == 27, (
         "each character should cost a pointer step, a fetch, a test of A and a jump"
     )
+
+
+VOWEL_COUNT = (
+    "create text z\" {text}\" "
+    ": vowel? ( c -- flag ) dup 'a' = if drop -1 exit then dup 'e' = if drop -1 exit then "
+    "dup 'i' = if drop -1 exit then dup 'o' = if drop -1 exit then 'u' = ; "
+    ": main 0 text begin dup c@ dup while vowel? if swap 1+ swap then 1+ repeat 2drop ;"
+)
+
+
+@pytest.mark.parametrize(
+    ("character", "ticks_per_character"),
+    [
+        pytest.param("x", 5 * 17 + 27, id="five-failed-comparisons-then-advance"),
+        pytest.param("a", 17 + 6 + 27, id="first-comparison-hits-count-then-advance"),
+        pytest.param("u", 5 * 17 + 6 + 27, id="last-comparison-hits-and-falls-into-the-count"),
+    ],
+)
+def test_byte_compared_with_several_constants_costs_a_compare_and_a_jump_each(
+    character, ticks_per_character
+):
+    short = kernel_cost(VOWEL_COUNT.format(text=character * 10)).ticks
+    long = kernel_cost(VOWEL_COUNT.format(text=character * 30)).ticks
+
+    assert (long - short) / 20 == ticks_per_character, (
+        "each comparison of a byte with a constant should be CP n and one jump, "
+        "with the byte left in A between them"
+    )
+
+
+def main_mnemonics(source):
+    main = tuned(optimize(lower(parse(source)))).functions["main"]
+    return [
+        item.opcode.mnemonic
+        for item in register_code(allocate(main))
+        if isinstance(item, Instruction)
+    ]
+
+
+def test_byte_is_loaded_once_for_a_chain_of_comparisons():
+    mnemonics = main_mnemonics(
+        "create b 1 allot "
+        ": kind ( c -- n ) dup 'a' = if drop 1 exit then dup 'b' = if drop 2 exit then "
+        "'c' = if 3 exit then 0 ; "
+        ": main b c@ kind ;"
+    )
+    through_a = [m for m in mnemonics if m.startswith(("LD A,", "CP ", "SUB "))]
+
+    assert through_a == ["LD A,(nn)", "CP n", "CP n", "CP n"], (
+        "a byte compared with constants in turn should be fetched into A once "
+        "and compared there without being reloaded"
+    )
+
+
+def labels_right_after(items, index):
+    return {
+        item.name
+        for item in takewhile(lambda later: isinstance(later, Label), items[index + 1 :])
+    }
+
+
+def test_register_code_never_jumps_to_the_next_instruction():
+    main = tuned(optimize(lower(parse(VOWEL_COUNT.format(text="education"))))).functions["main"]
+    items = register_code(allocate(main))
+    jumps_to_next = [
+        item.operand
+        for index, item in enumerate(items)
+        if isinstance(item, Instruction)
+        and item.opcode.mnemonic.startswith("JP")
+        and item.operand in labels_right_after(items, index)
+    ]
+
+    assert not jumps_to_next, "register_code should not jump to the instruction that follows"

@@ -6,6 +6,7 @@ from zf80.ir import (
     fresh_ids,
     operands,
     results,
+    reverse_postorder,
     substituted,
     with_operands,
     with_results,
@@ -189,7 +190,9 @@ def _copied_blocks(
 
 def tidied(function: Function) -> Function:
     while True:
-        improved = _without_dead_code(_with_merged_blocks(_simplified(function)))
+        improved = _without_dead_code(
+            _with_merged_blocks(_with_direct_branches(_simplified(function)))
+        )
         if improved == function:
             return function
         function = improved
@@ -281,6 +284,116 @@ def _combined(op: str, left: Affine, right: Affine) -> Affine | None:
         if left_base == right_base:
             return None, left_offset - right_offset
     return None
+
+
+def _with_direct_branches(function: Function) -> Function:
+    """Sends control straight to where it ends up: a jump handing a flag to a
+    block that only tests it branches itself, and nothing stops at a block that
+    only jumps on."""
+    return _reachable(_past_forwarding_blocks(_through_flag_tests(function)))
+
+
+def _with_terminators(
+    function: Function, rewritten: Callable[[Terminator], Terminator]
+) -> Function:
+    blocks = tuple(
+        replace(block, terminator=rewritten(block.terminator))
+        for block in function.blocks
+    )
+    return replace(function, blocks=blocks)
+
+
+def _reachable(function: Function) -> Function:
+    reached = {block.name for block in reverse_postorder(function)}
+    blocks = tuple(block for block in function.blocks if block.name in reached)
+    return replace(function, blocks=blocks)
+
+
+def _through_flag_tests(function: Function) -> Function:
+    tests = _flag_tests(function)
+    constants = _integer_constants(function)
+
+    def decided(jump: Jump) -> Terminator:
+        test = tests[jump.target]
+        (flag,) = jump.arguments
+        if flag not in constants:
+            return replace(test, value=flag)
+        return Jump(test.otherwise if constants[flag] else test.if_zero, ())
+
+    def rewritten(terminator: Terminator) -> Terminator:
+        if isinstance(terminator, Jump) and terminator.target in tests:
+            return decided(terminator)
+        return terminator
+
+    return _with_terminators(function, rewritten)
+
+
+def _flag_tests(function: Function) -> dict[str, BranchIfZero]:
+    """Blocks that do nothing but test their one parameter, read nowhere else."""
+    uses = Counter(
+        value
+        for block in function.blocks
+        for item in (*block.instructions, block.terminator)
+        for value in operands(item)
+    )
+    return {
+        block.name: block.terminator
+        for block in function.blocks[1:]
+        if not block.instructions
+        and isinstance(block.terminator, BranchIfZero)
+        and block.params == (block.terminator.value,)
+        and uses[block.terminator.value] == 1
+    }
+
+
+def _integer_constants(function: Function) -> dict[Value, int]:
+    return {
+        i.result: i.value
+        for block in function.blocks
+        for i in block.instructions
+        if isinstance(i, Const) and isinstance(i.value, int)
+    }
+
+
+def _past_forwarding_blocks(function: Function) -> Function:
+    onward = {
+        block.name: block.terminator.target
+        for block in function.blocks[1:]
+        if _only_jumps_on(block)
+    }
+
+    def destination(name: str) -> str:
+        passed: set[str] = set()
+        while name in onward and name not in passed:
+            passed.add(name)
+            name = onward[name]
+        return name
+
+    def rewritten(terminator: Terminator) -> Terminator:
+        match terminator:
+            case Jump(target, ()):
+                return Jump(destination(target), ())
+            case BranchIfZero(value, if_zero, otherwise):
+                return _branch_or_jump(value, destination(if_zero), destination(otherwise))
+            case _:
+                return terminator
+
+    return _with_terminators(function, rewritten)
+
+
+def _only_jumps_on(block: Block) -> bool:
+    return (
+        not block.params
+        and not block.instructions
+        and isinstance(block.terminator, Jump)
+        and not block.terminator.arguments
+    )
+
+
+def _branch_or_jump(value: Value, if_zero: str, otherwise: str) -> Terminator:
+    if if_zero == otherwise:
+        return Jump(if_zero, ())
+    return BranchIfZero(value, if_zero, otherwise)
 
 
 def _with_merged_blocks(function: Function) -> Function:

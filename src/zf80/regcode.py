@@ -29,6 +29,7 @@ from zf80.ir import (
 )
 from zf80.labels import block_label, result_slot, word_label
 from zf80.liveness import backwards, live_out
+from zf80.peephole import tidy
 from zf80.regalloc import ABI_REGISTERS, ACCUMULATOR, OVERLAPS, Allocation
 
 HIGH = {"HL": "H", "DE": "D", "BC": "B"}
@@ -59,7 +60,16 @@ Move = tuple[str, str | int]
 
 
 def register_code(allocation: Allocation) -> list[Item]:
-    return list(_RegisterCode(allocation).items())
+    return tidy(list(_RegisterCode(allocation).items()), _returned_in(allocation))
+
+
+def _returned_in(allocation: Allocation) -> frozenset[str]:
+    """The registers a caller reads after the word returns; the entry word
+    leaves its results in memory."""
+    if allocation.is_entry:
+        return frozenset()
+    pairs = ABI_REGISTERS[: allocation.function.result_count]
+    return frozenset("".join(pairs))
 
 
 def parallel_moves(moves: list[Move]) -> list[Item]:
@@ -375,11 +385,11 @@ class _RegisterCode:
     ) -> Iterator[Item]:
         differ = self._label(branch.if_zero)
         yield self._half_to_a(binary.left, LOW, 0)
-        yield self._half_applied("SUB ", binary.right, LOW, 0)
+        yield self._half_applied("CP ", binary.right, LOW, 0)
         if not self._both_bytes(binary):
             yield instruction("JP NZ,nn", differ)
             yield self._half_to_a(binary.left, HIGH, 8)
-            yield self._half_applied("SUB ", binary.right, HIGH, 8)
+            yield self._half_applied("CP ", binary.right, HIGH, 8)
         if following == branch.otherwise:
             yield instruction("JP NZ,nn", differ)
         else:
