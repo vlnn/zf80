@@ -79,14 +79,22 @@ STORES = {"c!": Store8, "!": Store16}
 def lower(program: Program, machine: Machine = SPECTRUM_48K) -> Module:
     definitions = _by_name(_prelude().definitions + program.definitions)
     data = _data_sizes(program.data, definitions)
+    data_pages = _data_pages(program.data, machine)
     vectors = _vector_effects(program.vectors, definitions, data)
-    lowering = _Lowering(definitions, data, vectors)
+    lowering = _Lowering(definitions, data, vectors, data_pages)
     for definition in program.definitions:
         lowering.function(definition.name)
     functions = _reachable_from_entry(lowering)
     banks = _pages(program.definitions, functions, machine)
     resident = frozenset(d.name for d in program.definitions if d.resident)
-    return Module(functions, data, vectors_used(functions.values(), vectors), banks, resident)
+    return Module(
+        functions,
+        data,
+        vectors_used(functions.values(), vectors),
+        banks,
+        resident,
+        data_pages=data_pages,
+    )
 
 
 def _pages(
@@ -105,19 +113,36 @@ def _check_placement(
     name, page = definition.name, definition.bank
     if name == ENTRY:
         problem = f"'{name}' is where the program starts and cannot be placed in a page"
-    elif not machine.is_paged:
-        problem = (
-            f"'{name}' is placed in RAM page {page}, but the {machine.name} "
-            "has no paged memory"
-        )
-    elif page not in machine.bank_pages:
-        pages = ", ".join(map(str, machine.bank_pages))
-        problem = f"the {machine.name} has no RAM page {page} for code; it has {pages}"
+    elif (problem := _no_such_page(name, page, machine, "code")) is not None:
+        pass
     elif function and max(len(function.params), function.result_count) > MOST_VALUES_IN_A_CALL:
         problem = f"'{name}' is placed in a page and passes more than three values one way"
     else:
         return
     raise CompileError(problem, definition.token)
+
+
+def _no_such_page(name: str, page: int, machine: Machine, contents: str) -> str | None:
+    """What is wrong with placing something in that page of the machine."""
+    if not machine.is_paged:
+        return (
+            f"'{name}' is placed in RAM page {page}, but the {machine.name} "
+            "has no paged memory"
+        )
+    if page not in machine.bank_pages:
+        pages = ", ".join(map(str, machine.bank_pages))
+        return f"the {machine.name} has no RAM page {page} for {contents}; it has {pages}"
+    return None
+
+
+def _data_pages(declarations: Iterable[Data], machine: Machine) -> dict[str, int]:
+    """The RAM page of each piece of data that is placed in one."""
+    placed = [declaration for declaration in declarations if declaration.bank is not None]
+    for declaration in placed:
+        problem = _no_such_page(declaration.name, declaration.bank, machine, "data")
+        if problem is not None:
+            raise CompileError(problem, declaration.token)
+    return {declaration.name: declaration.bank for declaration in placed}
 
 
 def _vector_effects(
@@ -260,10 +285,12 @@ class _Lowering:
         definitions: dict[str, Definition],
         data: dict[str, int],
         vectors: dict[str, Effect],
+        data_pages: dict[str, int],
     ) -> None:
         self._definitions = definitions
         self._data = data
         self._vectors = vectors
+        self._data_pages = data_pages
         self._functions: dict[str, Function] = {}
         self._in_progress: set[str] = set()
 
@@ -272,6 +299,9 @@ class _Lowering:
 
     def has_data(self, name: str) -> bool:
         return name in self._data
+
+    def data_page(self, name: str) -> int | None:
+        return self._data_pages.get(name)
 
     def is_vector(self, name: str) -> bool:
         return name in self._vectors
@@ -432,11 +462,22 @@ class _WordLowering:
             left, right = self._pop(2, token)
             self._push(*(self._binary(op, left, right) for op in PAIRED_WORDS[name]))
         elif self._lowering.has_data(name):
+            self._check_data_is_in_reach(name, token)
             self._push(self._const(data_label(name)))
         elif self._lowering.defines(name) or self._lowering.is_vector(name):
             self._call(node)
         else:
             raise CompileError(f"unknown word '{name}'", token)
+
+    def _check_data_is_in_reach(self, name: str, token: Token) -> None:
+        """Data in a RAM page is only there while a word of that page runs."""
+        page = self._lowering.data_page(name)
+        if page is not None and page != self._definition.bank:
+            raise CompileError(
+                f"'{name}' is in RAM page {page}; only a word placed in that "
+                "page can use it",
+                token,
+            )
 
     def _retarget(self, node: Is) -> None:
         """Stores the word's address where the vector keeps its jump target."""

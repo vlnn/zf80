@@ -89,7 +89,10 @@ def optimize(module: Module, level: Level = DEFAULT) -> Module:
             return replace(
                 module,
                 functions=functions,
-                data=_data_used(functions.values(), module.data),
+                data=(data := _data_used(functions.values(), module.data)),
+                data_pages={
+                    name: page for name, page in module.data_pages.items() if name in data
+                },
                 vectors=vectors_used(functions.values(), module.vectors),
                 floating=tuple(
                     name

@@ -99,6 +99,8 @@ def generate(
         home = homes.get(name)
         destination = resident if home is None else paged.setdefault(home, [])
         destination += _reaching_other_pages(code, home, homes)
+    for name, page in module.data_pages.items():
+        paged.setdefault(page, []).extend(_datum(name, module.data[name]))
     in_pages = [item for page in sorted(paged) for item in (Bank(page), *paged[page])]
     entered = _entered_from_outside(homes, [*resident, *in_pages])
     return [
@@ -116,14 +118,17 @@ def generate(
 def _homes(module: Module, codes: dict[str, list[Item]], machine: Machine) -> dict[str, int]:
     """The RAM page of every word that goes in one: those placed by hand
     where they were put, the floating ones wherever there is room."""
-    if not module.banks and not module.floating:
+    if not module.banks and not module.floating and not module.data_pages:
         return {}
     banked = [*module.banks, *module.floating]
+    data = {data_label(name): page for name, page in module.data_pages.items()}
+    sizes = {name: size_of(codes[name]) for name in banked}
+    sizes |= {data_label(name): len(module.data[name]) for name in module.data_pages}
     floating = packed(
         module.floating,
-        {name: size_of(codes[name]) for name in banked},
+        sizes,
         {name: _words_reached(module.functions[name]) for name in banked},
-        module.banks,
+        {**module.banks, **data},
         pages=machine.bank_pages,
         capacity=PAGE_SIZE,
     )
@@ -231,9 +236,15 @@ def _routines_called(module: Module, routines: dict[str, Routine]) -> Iterator[I
 
 
 def _data(module: Module) -> Iterator[Item]:
+    """The data that is always in memory."""
     for name, content in module.data.items():
-        yield Label(data_label(name))
-        yield Bytes(content)
+        if name not in module.data_pages:
+            yield from _datum(name, content)
+
+
+def _datum(name: str, content: bytes) -> Iterator[Item]:
+    yield Label(data_label(name))
+    yield Bytes(content)
 
 
 def _startup(main: Function) -> Iterator[Item]:
