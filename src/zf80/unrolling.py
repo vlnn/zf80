@@ -36,6 +36,7 @@ from zf80.ir import (
     with_results,
 )
 from zf80.loops import Loop, natural_loops
+from zf80.runtime import PAUSE
 
 
 RUNTIME_INPUTS = Load8 | Load16 | LoadSlot | Pop | Call
@@ -79,6 +80,7 @@ def unrollable(function: Function, limit: int) -> Iterator[Counted]:
             and passes * _size(function, loop) <= limit
             and not _holds_another_loop(loop, loops)
             and not _computable_when_compiling(function, loop)
+            and not _is_timed_by_hand(function, loop)
         ):
             yield Counted(loop, passes)
 
@@ -90,12 +92,23 @@ def repeatable(function: Function, limit: int) -> Iterator[Repeated]:
     loops = natural_loops(function)
     for loop in loops:
         passes = known_passes(function, loop)
-        if not passes or _holds_another_loop(loop, loops):
+        if not passes or _holds_another_loop(loop, loops) or _is_timed_by_hand(function, loop):
             continue
         for factor in FACTORS:
             divides = passes % factor == 0 and passes // factor >= FEWEST_ROUNDS
             if divides and factor * _size(function, loop) <= limit:
                 yield Repeated(loop, passes, factor)
+
+
+def _is_timed_by_hand(function: Function, loop: Loop) -> bool:
+    """A loop with a pause in it. Its passes are meant to take the same
+    time, which they no longer do once some of them lose the counter's test."""
+    return any(
+        isinstance(item, Call) and item.callee.startswith(PAUSE)
+        for block in function.blocks
+        if block.name in loop.blocks
+        for item in block.instructions
+    )
 
 
 def _holds_another_loop(loop: Loop, loops: list[Loop]) -> bool:
