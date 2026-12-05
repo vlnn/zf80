@@ -32,12 +32,12 @@
     "size": 58
   },
   "k_sieve": {
-    "ticks": 327654,
-    "size": 125
+    "ticks": 281874,
+    "size": 109
   },
   "k_sort": {
-    "ticks": 253450,
-    "size": 393
+    "ticks": 175513,
+    "size": 338
   },
   "k_string": {
     "ticks": 109377,

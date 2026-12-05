@@ -80,9 +80,13 @@ def path(binary: Binary, facts: ByteFacts, immediates: Immediates) -> str:
     return THROUGH_HL
 
 
-def byte_facts(function: Function, immediates: Immediates) -> ByteFacts:
+def byte_facts(
+    function: Function,
+    immediates: Immediates,
+    known_bytes: frozenset[Value] = frozenset(),
+) -> ByteFacts:
     low_only = _low_only(function, immediates)
-    byte = _byte(function, immediates)
+    byte = _byte(function, immediates, known_bytes)
     in_a = _in_a(function, immediates, low_only, byte)
     return ByteFacts(low_only, byte, in_a)
 
@@ -132,9 +136,12 @@ def _low_only(function: Function, immediates: Immediates) -> frozenset[Value]:
         low -= wide
 
 
-def _byte(function: Function, immediates: Immediates) -> frozenset[Value]:
-    """Values whose high byte is zero: the largest set consistent with all definitions."""
-    byte = set(defined_values(function)) - set(function.params)
+def _byte(
+    function: Function, immediates: Immediates, known: frozenset[Value]
+) -> frozenset[Value]:
+    """Values whose high byte is zero: those already known to be, and the largest
+    further set consistent with all definitions."""
+    byte = set(defined_values(function)) - set(function.params) | known
 
     def is_byte(value: Value) -> bool:
         return value in byte or _is_small(value, immediates)
@@ -166,6 +173,7 @@ def _byte(function: Function, immediates: Immediates) -> frozenset[Value]:
             for index, param in enumerate(block.params)
             if not all(map(is_byte, _incoming(function, block, index)))
         }
+        refuted -= known
         if not byte & refuted:
             return frozenset(byte)
         byte -= refuted

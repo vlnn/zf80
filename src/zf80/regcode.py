@@ -294,6 +294,9 @@ class _RegisterCode:
             yield from self._equality(binary)
             return
         immediates = self._allocation.immediates
+        if binary.result in self._allocation.unsigned:
+            yield from self._compare_unsigned(binary)
+            return
         self._sign_is_exact = (
             immediates.get(binary.right) == 0 and binary.left not in immediates
         )
@@ -309,6 +312,25 @@ class _RegisterCode:
         yield from self._sign_fixed_for_overflow()
         register = self._register(binary.result)
         yield instruction("RLCA")
+        yield instruction("SBC A,A")
+        yield instruction(f"LD {LOW[register]},A")
+        yield instruction(f"LD {HIGH[register]},A")
+
+    def _compare_unsigned(self, binary: Binary) -> Iterator[Item]:
+        """Leaves carry set when left is below right; against a whole number of
+        pages only the high bytes matter."""
+        limit = self._allocation.immediates.get(binary.right)
+        whole_pages = isinstance(limit, int) and limit & BYTE_MASK == 0
+        for half, shift, operation in ((LOW, 0, "SUB "), (HIGH, 8, "SBC A,")):
+            if whole_pages and shift == 0:
+                continue
+            yield self._half_to_a(binary.left, half, shift)
+            yield self._half_applied(
+                "SUB " if whole_pages else operation, binary.right, half, shift
+            )
+        if binary.result in self._allocation.fused:
+            return
+        register = self._register(binary.result)
         yield instruction("SBC A,A")
         yield instruction(f"LD {LOW[register]},A")
         yield instruction(f"LD {HIGH[register]},A")
@@ -675,11 +697,15 @@ class _RegisterCode:
     def _branch_on_less(
         self, branch: BranchIfZero, following: str | None
     ) -> Iterator[Item]:
-        yield from self._sign_fixed_for_overflow()
-        if following == branch.otherwise:
-            yield instruction("JP P,nn", self._label(branch.if_zero))
+        if branch.value in self._allocation.unsigned:
+            less, not_less = "JP C,nn", "JP NC,nn"
         else:
-            yield instruction("JP M,nn", self._label(branch.otherwise))
+            yield from self._sign_fixed_for_overflow()
+            less, not_less = "JP M,nn", "JP P,nn"
+        if following == branch.otherwise:
+            yield instruction(not_less, self._label(branch.if_zero))
+        else:
+            yield instruction(less, self._label(branch.otherwise))
             yield from self._goto(branch.if_zero, following)
 
     def _return(self, values: tuple[Value, ...]) -> Iterator[Item]:

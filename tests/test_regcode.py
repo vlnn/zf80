@@ -169,3 +169,34 @@ def test_counted_loops_run_the_right_number_of_times(source, expected):
     assert run_image(assembly.image, assembly.org).registers.hl == expected, (
         "byte-wide counters should not change how often a loop runs"
     )
+
+
+@pytest.mark.parametrize(
+    ("limit", "ticks_per_iteration"),
+    [
+        pytest.param(1024, 27, id="whole-pages-compare-the-high-byte-alone"),
+        pytest.param(1000, 38, id="any-other-limit-compares-both-bytes"),
+    ],
+)
+def test_a_count_up_to_a_limit_tests_the_carry_at_the_bottom(limit, ticks_per_iteration):
+    def cost(bound):
+        return kernel_cost(f": main 0 begin 1+ dup {bound} < while repeat ;").ticks
+
+    assert (cost(2 * limit) - cost(limit)) / limit == ticks_per_iteration, (
+        "a value that is never negative should be compared unsigned, in a test "
+        "copied to the bottom of the loop"
+    )
+
+
+def test_counts_known_to_fit_a_byte_live_in_single_registers():
+    allocation = allocation_of(": main 0 31 times i 1+ times 1+ next next ;")
+    counters = [
+        allocation.registers[block.terminator.value]
+        for block in allocation.function.blocks
+        if getattr(block.terminator, "value", None) in block.params
+    ]
+
+    assert sorted(map(len, counters)) == [1, 1], (
+        "the outer counter and the inner one started from it should each take "
+        "one 8-bit register"
+    )

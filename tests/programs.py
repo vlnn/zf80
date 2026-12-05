@@ -428,4 +428,35 @@ PROGRAMS = [
         (18,),
         id="small-sieve",
     ),
+    pytest.param(
+        ": main 0 3 begin dup 1024 < while 7 + swap 1+ swap repeat drop ;",
+        (146,),
+        id="while-below-a-whole-number-of-pages",
+    ),
+    pytest.param(
+        ": main 0 3 begin dup 1000 < while 7 + swap 1+ swap repeat drop ;",
+        (143,),
+        id="while-below-a-limit-of-two-bytes",
+    ),
+    pytest.param(
+        "create b 1 allot : main 200 b c! b c@ 100 < b c@ 201 < ;",
+        (0, 0xFFFF),
+        id="comparisons-of-a-byte-kept-as-flags",
+    ),
+    pytest.param(
+        ": main 0 31 times i 1+ times 1+ next next ;",
+        (496,),
+        id="inner-count-taken-from-the-outer-index",
+    ),
+    pytest.param(
+        ": main 0 1000 300 times swap 3 + swap 1- next - ;",
+        (200,),
+        id="difference-of-two-loop-values",
+    ),
+    pytest.param(
+        "create w 4 allot "
+        ": main 700 w ! 300 w 2 + ! 0 w 2 times dup @ rot swap - swap 2 + next drop ;",
+        (0x10000 - 700 - 300 + 0 if False else (0 - 700 - 300) % 0x10000,),
+        id="cells-subtracted-while-walking",
+    ),
 ]

@@ -50,6 +50,7 @@ from zf80.bytewise import (
 )
 from zf80.labels import spill_slot
 from zf80.loops import loop_depths
+from zf80.ranges import unsigned_comparisons, value_ranges
 from zf80.liveness import backwards, live_before_instructions, live_out
 
 REGISTERS = ("HL", "DE", "BC")
@@ -65,6 +66,7 @@ OVERLAPS = {pair: {pair, *(s for s in SINGLES if PAIR_OF[s] == pair)} for pair i
     single: {single, PAIR_OF[single]} for single in SINGLES
 }
 SPILL_LIMIT = 64
+BYTE_MAX = 0xFF
 LOOP_WEIGHT = 8
 BITWISE = ("and", "or", "xor")
 
@@ -80,6 +82,7 @@ class Allocation:
     saved: dict[Call, tuple[Value, ...]]
     is_entry: bool
     spill_slots: tuple[str, ...] = ()
+    unsigned: frozenset[Value] = frozenset()
 
     def path(self, binary: Binary) -> str:
         return path(binary, self.facts, self.immediates)
@@ -89,49 +92,104 @@ def allocate(function: Function, is_entry: bool = True) -> Allocation | None:
     """Assigns registers, or returns None when three pairs are not enough.
 
     A word other than the entry passes its inputs and results in HL, DE and BC.
+    Values are moved to memory one at a time until the rest fit; afterwards each
+    is tried back in a register, the most used first, because a later choice
+    often makes an earlier one unnecessary.
     """
     widest = max(len(function.params), 0 if is_entry else function.result_count)
     if widest > len(ABI_REGISTERS):
         return None
-    legal, immediates = _legalised(function)
-    ids = count(max(v.id for v in (*defined_values(legal), *immediates, Value(0))) + 1)
-    legal = _split_around_calls(legal, immediates, ids)
-    slots: list[str] = []
-    temporaries: set[Value] = set()
-    for _ in range(SPILL_LIMIT):
-        counters = byte_counter_steps(legal, immediates)
-        byte_steps = frozenset(counters)
-        legal = _with_steps_last(legal, byte_steps)
-        facts = byte_facts(legal, immediates)
-        fused = _fused_comparisons(legal) | _fused_byte_tests(legal, immediates, facts)
-        widened = _widened_for_cold_reads(legal, immediates, facts, counters, ids)
-        if widened is not None:
-            legal = widened
-            continue
-        single = _single_register_values(legal, immediates, facts, counters, fused)
-        constraints = _Constraints(legal, immediates, facts, fused, is_entry, single)
-        registers, stuck = _coloured(constraints)
-        if registers is not None:
-            return Allocation(
-                legal,
-                registers,
-                immediates,
-                byte_steps,
-                facts,
-                fused,
-                constraints.saved,
-                is_entry,
-                tuple(slots),
-            )
-        victim = _spill_candidate(stuck, constraints, temporaries, legal)
-        if victim is None:
-            return None
-        spill = _Spill(victim, spill_slot(function.name, victim), immediates, ids)
-        legal = spill.applied_to(legal)
-        temporaries |= spill.temporaries
-        if spill.uses_slot:
-            slots.append(spill_slot(function.name, victim))
-    return None
+    attempt = _Attempt(function, is_entry)
+    allocation, victims = attempt.run((), may_spill=True)
+    if allocation is None:
+        return None
+    cost = _access_costs(function)
+    for victim in sorted(victims, key=lambda v: (-cost[v], v.id)):
+        fewer = tuple(v for v in victims if v != victim)
+        retried, _ = attempt.run(fewer, may_spill=False)
+        if retried is not None:
+            allocation, victims = retried, fewer
+    return allocation
+
+
+class _Attempt:
+    """One function's allocation, repeatable with a chosen set of values in memory."""
+
+    def __init__(self, function: Function, is_entry: bool) -> None:
+        self._function = function
+        self._is_entry = is_entry
+        ranges = value_ranges(function)
+        self._known_bytes = frozenset(
+            v for v, (_, high) in ranges.items() if high <= BYTE_MAX
+        )
+        self._unsigned = unsigned_comparisons(function)
+
+    def run(
+        self, forced: tuple[Value, ...], may_spill: bool
+    ) -> tuple[Allocation | None, tuple[Value, ...]]:
+        function = self._function
+        legal, immediates = _legalised(function)
+        ids = count(
+            max(v.id for v in (*defined_values(legal), *immediates, Value(0))) + 1
+        )
+        legal = _split_around_calls(legal, immediates, ids)
+        slots: list[str] = []
+        temporaries: set[Value] = set()
+        victims: list[Value] = []
+        pending = list(forced)
+        for _ in range(SPILL_LIMIT):
+            victim = None
+            if pending:
+                victim = pending.pop(0)
+                if victim not in set(defined_values(legal)) | set(immediates):
+                    return None, ()
+            else:
+                counters = byte_counter_steps(legal, immediates, self._known_bytes)
+                byte_steps = frozenset(counters)
+                legal = _with_steps_last(legal, byte_steps)
+                facts = byte_facts(legal, immediates, self._known_bytes)
+                fused = _fused_comparisons(legal) | _fused_byte_tests(
+                    legal, immediates, facts
+                )
+                widened = _widened_for_cold_reads(
+                    legal, immediates, facts, counters, ids
+                )
+                if widened is not None:
+                    legal = widened
+                    continue
+                single = _single_register_values(
+                    legal, immediates, facts, counters, fused
+                )
+                constraints = _Constraints(
+                    legal, immediates, facts, fused, self._is_entry, single
+                )
+                registers, stuck = _coloured(constraints)
+                if registers is not None:
+                    allocation = Allocation(
+                        legal,
+                        registers,
+                        immediates,
+                        byte_steps,
+                        facts,
+                        fused,
+                        constraints.saved,
+                        self._is_entry,
+                        tuple(slots),
+                        self._unsigned,
+                    )
+                    return allocation, tuple(victims)
+                if not may_spill:
+                    return None, ()
+                victim = _spill_candidate(stuck, constraints, temporaries, legal)
+                if victim is None:
+                    return None, ()
+            spill = _Spill(victim, spill_slot(function.name, victim), immediates, ids)
+            legal = spill.applied_to(legal)
+            temporaries |= spill.temporaries
+            victims.append(victim)
+            if spill.uses_slot:
+                slots.append(spill_slot(function.name, victim))
+        return None, ()
 
 
 def _split_around_calls(
@@ -551,13 +609,15 @@ def _fused_comparisons(function: Function) -> frozenset[Value]:
 
 
 def byte_counter_steps(
-    function: Function, immediates: dict[Value, int]
+    function: Function,
+    immediates: dict[Value, int],
+    known_bytes: frozenset[Value] = frozenset(),
 ) -> dict[Value, tuple[Value, int]]:
     """Finds loop-counter decrements that an 8-bit DEC can do, zero flag included.
 
-    A counter starting at a constant up to 255 keeps a zero high byte. One
-    starting at 256 wraps correctly in a byte, as DJNZ does, provided nothing
-    but the loop itself reads it.
+    A counter starting at a constant up to 255, or at any value known to fit a
+    byte, keeps a zero high byte. One starting at 256 wraps correctly in a
+    byte, as DJNZ does, provided nothing but the loop itself reads it.
     """
     uses = Counter(
         value
@@ -577,13 +637,16 @@ def byte_counter_steps(
         if counter is None:
             continue
         incoming = _incoming(function, header, header.params.index(counter))
-        starts = [immediates[v] for v in incoming if v in immediates]
         stepped = [v for v in incoming if decrements.get(v) == counter]
-        if len(incoming) != 2 or len(starts) != 1 or len(stepped) != 1:
+        starts = [v for v in incoming if decrements.get(v) != counter]
+        if len(stepped) != 1 or len(starts) != 1:
             continue
+        start = immediates.get(starts[0], BYTE_MAX if starts[0] in known_bytes else None)
         only_counts = uses[counter] == 2 and uses[stepped[0]] == 1
-        if 1 <= starts[0] <= 255 or (starts[0] == 256 and only_counts):
-            steps[stepped[0]] = (counter, starts[0])
+        if isinstance(start, int) and (
+            1 <= start <= BYTE_MAX or (start == BYTE_MAX + 1 and only_counts)
+        ):
+            steps[stepped[0]] = (counter, start)
     return steps
 
 
