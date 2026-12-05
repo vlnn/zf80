@@ -1,0 +1,447 @@
+# zf80 design
+
+Status: agreed design, 2026-12-05. Nothing is implemented yet.
+
+zf80 is a new minimal Forth-like language and a whole-program cross-compiler
+for the Z80. The compiler runs on a host machine, is written in Python, and
+optimises for the speed of the generated code before anything else.
+
+Syntax marked *provisional* was sketched during design and not argued over.
+Everything else was decided explicitly.
+
+## 1. Goals
+
+- Generated code as fast as that of the best current optimising compiler for
+  this CPU family (section 2).
+- A language small enough to learn from one document, with no obligation to
+  resemble standard Forth where that costs speed or clarity.
+- Nothing of the language on the target: no interpreter, no dictionary, no
+  names. The target receives machine code and data only.
+
+Non-goals: standard compliance, interactive development on the target,
+compile speed.
+
+## 2. Performance bar
+
+The reference is [x80cc](https://github.com/CityAceE/x80cc/), an optimising
+C23 compiler that emits 8080-only instructions. Its
+[benchmark page](https://x80cc.zx-pk.com/en/compare/) publishes 15 kernels
+with Z80 cycle counts and code sizes, and the
+[kernel sources](https://x80cc.zx-pk.com/bench/kernels.c) are downloadable.
+
+### 2.1 Reference figures
+
+x80cc 0.11.0 (r2563), flags `-O2 -fno-localise -fno-eval-loops`, measured on
+a Z80 with z88dk-ticks.
+
+| Kernel | Exercises | Cycles | Bytes |
+|---|---|---:|---:|
+| k_sum | running total in an int loop | 6 227 | 15 |
+| k_fill | buffer write, then read back | 23 897 | 37 |
+| k_bytes | rotating XOR over a byte buffer | 18 929 | 75 |
+| k_crc | bitwise CRC-8 | 34 104 | 81 |
+| k_sort | bubble sort of an int array | 153 634 | 193 |
+| k_sieve | sieve over a byte array | 222 781 | 97 |
+| k_string | string length and vowel count | 74 335 | 103 |
+| k_muldiv | multiply and divide via runtime routines | 180 277 | 47 |
+| k_struct | struct records in an array | 8 937 | 135 |
+| k_calls | many small calls with several arguments | 24 637 | 65 |
+| k_fib | recursive fib(15) | 217 952 | 30 |
+| k_long | 32-bit arithmetic | 53 777 | 155 |
+| k_memset | memset-style fill | 39 119 | 70 |
+| k_columns | video-memory column writes plus a port | 152 088 | 101 |
+| k_bits | bit-stream reader | 94 167 | 114 |
+| **Total** | | **1 304 861** | **1 318** |
+
+For context, the same page gives SDCC 4.6 a total of 1 965 749 cycles.
+
+### 2.2 Definition of par
+
+- Suite total within 10% of x80cc: at most 1 435 347 cycles.
+- No single kernel worse than 1.5 times its x80cc figure.
+- Code size is reported next to every figure and is not gated.
+- Par is claimed at the default optimisation level, with the full Z80
+  instruction set and self-modifying code in use.
+
+### 2.3 Measurement
+
+- Same method as x80cc: each kernel is built as its own program, the same
+  program is built with an empty kernel, and the difference is the kernel's
+  cost. Startup code never counts.
+- Cycles are plain Z80 T-states, uncontended.
+- Kernel inputs are runtime values. The compiler may not evaluate a kernel
+  at compile time, matching x80cc's `-fno-eval-loops`.
+
+### 2.4 Rules for porting kernels
+
+- Same algorithm, same data sizes, same result.
+- Results are verified against the output of the x80cc-built binary.
+- Idiomatic rewriting is allowed. Algorithmic upgrades are not: a bitwise
+  CRC stays bitwise.
+
+## 3. Targets and output
+
+| Machine | RAM | Notes |
+|---|---|---|
+| ZX Spectrum 48K | 48K | no paging |
+| ZX Spectrum 128K | 128K | paged window at #C000 |
+| Scorpion ZS-256 | 256K | 16 RAM pages |
+
+- Paging is a data descriptor in a thin platform layer (ports, bit layout,
+  page count). The three machines differ by a table, not by compiler code.
+- All code runs from RAM. There is no ROM target.
+- Output is a snapshot plus an annotated listing. `.z80` version 3 is the
+  default because it can describe all three machines. `.sna` is available
+  for 48K and 128K.
+
+## 4. Language
+
+### 4.1 Principles
+
+- The data stack is a compile-time notation. It does not exist at runtime.
+- Every word has a statically known stack effect. The compiler rejects
+  anything else.
+- A small core is known to the compiler. Everything else is a prelude
+  written in zf80, which costs nothing after inlining.
+- Short definitions are the intended style. Single-use and small words are
+  always inlined, so factoring never costs T-states.
+- A standard Forth feature earns its place only if it helps. Otherwise it
+  is dropped or replaced.
+
+### 4.2 Program structure
+
+- The compiler reads the whole program before compiling any of it.
+- Forward references are legal. Definition order does not matter.
+- A word's own name is visible inside its definition, so recursion is by
+  name.
+- Duplicate names are errors.
+- `main` is the entry point. Words unreachable from it are dropped.
+- Top-level expressions are compiled and must fold to constants. The
+  optimiser's constant folder is the only compile-time evaluator.
+- Words are case-insensitive. Literals are decimal, `$FF`, `%1010` and
+  `'A'`. There is no `BASE`.
+
+```forth
+256 CONSTANT size
+CREATE buf size ALLOT
+
+: nip  ( a b -- b )            SWAP DROP ;
+: sum  ( addr len -- total )   0  addr len WALK  C@ +  NEXT ;
+: fill ( addr len val -- )     addr len WALK  val SWAP C!  NEXT ;
+
+: fib ( n -- f )
+  DUP 2 < IF EXIT THEN
+  DUP 1- fib  SWAP 2 - fib  + ;
+
+: main  buf size 0 fill  buf size sum  DROP ;
+```
+
+### 4.3 Signatures and names
+
+The stack comment is the signature. It is checked by the compiler.
+
+- Inputs start on the compile-time stack, and their names are also in
+  scope. Using a name pushes that value.
+- Signature names shadow global words inside the body.
+- At the end of the word, the top items are the results. Anything beneath
+  them must be the original inputs, untouched and in their original order,
+  and is discarded. Any other leftover is a compile error.
+- A word that never names an input must consume all of its inputs. This
+  keeps the classic stack check for point-free words.
+- Output names are documentation. They never bind.
+- A width tag marks a byte: `( addr len:b -- total )`. A bare name is a
+  16-bit cell.
+- Signatures are optional, except on recursive words, words used as vector
+  or dispatch targets, and `CODE` words.
+
+Values produced inside a body are named with `{ a b }`, which pops from the
+compile-time stack. `TO a` rebinds a name. Names are free: each one is a
+label on a value the compiler already tracks.
+
+### 4.4 Values and widths
+
+- Two native widths: byte and 16-bit cell. Arithmetic wraps.
+- Signedness is chosen by the word (`<` or `U<`), not by the value.
+- Widths are inferred by range analysis: results of `C@`, masks, literals,
+  loop bounds. Signature tags add to the inference across word boundaries.
+- Prelude words are inlined before width inference, so each use is
+  specialised. `NEGATE` on a byte and on a cell compile differently.
+- 32-bit values are a convention: two cells. `D+ D- D2* D2/ D= D<` are
+  compiler intrinsics built on the carry chain.
+- Structs are compile-time offsets with no runtime cost.
+- A flag is zero or non-zero. Where possible it lives in CPU flags and is
+  never materialised.
+
+### 4.5 Core words
+
+| Group | Words |
+|---|---|
+| Stack | `DUP DROP SWAP OVER ROT` |
+| Arithmetic, logic | `+ - AND OR XOR`, shifts |
+| Comparison | `= < U< 0=` |
+| Memory | `@ ! C@ C!` |
+| Ports | `P@ P!` |
+| Conditionals | `IF ?IF ELSE THEN EXIT` |
+| Loops | `TIMES WALK NEXT I`, `BEGIN AGAIN UNTIL WHILE REPEAT`, `DO LOOP +LOOP LEAVE` |
+| Names | `{ }`, `TO` |
+| Defining | `: ;`, `CODE`, `CONSTANT VARIABLE CREATE , C, ALLOT` |
+| State machines | `VECTOR IS`, dispatch tables |
+| Structure | `MODULE END INCLUDE` |
+| 32-bit | `D+ D- D2* D2/ D= D<` |
+
+`NIP`, `TUCK`, `2DUP`, `+!`, `NEGATE`, `>`, `MAX` and the like are prelude
+definitions.
+
+### 4.6 Control flow
+
+- `IF` consumes its flag.
+- `?IF` keeps the value when it is non-zero and drops it when it is zero.
+- `n TIMES … NEXT` is the primary loop. `I` counts down from n−1 to 0. It
+  compiles to `DJNZ` when the count fits a byte.
+- `addr n WALK … NEXT` hands the body the address of each element in turn.
+  A step variant for cells is *provisional*.
+- `BEGIN` forms are unchanged from Forth.
+- `DO … LOOP` remains as a general ascending indexed loop. It is the lowest
+  priority for optimisation. The compiler reverses it when `I` is unused
+  and turns `addr I +` into a walking pointer when it is used.
+
+### 4.7 State machines
+
+General execution tokens do not exist. Two constructs replace them, both
+over words that share one declared signature.
+
+- `VECTOR tick ( -- )` declares a retargetable word. `play IS tick`
+  retargets it by patching a call operand. Calling `tick` costs a plain
+  `CALL`, or a `CALL` plus a `JP` when there are many call sites.
+- A dispatch table is a named list of words executed by index through a
+  jump table. Its syntax is *provisional*.
+
+### 4.8 Modules and attributes
+
+- `MODULE name … END` groups words. `INCLUDE` pulls in files. Source files
+  use the `.zf` extension.
+- Attributes are postfix, written `; INLINE` or fused as `;INLINE`.
+
+| Attribute | Effect |
+|---|---|
+| `INLINE` | always inline |
+| `NOINLINE` | never inline |
+| `BANK n` | place in RAM page n |
+| `RESIDENT` | keep in unpaged memory |
+| `INTERRUPT` | compile as the interrupt handler |
+
+A module accepts the same attributes and applies them to all of its words.
+
+### 4.9 Assembly words
+
+- `CODE` words are written with the encoder's own mnemonics.
+- They declare input and output registers only.
+- The compiler derives the clobber set from the instruction list, so a
+  `CODE` word cannot misreport what it destroys.
+- Ergonomics are deliberately minimal.
+
+### 4.10 Library
+
+All library code ships as zf80 source and is included only when used.
+
+- Multiply, divide and the 32-bit runtime, as `CODE` words and intrinsics.
+- Paging words.
+- Text output: `EMIT TYPE ." S" CR AT CLS . U.`
+
+Text output details:
+
+- 32×24 character grid, drawn straight into screen memory.
+- The `screen` base pointer defaults to #4000 and can be redirected to the
+  128K shadow screen or an off-screen buffer.
+- The font is read from the ROM at #3D00 as data. A `font` pointer can be
+  redirected to an embedded or custom font.
+- One current-attribute byte is written with each character.
+- At the bottom of the screen output wraps to the top. There is no
+  scrolling in the first version.
+
+### 4.11 What changed from standard Forth
+
+| Standard Forth | zf80 |
+|---|---|
+| `>R R> R@` | signature names, `{ }`, `TO` |
+| `PICK ROLL DEPTH SP@` | removed; use names |
+| `J` | removed; name the outer index |
+| `?DUP IF` | `?IF` |
+| `RECURSE` | call the word by its own name |
+| `' EXECUTE DEFER` | `VECTOR`, dispatch tables |
+| `IMMEDIATE`, `CREATE … DOES>`, `[ … ]` | removed; `INLINE` words and constant folding |
+| define before use | any order |
+| top-level code runs when read | top-level code must fold to constants |
+| `FOR … NEXT` (meaning varies) | `TIMES … NEXT` |
+| `BASE` | literal prefixes |
+
+## 5. Compiler
+
+### 5.1 Pipeline
+
+1. Parse the whole program.
+2. Resolve names and check signatures.
+3. Inline prelude words, single-use words and small words.
+4. Convert stack code to an SSA-style intermediate form.
+5. Fold constants; infer widths; optimise loops (reversal, walking
+   pointers).
+6. Decide calling conventions across the call graph.
+7. Allocate registers and spill slots.
+8. Select instructions per width.
+9. Peephole.
+10. Place code and data in memory and banks.
+11. Encode, then write the snapshot and listing.
+
+### 5.2 Calls and spills
+
+- There is no fixed ABI. The allocator picks each word's register signature
+  to suit its callers and its body.
+- Words proven non-recursive from the call graph keep spilled values in
+  static slots, usually the operand bytes of their own instructions.
+- Recursive words spill with `PUSH` and `POP` on the machine stack.
+- Vector and dispatch targets that share a signature share one convention.
+
+### 5.3 Register budget
+
+The allocator owns every register: the main set, IX, IY, the alternate set
+and the undocumented half-registers. This is possible because generated
+code never calls the ROM and runs under its own interrupt handler.
+
+### 5.4 Self-modifying code
+
+Always allowed. Uses include spill slots inside instruction operands,
+patched loop limits and vector retargeting. A flag to turn it off may be
+added later.
+
+### 5.5 Cost model and flags
+
+- Z80 timing is exact, so the static cost model is nearly exact. The only
+  unknown is how often each branch and loop runs.
+- One exchange rate underlies every size-versus-speed choice: bytes paid
+  per T-state saved.
+- `-Os`, `-O2` and `-O3` set that rate, named as in x80cc so comparisons
+  are like for like. A hard maximum-size limit sits beside them.
+
+### 5.6 Encoder
+
+The compiler has its own instruction model in Python. One table holds each
+instruction's encoding, T-states, size and register effects. It drives cost
+estimation, clobber derivation for `CODE` words, and binary output. No
+external assembler is involved.
+
+## 6. Runtime model
+
+- One stack, on SP, holding return addresses and recursive spills.
+- Interrupt mode 2 with zf80's own handler. The default handler increments
+  a frame counter. A word marked `INTERRUPT` replaces it.
+- SP is a valid stack whenever interrupts are enabled. Uses of SP as a
+  data pointer appear only inside compiler-emitted `DI` … `EI` windows.
+- The ROM is never called. Reading ROM data, such as the font, is allowed.
+- There are no runtime checks: no stack-overflow, bounds or divide-by-zero
+  detection.
+
+## 7. Memory and banking
+
+- On 128K and 256K machines the paged window is #C000–#FFFF.
+- On real 48K and 128K hardware #4000–#7FFF is contended, and so are some
+  128K RAM pages. Code there runs slower, so it receives cold data only.
+- Code placement is automatic. Unpaged, uncontended memory is filled by
+  hotness: loop depth by default, measured frequencies when a profile
+  exists.
+- The coldest call-graph clusters move to banks whole, so calls inside a
+  cluster stay near. Cross-bank calls go through trampolines in unpaged
+  memory.
+- `BANK n` and `RESIDENT` override placement per word or per module.
+- Data is banked only by attribute, because the compiler cannot track
+  which page a pointer belongs to.
+- On 48K, a program that does not fit is a compile error.
+
+## 8. Profiling and tuning
+
+- The compiler emits a symbol map.
+- The emulator harness produces a per-word report of T-states and call
+  counts. This is how hot words are found.
+- An opt-in tuning mode runs a named entry point in the emulator, records
+  branch and loop frequencies, and recompiles with those weights.
+- Tuning races only a small fixed set of global settings, such as the
+  inline budget. Results are written to a file so builds stay
+  reproducible.
+
+## 9. Testing
+
+Development is test-first, with pytest.
+
+| Layer | What it checks | Oracle |
+|---|---|---|
+| Pass tests | one compiler pass on the intermediate form | expected form, pure Python |
+| Differential tests | compiled snippets, run in the emulator | a small reference stack interpreter that exists only in the tests |
+| Ratchet | T-states and bytes per kernel | a committed baseline; any regression fails; x80cc figures alongside |
+
+- The emulator is the [`z80`](https://pypi.org/project/z80/) package,
+  which is machine-cycle accurate and has a Python API.
+- Tests read results from registers and memory when the program reaches
+  its exit trap.
+
+Conventions for the Python code: uv for the project, pytest with heavy
+parametrisation, pytest-mock for mocking, an explanatory message on every
+assertion, many small well-named functions, and comments only where the
+code cannot speak for itself.
+
+## 10. Documentation
+
+One `LANGUAGE.md`, written for human and LLM readers alike.
+
+1. Differences from standard Forth come first, because both audiences
+   arrive with standard habits.
+2. A word reference with signatures, generated from the compiler's own
+   word table.
+3. Examples, each compiled and run in the emulator as a test.
+4. A rejection list: what the compiler refuses, with the exact error text.
+
+## 11. Milestones
+
+| # | Scope | Kernels |
+|---|---|---|
+| 0 | Emulator harness; reproduce x80cc's published figures | n/a |
+| 1 | Walking skeleton: parser, intermediate form, naive code generation, encoder, `.z80`; correctness only | k_sum |
+| 2 | Register allocator and instruction selection | k_sum, k_fill, k_bytes at par |
+| 3 | Inlining, per-word conventions, recursion | k_calls, k_fib |
+| 4 | Width inference and loop optimisation | k_crc, k_sieve, k_sort, k_string, k_memset, k_columns, k_bits |
+| 5 | Runtime library | k_muldiv, k_long, k_struct |
+| 6 | Par gate on totals; `-Os` and `-O3` | all 15 |
+| 7 | Banking for 128K and 256K, vectors, profiler report, tuning mode | n/a |
+
+Banking and tooling come last because no kernel needs them.
+
+## 12. Risks and open points
+
+- **Par is a target, not a promise.** x80cc beats SDCC by half again. The
+  Z80-specific register allocator (milestones 2 to 4) decides whether zf80
+  gets there. The full Z80 instruction set and self-modifying code are
+  headroom x80cc does not use.
+- **Emulator agreement is unverified.** x80cc's figures come from
+  z88dk-ticks; zf80 measures with the `z80` package. Milestone 0 must show
+  they agree before any comparison means anything.
+- **x80cc is closed and versioned.** The reference figures belong to
+  0.11.0. The binary is free for non-commercial use, which covers its role
+  here as a reference.
+- **Scorpion paging details** (port #1FFD bit layout) and how emulators
+  expect a Scorpion `.z80` snapshot to be marked need checking in
+  milestone 7.
+- **Not yet specified:** stack location, interrupt vector table placement,
+  string representation, the `WALK` step variant, dispatch-table syntax,
+  and the exact prelude word list.
+- **The name `zf80`** was checked with one web search only, not against
+  PyPI.
+
+## 13. Prior art
+
+- [x80cc](https://github.com/CityAceE/x80cc/): the performance reference.
+- [M4 FORTH](https://github.com/DW0RKiN/M4_FORTH): a Z80 Forth compiler
+  built from M4 macros, substituting instruction sequences for words.
+- [F8 and Succubus](https://spectrumcomputing.co.uk/forums/viewtopic.php?p=143807):
+  a Forth cross-compiler that generates native Z80 code with inlining.
+- [ace-forth](https://github.com/petrihakkinen/ace-forth): a Forth
+  cross-compiler for the Jupiter Ace with a machine-code mode.
+- [.z80 snapshot format](https://worldofspectrum.org/faq/reference/z80format.htm):
+  the output format specification.
