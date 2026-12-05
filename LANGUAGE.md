@@ -204,6 +204,32 @@ port again, also when its answer is dropped.
 Nothing answers a port where these examples are run, so the read leaves
 255. On a Spectrum it leaves the keys of one keyboard row.
 
+
+### Frames
+
+| Word | Effect | |
+|---|---|---|
+| `SYNC` | `( -- )` | waits for the next frame to start |
+| `FRAMES` | `( -- n )` | the frames counted since the program started |
+| `LINES` | `( n -- t )` | the T-states of n scan lines on the machine built for |
+
+The machine interrupts the processor once a frame, fifty times a second.
+A program that uses `SYNC` or `FRAMES` gets a handler for that interrupt,
+which counts the frame and does nothing else. `SYNC` stops the processor
+until the interrupt comes, so what follows it starts at the same point of
+every frame, give or take the four T-states a stopped processor steps in.
+`FRAMES` is a cell and wraps after about 22 minutes.
+
+```forth
+: main ( -- frames t )   sync sync  frames  38 lines ;
+\ main leaves 2 8512
+```
+
+A frame is 69 888 T-states and a line 224 on the 48K and the Scorpion;
+on the 128K they are 70 908 and 228. A program with the handler has to
+end below #FDFD on the 48K and below #BDBD on the other two, where the
+jump to the handler and the table that leads to it are kept.
+
 ### Doubles
 
 A double is 32 bits in two cells, the low cell beneath the high one.

@@ -1231,6 +1231,47 @@ kernels go from 1 220 257 to 1 197 551 T-states at `-O2` (0.935× to
 - **Not built:** `SYNC`, `PAUSE`, `lines` and the interrupt handler they
   need, which stay proposed in 14.1.
 
+**After milestone 7: frames.** Decided 2026-12-05 from the proposal in
+14.1: the interrupt handler, a frame counter, `SYNC` and `LINES`.
+
+- **Interrupt mode 2 with zf80's own handler,** as section 6 has it, set
+  up only in a program that uses `SYNC` or `FRAMES`. The handler counts
+  the frame and returns: 73 T-states and the 19 of accepting the
+  interrupt, with HL saved and the flags never touched.
+- **Where the table goes.** The hardware puts an undefined byte on the
+  bus, so all 257 entries of the vector table hold one byte, and the jump
+  to the handler stands at the address made of that byte twice. Both lie
+  outside the image and are written by the startup code. The table takes
+  the page below the stack's last one and the jump sits just under it:
+  #FE00 and #FDFD on the 48K, #BE00 and #BDBD on the paged machines,
+  where they have to be in memory that is always there. That leaves the
+  stack 255 bytes, and a program with the handler has to end below the
+  jump. This settles the stack and table placement that section 12 listed
+  as not specified.
+- **`SYNC` is `HALT`, `FRAMES` is `LD HL,(nn)`.** One instruction reads
+  the counter, so the interrupt cannot fall between its two bytes. Both
+  are short runtime routines that act, like the port words, so every
+  `FRAMES` reads the counter again. That is the fourth point of the
+  proposal for the one address the handler writes; it will need saying
+  again when reading memory once is built.
+- **The counter's name and width were open** in 14.1. It is `FRAMES`, a
+  cell, wrapping after about 22 minutes.
+- **`LINES`** multiplies by the machine's T-states per scan line, 224 or
+  228, and folds to a constant where its count is one.
+- **The harness raises the interrupt** each time a frame of the machine
+  has passed, and reads time from the emulator's own count, so the stamps
+  on port writes are exact. A loop that waits for each frame writes its
+  border the same time after each interrupt, give or take the four
+  T-states a halted processor steps in; the test allows exactly that.
+- **Not checked:** the Scorpion's frame is taken to be the 48K's, 69 888
+  T-states of 224 a line. Contended memory is still not counted.
+- **Not built:** `PAUSE`. It has to take exactly its T-states, so the
+  code around it must not grow by the saving of registers that every
+  call brings today. It needs a routine that can say it keeps all
+  registers, which is also the third speed item, "calls that say what
+  they destroy". An `INTERRUPT` word that replaces the handler is not
+  built either.
+
 ### What comes next
 
 **Where the par gate stands.** The suite is at 0.918× of x80cc at `-O2`
@@ -1261,8 +1302,8 @@ and no kernel is over 1.04×. The tests enforce both conditions.
 5. **More for loops in rounds.** An odd count, with the odd pass written
    out before the rounds. A count that is not constant, with the rounds
    followed by the passes left over.
-6. **Time.** The interrupt handler, `SYNC`, `PAUSE` and `lines` (section
-   14.1), and port access with the port straight in BC and the value in A.
+6. **Time.** `PAUSE` (section 14.1), and port access with the port
+   straight in BC and the value in A.
 7. **What milestone 7 left.** A page chosen at run time (section 14.2).
    Racing a few global settings in the emulator for programs that
    terminate. Preferring uncontended pages. Sizing the stack's room from
@@ -1304,9 +1345,8 @@ Debts to clear along the way, none of them tied to a kernel:
   page and hardware mode 10 with pages 3 to 18 in `.z80` come from the
   format specification and descriptions of the machine. Neither has been
   tried on an emulator of it.
-- **Not yet specified:** stack location, interrupt vector table placement,
-  string representation, the `WALK` step variant, dispatch-table syntax,
-  and the exact prelude word list.
+- **Not yet specified:** string representation, the `WALK` step variant,
+  dispatch-table syntax, and the exact prelude word list.
 - **The name `zf80`** was checked with one web search only, not against
   PyPI.
 
@@ -1373,8 +1413,7 @@ The border stayed as it was. Only a write to port #FE changes it, and the
 colour has to be changed while the beam moves down the frame, so the
 program must keep running and must keep time.
 
-**What the border needs.** Of this, `border` and the `main` that never
-ends compile today. `lines`, `pause` and `sync` do not.
+**What the border needs.** Everything here but `pause` compiles today.
 
 ```forth
 8 constant bands
@@ -1395,33 +1434,29 @@ all sixteen bits on the bus, port access as an effect no pass touches, and
 a `main` that loops for ever with a harness that can run it for a number
 of T-states. Section 11 records how.
 
+**Decided 2026-12-05 and built:** the interrupt handler with its frame
+counter, `SYNC`, `FRAMES` and `LINES`. Section 11 records how.
+
 **Proposed.**
 
-1. **`SYNC ( -- )` waits for the next frame.** It is `HALT`, and depends
-   on the handler of section 6, which is not built.
-2. **`n PAUSE` takes exactly n T-states when n is a constant.** The
+1. **`n PAUSE` takes exactly n T-states when n is a constant.** The
    instruction table knows the cost of everything the compiler emits, so
    it can build a counted loop and pad the remainder. An empty
    `TIMES … NEXT` is then free to be removed as dead code, and delays do
    not need `CODE` words. Exact means uncontended T-states with no
    interrupt inside the pause, the measure of section 2.3.
-3. **`lines ( n -- t )` comes from the platform layer.** A line is 224
-   T-states on a 48K and 228 on a 128K.
-4. **Memory the interrupt handler writes is read afresh every time.** A
-   loop that waits on the frame counter reads it twice with no store in
-   between; "Reading memory once" (section 11, what comes next) would
-   merge the two reads and the loop would never end. The whole program is
-   known, so the handler's stores are known. An address the handler may
-   write is never reused, and a handler that stores through a computed
-   address makes every reuse unsafe.
+2. **Memory the interrupt handler writes is read afresh every time.**
+   True of `FRAMES` today, since it is a routine that acts. It becomes a
+   rule to keep once "Reading memory once" (section 11, what comes next)
+   exists and a program can replace the handler: an address the handler
+   may write is never reused, and a handler that stores through a
+   computed address makes every reuse unsafe.
 
 **Open.**
 
 - Whether the platform table of section 3 may say that #FE ignores the
   upper half of the port, which would let `OUT (n),A` and `IN A,(n)`
   save the load of BC there.
-- The name of the frame counter and its width. A cell wraps after about
-  22 minutes at 50 frames a second.
 - `PAUSE` with a count that is not a constant: a loop with a stated cost
   per pass, or a compile error.
 - The order of `AT`: row then column as in BASIC's `PRINT AT`, or column
@@ -1431,9 +1466,10 @@ of T-states. Section 11 records how.
 
 **Order of work,** test-first as in section 9.
 
-1. The interrupt handler of section 6 and a frame counter.
-2. `SYNC`, tested on the frame an endless `main` writes its border in.
-3. `PAUSE` and `lines`, tested on the T-states between two border writes.
+1. A routine that says which registers it keeps, so a call to it saves
+   none of them.
+2. `PAUSE`, tested on the T-states between two border writes.
+3. The stripes above, tested on the lines their border writes fall on.
 
 ### 14.2 A page chosen at run time, and data moved between pages
 

@@ -29,8 +29,9 @@ writes `kernels/k_sum.z80`, a 48K ZX Spectrum snapshot.
 
 `.z80` describes all three machines, `.sna` the 48K and the 128K.
 
-A program reaches the hardware with `P!` and `P@`, and its `main` may
-loop for ever. `--profile` and `--tune` need a program that returns.
+A program reaches the hardware with `P!` and `P@`, keeps step with the
+screen with `SYNC` and `FRAMES`, and its `main` may loop for ever.
+`--profile` and `--tune` need a program that returns.
 
 On the 128K and the Scorpion a program whose resident part does not fit
 below #C000 gets its least often called words moved to RAM pages; zf80

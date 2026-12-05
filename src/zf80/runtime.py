@@ -10,7 +10,7 @@ from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
 
 from zf80.instructions import Item, Label, instruction
-from zf80.labels import word_label
+from zf80.labels import FRAME_COUNTER, word_label
 
 SMALL_MAX = 0x80
 BYTE_MAX = 0xFF
@@ -28,11 +28,16 @@ DIVIDE_BYTES = "runtime divide bytes"
 DIVIDE_BYTE_BY_SMALL = "runtime divide byte by small"
 PORT_OUT = "runtime port out"
 PORT_IN = "runtime port in"
+SYNC = "runtime sync"
+FRAMES = "runtime frames"
 
 Line = str | tuple[str, int | str]
 
 
 PORT_ANSWER = "port answer"
+FRAME_COUNT = "frame count"
+# The routines that need the frame interrupt set up before they are used.
+NEED_THE_FRAME_INTERRUPT = (SYNC, FRAMES)
 PRODUCT = ("mul",)
 DOUBLE_PRODUCT = ("mul", "mulhi")
 QUOTIENT_AND_REMAINDER = ("udiv", "umod")
@@ -77,6 +82,17 @@ def _port_out() -> Iterator[Item]:
     """The low byte of HL to the port in DE. The port goes through BC, so
     all sixteen bits of it reach the address bus."""
     yield from _code("LD B,D", "LD C,E", "LD A,L", "OUT (C),A")
+
+
+def _sync() -> Iterator[Item]:
+    """Stops until the next interrupt, which is the start of the next frame."""
+    yield from _code("HALT")
+
+
+def _frames() -> Iterator[Item]:
+    """The frame counter, read in one instruction so the interrupt cannot
+    change it between its two bytes."""
+    yield from _code(("LD HL,(nn)", FRAME_COUNTER))
 
 
 def _port_in() -> Iterator[Item]:
@@ -239,6 +255,8 @@ def _table(spelled_out: bool) -> dict[str, Routine]:
         _routine(DIVIDE, QUOTIENT_AND_REMAINDER, (CELL_MAX, CELL_MAX), _divide(DIVIDE)),
         _routine(PORT_OUT, (), (CELL_MAX, CELL_MAX), _port_out(), acts=True, short=True),
         _routine(PORT_IN, (PORT_ANSWER,), (CELL_MAX, CELL_MAX), _port_in(), acts=True, short=True),
+        _routine(SYNC, (), (CELL_MAX, CELL_MAX), _sync(), acts=True, short=True),
+        _routine(FRAMES, (FRAME_COUNT,), (CELL_MAX, CELL_MAX), _frames(), acts=True, short=True),
     ]
     return {routine.name: routine for routine in routines}
 

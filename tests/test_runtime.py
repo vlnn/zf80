@@ -142,12 +142,13 @@ def test_port_in_routine_returns_the_answer_of_the_port_in_hl_as_a_byte(table, p
     )
 
 
-def test_port_routines_are_marked_as_acting():
+def test_routines_that_touch_the_machine_are_marked_as_acting():
     acting = {name for name, routine in runtime.ROUTINES.items() if routine.acts}
 
-    assert acting == {runtime.PORT_OUT, runtime.PORT_IN}, (
-        "the port routines do something besides computing, so a call to one "
-        "must never be dropped or worked out when compiling"
+    assert acting == {runtime.PORT_OUT, runtime.PORT_IN, runtime.SYNC, runtime.FRAMES}, (
+        "port access, waiting for a frame and reading the frame counter do "
+        "something besides computing, so a call to one must never be "
+        "dropped or worked out when compiling"
     )
 
 
