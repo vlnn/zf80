@@ -119,12 +119,33 @@ def test_weighted_ticks_counts_a_loop_as_often_as_it_is_known_to_run():
             {1, 8, 40},
             id="known-inside-unknown",
         ),
+        pytest.param(
+            "create b 1 allot : main b c@ 100 times dup 5 < if 7 xor then rol8 next ;",
+            {1, 100, 50},
+            id="an-arm-of-an-if-runs-every-second-pass",
+        ),
+        pytest.param(
+            "create b 1 allot : main b c@ 100 times dup 5 < if 7 xor else 9 + then rol8 next ;",
+            {1, 100, 50},
+            id="both-arms-of-an-if-else",
+        ),
+        pytest.param(
+            "create b 1 allot : main b c@ 100 times dup 5 < if 6 times rol8 next then 3 + next ;",
+            {1, 100, 50, 300},
+            id="a-loop-in-an-arm-is-entered-every-second-pass",
+        ),
+        pytest.param(
+            "create b 1 allot : main b c@ 10 times dup 5 < if dup 9 < if 7 xor then 1+ then rol8 next ;",
+            {1, 10, 5},
+            id="an-arm-inside-an-arm-is-not-halved-twice",
+        ),
     ],
 )
 def test_block_weights_multiply_the_pass_counts_of_the_loops_round_a_block(source, expected):
     assert set(block_weights(main_of(source)).values()) == expected, (
         "a block should weigh the product of its loops' pass counts, eight "
-        "standing in for a count that is not known"
+        "standing in for a count that is not known, and half of that where "
+        "a pass can go round it"
     )
 
 
