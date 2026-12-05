@@ -459,4 +459,49 @@ PROGRAMS = [
         (0x10000 - 700 - 300 + 0 if False else (0 - 700 - 300) % 0x10000,),
         id="cells-subtracted-while-walking",
     ),
+    pytest.param(
+        'create s z" education" '
+        ": vowel? ( c -- flag ) dup 'a' = if drop -1 exit then dup 'e' = if drop -1 exit then "
+        "dup 'i' = if drop -1 exit then dup 'o' = if drop -1 exit then 'u' = ; "
+        ": main 0 s begin dup c@ dup while vowel? if swap 1+ swap then 1+ repeat 2drop ;",
+        (5,),
+        id="flag-word-with-exits-chooses-a-branch",
+    ),
+    pytest.param(
+        ": between? ( n -- flag ) dup 3 < if drop 0 exit then 7 < ; "
+        ": main 0 10 times i between? if 1+ then next ;",
+        (4,),
+        id="flag-word-with-a-false-exit",
+    ),
+    pytest.param(
+        ": done? ( n -- flag ) dup 50 > if drop -1 exit then 13 = ; "
+        ": main 0 begin 1+ dup done? until ;",
+        (13,),
+        id="flag-word-ends-a-loop",
+    ),
+    pytest.param(
+        "create b 3 allot "
+        ": f ( n -- flag ) dup 1 = if drop -1 exit then 2 = ; "
+        ": main 1 b c! 2 b 1+ c! 3 b 2 + c! b c@ f b 1+ c@ f b 2 + c@ f ;",
+        (0xFFFF, 0xFFFF, 0),
+        id="flag-word-result-kept-as-a-value",
+    ),
+    pytest.param(
+        ": odd-or-4? ( n -- flag ) dup 4 = if drop -1 exit then 1 and ; "
+        ": main 0 6 times i odd-or-4? if 10 + else 1+ then next ;",
+        (42,),
+        id="flag-word-chooses-between-two-arms",
+    ),
+    pytest.param(
+        ": low? ( n -- flag ) dup 2 = if drop 0 exit then dup 5 = if drop 0 exit then 3 < ; "
+        ": main 0 8 times i low? if 1+ then next ;",
+        (2,),
+        id="flag-word-with-two-false-exits",
+    ),
+    pytest.param(
+        "create b 1 allot "
+        ": main 7 b c! 0 b c@ 7 = if 1+ then b c@ 8 = if 2 + then b c@ 7 = if 4 + then ;",
+        (5,),
+        id="byte-compared-with-constants-in-turn",
+    ),
 ]

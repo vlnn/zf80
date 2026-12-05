@@ -2,7 +2,7 @@ import pytest
 from ir_interpreter import run_function
 from programs import PROGRAMS
 
-from zf80.ir import Binary, BranchIfZero, Call, Const
+from zf80.ir import Binary, BranchIfZero, Call, Const, Jump
 from zf80.lower import lower
 from zf80.optimize import optimize
 from zf80.parser import parse
@@ -115,4 +115,71 @@ def test_optimize_drops_a_loop_value_that_only_feeds_itself():
 
     assert len(params) == 1, (
         "optimize should keep the loop counter and drop the total nobody reads"
+    )
+
+
+FLAG_WORD_SOURCES = [
+    pytest.param(
+        "create b 1 allot "
+        ": small? ( n -- flag ) dup 1 = if drop -1 exit then 2 = ; "
+        ": main 0 b c@ small? if 1+ then ;",
+        id="true-exit-then-comparison",
+    ),
+    pytest.param(
+        "create b 1 allot "
+        ": big? ( n -- flag ) dup 3 < if drop 0 exit then 7 < ; "
+        ": main 0 b c@ big? if 1+ then ;",
+        id="false-exit-then-comparison",
+    ),
+    pytest.param(
+        "create b 1 allot "
+        ": one-of? ( n -- flag ) dup 1 = if drop -1 exit then dup 2 = if drop -1 exit then 3 = ; "
+        ": main 0 begin 1+ dup b c@ + one-of? until ;",
+        id="flag-ends-a-loop",
+    ),
+]
+
+
+def only_tests_its_own_parameter(block):
+    return (
+        not block.instructions
+        and isinstance(block.terminator, BranchIfZero)
+        and block.terminator.value in block.params
+    )
+
+
+def only_passes_control_on(block):
+    return (
+        not block.instructions
+        and not block.params
+        and isinstance(block.terminator, Jump)
+        and not block.terminator.arguments
+    )
+
+
+@pytest.mark.parametrize("source", FLAG_WORD_SOURCES)
+def test_optimize_tests_a_returned_flag_where_it_is_produced(source):
+    blocks = optimized_main(source).blocks
+
+    assert not list(filter(only_tests_its_own_parameter, blocks)), (
+        "optimize should branch where each flag is produced, leaving no block "
+        "that only tests a flag handed to it"
+    )
+
+
+@pytest.mark.parametrize("source", FLAG_WORD_SOURCES)
+def test_optimize_keeps_no_flag_constant_that_only_chose_a_branch(source):
+    constants = [i.value for i in instructions_of(optimized_main(source)) if isinstance(i, Const)]
+
+    assert 0xFFFF not in constants, (
+        "a true flag that only chooses a branch should become a jump, not a constant"
+    )
+
+
+@pytest.mark.parametrize("source", FLAG_WORD_SOURCES)
+def test_optimize_sends_branches_past_blocks_that_only_jump(source):
+    blocks = optimized_main(source).blocks[1:]
+
+    assert not list(filter(only_passes_control_on, blocks)), (
+        "a branch into a block that only jumps on should go straight to its target"
     )

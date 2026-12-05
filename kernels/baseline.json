@@ -1,7 +1,7 @@
 {
   "k_bits": {
-    "ticks": 99423,
-    "size": 109
+    "ticks": 98823,
+    "size": 106
   },
   "k_bytes": {
     "ticks": 23861,
@@ -36,12 +36,12 @@
     "size": 109
   },
   "k_sort": {
-    "ticks": 167245,
-    "size": 331
+    "ticks": 165045,
+    "size": 328
   },
   "k_string": {
-    "ticks": 102657,
-    "size": 178
+    "ticks": 88649,
+    "size": 147
   },
   "k_sum": {
     "ticks": 5010,
