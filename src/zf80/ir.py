@@ -145,8 +145,9 @@ class Function:
 class Module:
     """`banks` gives the RAM page of each word placed in one by hand,
     `resident` the words that must not be moved, `floating` the words the
-    compiler is to place in whichever pages have room, and `data_pages`
-    the RAM page of each piece of data placed in one."""
+    compiler is to place in whichever pages have room, `data_pages` the
+    RAM page of each piece of data placed in one, and `windows` the page
+    each resident word that asks for one wants in the window."""
 
     functions: dict[str, Function]
     data: dict[str, bytes] = field(default_factory=dict)
@@ -155,6 +156,11 @@ class Module:
     resident: frozenset[str] = frozenset()
     floating: tuple[str, ...] = ()
     data_pages: dict[str, int] = field(default_factory=dict)
+    windows: dict[str, int] = field(default_factory=dict)
+
+    def page_seen_by(self, name: str) -> int | None:
+        """The page in the window whenever the word runs, if that is fixed."""
+        return self.banks.get(name, self.windows.get(name))
 
 
 def operands(item: Instruction | Terminator) -> tuple[Value, ...]:

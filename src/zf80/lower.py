@@ -86,6 +86,7 @@ def lower(program: Program, machine: Machine = SPECTRUM_48K) -> Module:
         lowering.function(definition.name)
     functions = _reachable_from_entry(lowering)
     banks = _pages(program.definitions, functions, machine)
+    windows = _windows(program.definitions, functions, machine)
     resident = frozenset(d.name for d in program.definitions if d.resident)
     return Module(
         functions,
@@ -94,6 +95,7 @@ def lower(program: Program, machine: Machine = SPECTRUM_48K) -> Module:
         banks,
         resident,
         data_pages=data_pages,
+        windows=windows,
     )
 
 
@@ -117,6 +119,37 @@ def _check_placement(
         pass
     elif function and max(len(function.params), function.result_count) > MOST_VALUES_IN_A_CALL:
         problem = f"'{name}' is placed in a page and passes more than three values one way"
+    else:
+        return
+    raise CompileError(problem, definition.token)
+
+
+def _windows(
+    definitions: Iterable[Definition], functions: dict[str, Function], machine: Machine
+) -> dict[str, int]:
+    """The page each reachable word with WINDOW wants in the window."""
+    wanting = [d for d in definitions if d.window is not None]
+    for definition in wanting:
+        _check_window(definition, functions.get(definition.name), machine)
+    return {d.name: d.window for d in wanting if d.name in functions}
+
+
+def _check_window(
+    definition: Definition, function: Function | None, machine: Machine
+) -> None:
+    name, page = definition.name, definition.window
+    if not machine.is_paged:
+        problem = (
+            f"'{name}' wants RAM page {page} in the window, but the "
+            f"{machine.name} has no paged memory"
+        )
+    elif (problem := _no_such_page(name, page, machine, "the window")) is not None:
+        pass
+    elif function and max(len(function.params), function.result_count) > MOST_VALUES_IN_A_CALL:
+        problem = (
+            f"'{name}' runs with a page in the window and passes more than "
+            "three values one way"
+        )
     else:
         return
     raise CompileError(problem, definition.token)
@@ -470,12 +503,13 @@ class _WordLowering:
             raise CompileError(f"unknown word '{name}'", token)
 
     def _check_data_is_in_reach(self, name: str, token: Token) -> None:
-        """Data in a RAM page is only there while a word of that page runs."""
+        """Data in a RAM page is only there while a word that runs with
+        that page in the window does."""
         page = self._lowering.data_page(name)
-        if page is not None and page != self._definition.bank:
+        if page is not None and page not in (self._definition.bank, self._definition.window):
             raise CompileError(
-                f"'{name}' is in RAM page {page}; only a word placed in that "
-                "page can use it",
+                f"'{name}' is in RAM page {page}; only a word with BANK {page} "
+                f"or WINDOW {page} can use it",
                 token,
             )
 

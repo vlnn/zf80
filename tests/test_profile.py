@@ -196,3 +196,28 @@ def test_word_written_in_names_the_innermost_word_of_the_program(block, expected
         "a block should be credited to the innermost inlined word that the "
         "programmer wrote, or to the function when there is none"
     )
+
+
+VECTORED = "vector shape ( -- n ) : five ( -- n ) 5 ; : main five is shape shape shape + ;"
+
+
+def test_label_can_name_an_address_inside_the_instruction_that_follows():
+    assembly = assemble(
+        [Label("stub"), Label("operand", ahead=1), instruction("JP nn", "stub")], 0x8000
+    )
+
+    assert assembly.symbols == {"stub": 0x8000, "operand": 0x8001}, (
+        "a label one byte ahead should name the operand of the jump after it"
+    )
+
+
+def test_profile_counts_calls_through_a_vector_and_what_its_jump_costs():
+    assembly = compile_source(VECTORED)
+    counts = executed(assembly.image, assembly.org)
+    costs = {cost.name: (cost.calls, cost.ticks) for cost in word_costs(assembly, counts)}
+    outcome = run_image(assembly.image, assembly.org)
+
+    assert (costs["shape"], sum(ticks for _, ticks in costs.values())) == ((2, 20), outcome.ticks), (
+        "a vector is a jump of 10 T-states taken once per call through it, "
+        "and with it counted the profile should add up to the run"
+    )
