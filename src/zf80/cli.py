@@ -6,7 +6,7 @@ from pathlib import Path
 
 from zf80.compiler import DEFAULT_ORG, compile_source, measured_block_counts
 from zf80.errors import CompileError
-from zf80.harness import executed
+from zf80.harness import TickBudgetExceeded, executed
 from zf80.instructions import WINDOW, Assembly
 from zf80.labels import word_label
 from zf80.levels import DEFAULT, LEVELS
@@ -23,6 +23,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     arguments = _parser().parse_args(argv)
     try:
         assembly = _compiled(arguments)
+        costs = word_costs(assembly, _executed(assembly, arguments)) if arguments.profile else None
     except CompileError as error:
         separator = ":" if error.line else ": "
         return _fail(f"{arguments.source}{separator}{error}")
@@ -30,13 +31,15 @@ def main(argv: Sequence[str] | None = None) -> int:
         return _fail(f"{arguments.source}: {error.strerror}")
     except ValueError as error:
         return _fail(f"{arguments.source}: {error}")
+    except TickBudgetExceeded as error:
+        return _fail(f"{arguments.source}: cannot be measured, the {error}")
     _output_path(arguments).write_bytes(_snapshot(assembly, arguments))
     if arguments.map:
         arguments.map.write_text(_symbol_map(assembly))
     if assembly.moved:
         print(f"{arguments.source}: {_moved(assembly)}", file=sys.stderr)
-    if arguments.profile:
-        print(report(word_costs(assembly, _executed(assembly, arguments))))
+    if costs is not None:
+        print(report(costs))
     return 0
 
 

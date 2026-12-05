@@ -47,8 +47,12 @@ class Registers:
 
 @dataclass(frozen=True)
 class PortWrite:
+    """`tick` is the T-state of the run at which the write reached the port.
+    Two writes of the same value to the same port are equal whenever made."""
+
     port: int
     value: int
+    tick: int = field(default=0, compare=False)
 
 
 @dataclass(frozen=True)
@@ -87,22 +91,80 @@ def run_image(
 ) -> Run:
     """Runs an image until it returns. On a machine with paging the stack
     starts below the window, since what is in the window comes and goes."""
+    started = _started(image, org, entry, stack_top, tick_budget, port_input, machine, banks)
+    started.run()
+    # The emulator clamps an overshot budget to zero, so a count is exact
+    # only while ticks remain.
+    if not started.cpu.ticks_to_stop:
+        raise TickBudgetExceeded(
+            f"program did not reach the exit trap within {tick_budget} T-states"
+        )
+    return started.so_far()
+
+
+def run_for(
+    image: bytes,
+    org: int,
+    ticks: int,
+    *,
+    entry: int | None = None,
+    stack_top: int | None = None,
+    port_input: PortInput = floating_bus,
+    machine: Machine = SPECTRUM_48K,
+    banks: Mapping[int, bytes] | None = None,
+) -> Run:
+    """Runs an image for `ticks` T-states and hands back how things stand,
+    which is the way to look at a program that never returns. It stops with
+    the instruction that reaches the count, or earlier if the program
+    returns; the T-states of a run that was stopped are the count."""
+    started = _started(image, org, entry, stack_top, ticks, port_input, machine, banks)
+    started.run()
+    return started.so_far()
+
+
+@dataclass
+class _Started:
+    """A machine set up to run an image, with what the run is allowed."""
+
+    cpu: Z80Machine
+    paging: "_Paging"
+    port_writes: list[PortWrite]
+    budget: int
+
+    def run(self) -> None:
+        self.cpu.ticks_to_stop = self.budget
+        while self.cpu.pc != EXIT_TRAP and self.cpu.ticks_to_stop:
+            self.cpu.run()
+
+    def so_far(self) -> Run:
+        return Run(
+            ticks=self.budget - self.cpu.ticks_to_stop,
+            registers=_registers(self.cpu),
+            memory=bytes(self.cpu.memory),
+            port_writes=tuple(self.port_writes),
+            page=self.paging.page,
+            pages=self.paging.contents(),
+        )
+
+
+def _started(
+    image: bytes,
+    org: int,
+    entry: int | None,
+    stack_top: int | None,
+    budget: int,
+    port_input: PortInput,
+    machine: Machine,
+    banks: Mapping[int, bytes] | None,
+) -> _Started:
     cpu = _machine_with_image(image, org)
     paging = _Paging(cpu, machine, banks or {})
     if stack_top is None:
         stack_top = WINDOW if machine.is_paged else DEFAULT_STACK_TOP
     _call_from_exit_trap(cpu, org if entry is None else entry, stack_top)
-    port_writes = _recorded_port_writes(cpu, paging)
+    port_writes = _recorded_port_writes(cpu, paging, budget)
     cpu.set_input_callback(port_input)
-    ticks = _run_to_exit_trap(cpu, tick_budget)
-    return Run(
-        ticks=ticks,
-        registers=_registers(cpu),
-        memory=bytes(cpu.memory),
-        port_writes=tuple(port_writes),
-        page=paging.page,
-        pages=paging.contents(),
-    )
+    return _Started(cpu, paging, port_writes, budget)
 
 
 class _Paging:
@@ -162,28 +224,17 @@ def _call_from_exit_trap(machine: Z80Machine, entry: int, stack_top: int) -> Non
     machine.set_breakpoint(EXIT_TRAP)
 
 
-def _recorded_port_writes(machine: Z80Machine, paging: _Paging) -> list[PortWrite]:
+def _recorded_port_writes(machine: Z80Machine, paging: _Paging, budget: int) -> list[PortWrite]:
+    """The writes as they happen, each with the T-state it happens at:
+    what the run has used of its budget by then."""
     writes: list[PortWrite] = []
 
     def written(port: int, value: int) -> None:
-        writes.append(PortWrite(port, value))
+        writes.append(PortWrite(port, value, budget - machine.ticks_to_stop))
         paging.written(port, value)
 
     machine.set_output_callback(written)
     return writes
-
-
-def _run_to_exit_trap(machine: Z80Machine, tick_budget: int) -> int:
-    machine.ticks_to_stop = tick_budget
-    while machine.pc != EXIT_TRAP and machine.ticks_to_stop:
-        machine.run()
-    # The emulator clamps an overshot budget to zero, so a count is exact
-    # only while ticks remain.
-    if not machine.ticks_to_stop:
-        raise TickBudgetExceeded(
-            f"program did not reach the exit trap within {tick_budget} T-states"
-        )
-    return tick_budget - machine.ticks_to_stop
 
 
 def _registers(machine: Z80Machine) -> Registers:
