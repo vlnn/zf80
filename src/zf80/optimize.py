@@ -4,6 +4,10 @@ from dataclasses import replace
 from itertools import count
 
 from zf80.ir import (
+    defined_values,
+    operands,
+    reverse_postorder,
+    successors,
     Binary,
     Block,
     BranchIfZero,
@@ -29,63 +33,6 @@ Affine = tuple[Value | None, int]
 def optimize(module: Module) -> Module:
     main = _Inliner(module).call_free(ENTRY)
     return Module({ENTRY: _to_fixed_point(main)})
-
-
-def operands(item: Instruction | Terminator) -> tuple[Value, ...]:
-    match item:
-        case Const():
-            return ()
-        case Binary(_, _, left, right):
-            return (left, right)
-        case Call(_, _, arguments) | Jump(_, arguments):
-            return arguments
-        case BranchIfZero(value):
-            return (value,)
-        case Return(values):
-            return values
-
-
-def successors(terminator: Terminator) -> tuple[str, ...]:
-    match terminator:
-        case Jump(target):
-            return (target,)
-        case BranchIfZero(_, if_zero, otherwise):
-            return (if_zero, otherwise)
-        case Return():
-            return ()
-
-
-def defined_values(function: Function) -> Iterator[Value]:
-    yield from function.params
-    for block in function.blocks:
-        yield from block.params
-        for instruction in block.instructions:
-            yield from _results(instruction)
-
-
-def reverse_postorder(function: Function) -> list[Block]:
-    by_name = {block.name: block for block in function.blocks}
-    visited: set[str] = set()
-    postorder: list[Block] = []
-
-    def visit(name: str) -> None:
-        if name in visited:
-            return
-        visited.add(name)
-        for successor in successors(by_name[name].terminator):
-            visit(successor)
-        postorder.append(by_name[name])
-
-    visit(function.blocks[0].name)
-    return postorder[::-1]
-
-
-def _results(instruction: Instruction) -> tuple[Value, ...]:
-    match instruction:
-        case Const(result) | Binary(_, result):
-            return (result,)
-        case Call(_, results):
-            return results
 
 
 def _with_operands(item, rename: Rename):

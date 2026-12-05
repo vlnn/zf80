@@ -1,0 +1,125 @@
+from itertools import permutations
+
+import pytest
+
+from zf80.bench import kernel_cost
+from zf80.harness import run_image
+from zf80.instructions import assemble, instruction
+from zf80.lower import lower
+from zf80.optimize import optimize
+from zf80.parser import parse
+from zf80.regalloc import allocate
+from zf80.regcode import parallel_moves
+
+ORG = 0x8000
+PAIRS = ("HL", "DE", "BC")
+BEFORE = {"HL": 0x1111, "DE": 0x2222, "BC": 0x3333}
+
+
+def after_moves(moves):
+    setup = [instruction(f"LD {pair},nn", value) for pair, value in BEFORE.items()]
+    image = assemble([*setup, *parallel_moves(moves), instruction("RET")], ORG).image
+    registers = run_image(image, ORG).registers
+    return {"HL": registers.hl, "DE": registers.de, "BC": registers.bc}
+
+
+def expected_after(moves):
+    return BEFORE | {
+        to: BEFORE[source] if isinstance(source, str) else source
+        for to, source in moves
+    }
+
+
+PERMUTATIONS = [
+    pytest.param(list(zip(PAIRS, sources)), id="-".join(sources).lower())
+    for sources in permutations(PAIRS)
+]
+
+OTHER_MOVE_SETS = [
+    pytest.param([], id="nothing"),
+    pytest.param([("DE", "HL")], id="single-copy"),
+    pytest.param([("DE", "HL"), ("BC", "HL")], id="fan-out"),
+    pytest.param([("DE", "HL"), ("HL", "BC")], id="chain"),
+    pytest.param([("HL", 7)], id="immediate"),
+    pytest.param(
+        [("HL", 7), ("DE", "HL")],
+        id="immediate-into-a-register-that-is-also-read",
+    ),
+    pytest.param([("HL", "DE"), ("DE", "HL"), ("BC", 9)], id="swap-and-immediate"),
+    pytest.param([("DE", "BC"), ("BC", "DE")], id="swap-without-hl"),
+]
+
+
+@pytest.mark.parametrize("moves", PERMUTATIONS + OTHER_MOVE_SETS)
+def test_parallel_moves_act_as_if_simultaneous(moves):
+    assert after_moves(moves) == expected_after(moves), (
+        "every destination should receive the value its source held before any move"
+    )
+
+
+@pytest.mark.parametrize(
+    ("moves", "expected_mnemonics"),
+    [
+        pytest.param([("HL", "HL")], [], id="self-move-is-free"),
+        pytest.param([("HL", "DE"), ("DE", "HL")], ["EX DE,HL"], id="hl-de-swap"),
+    ],
+)
+def test_parallel_moves_use_the_cheapest_form(moves, expected_mnemonics):
+    assert [item.opcode.mnemonic for item in parallel_moves(moves)] == (
+        expected_mnemonics
+    ), "trivial move sets should not cost more than they must"
+
+
+def allocation_of(source):
+    return allocate(optimize(lower(parse(source))).functions["main"])
+
+
+@pytest.mark.parametrize(
+    ("source", "fits"),
+    [
+        pytest.param(": main ;", True, id="empty"),
+        pytest.param(": main 0 200 times i 1+ + next ;", True, id="running-total"),
+        pytest.param(": main 1 2 3 times swap next ;", True, id="three-live-pairs"),
+        pytest.param(": main 1 2 3 4 times rot next ;", False, id="four-live-pairs"),
+    ],
+)
+def test_allocate_reports_whether_values_fit_the_registers(source, fits):
+    assert (allocation_of(source) is not None) == fits, (
+        "allocate should succeed exactly when three register pairs are enough"
+    )
+
+
+def test_running_total_keeps_its_total_in_hl_and_steps_its_counter_in_place():
+    allocation = allocation_of(": main 0 200 times i 1+ + next ;")
+    by_role = {}
+    for block in allocation.function.blocks:
+        for item in block.instructions:
+            role = "step" if allocation.steps_in_place(item) else "sum"
+            by_role[role] = item
+    registers = allocation.registers
+
+    assert (
+        registers[by_role["sum"].result],
+        registers[by_role["step"].result] == registers[by_role["step"].left],
+    ) == ("HL", True), (
+        "the total should live in HL and the counter should be decremented "
+        "in its own register"
+    )
+
+
+@pytest.mark.parametrize(
+    ("body", "ticks_per_iteration"),
+    [
+        pytest.param("i 1+ +", 35, id="running-total"),
+        pytest.param("1+", 30, id="count-up"),
+    ],
+)
+def test_loop_iterations_cost_what_the_selected_instructions_cost(
+    body, ticks_per_iteration
+):
+    short = kernel_cost(f": main 0 100 times {body} next ;").ticks
+    long = kernel_cost(f": main 0 300 times {body} next ;").ticks
+
+    assert (long - short) / 200 == ticks_per_iteration, (
+        "a loop body should compile to the expected register-only instructions"
+    )

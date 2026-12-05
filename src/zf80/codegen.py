@@ -15,10 +15,18 @@ from zf80.ir import (
     Return,
     Value,
 )
+from zf80.labels import (
+    ENTRY_LABEL,
+    START_LABEL,
+    block_label,
+    result_slot,
+    value_slot,
+    word_label,
+)
 from zf80.lower import ENTRY
+from zf80.regalloc import allocate
+from zf80.regcode import register_code
 
-ENTRY_LABEL = "entry"
-START_LABEL = "start"
 SLOT_SIZE = 2
 
 COMPUTE_HL_OP_DE = {
@@ -28,28 +36,17 @@ COMPUTE_HL_OP_DE = {
 
 
 def generate(module: Module) -> list[Item]:
-    functions = module.functions.values()
-    return [
-        *_startup(module.functions[ENTRY]),
-        *(item for function in functions for item in _code(function, module)),
-        *(item for function in functions for item in _slots(function)),
-    ]
-
-
-def word_label(name: str) -> str:
-    return f"word:{name}"
-
-
-def result_slot(function: str, index: int) -> str:
-    return f"slot:{function}.r{index}"
-
-
-def _value_slot(function: str, value: Value) -> str:
-    return f"slot:{function}.v{value.id}"
-
-
-def _block_label(function: str, block: str) -> str:
-    return f"block:{function}/{block}"
+    code: list[Item] = []
+    slots: list[Item] = []
+    for function in module.functions.values():
+        allocation = allocate(function)
+        if allocation is None:
+            code += _code(function, module)
+            slots += _slots(function)
+        else:
+            code += register_code(allocation)
+            slots += _result_slots(function)
+    return [*_startup(module.functions[ENTRY]), *code, *slots]
 
 
 def _startup(main: Function) -> Iterator[Item]:
@@ -73,8 +70,12 @@ def _code(function: Function, module: Module) -> Iterator[Item]:
 
 def _slots(function: Function) -> Iterator[Item]:
     for value in _defined_values(function):
-        yield Label(_value_slot(function.name, value))
+        yield Label(value_slot(function.name, value))
         yield Space(SLOT_SIZE)
+    yield from _result_slots(function)
+
+
+def _result_slots(function: Function) -> Iterator[Item]:
     for index in range(function.result_count):
         yield Label(result_slot(function.name, index))
         yield Space(SLOT_SIZE)
@@ -136,7 +137,7 @@ class _FunctionCode:
         callee = self._module.functions[call.callee]
         for argument, param in zip(call.arguments, callee.params, strict=True):
             yield self._load(argument)
-            yield instruction("LD (nn),HL", _value_slot(callee.name, param))
+            yield instruction("LD (nn),HL", value_slot(callee.name, param))
         yield instruction("CALL nn", word_label(callee.name))
         for index, result in enumerate(call.results):
             yield instruction("LD HL,(nn)", result_slot(callee.name, index))
@@ -173,7 +174,7 @@ class _FunctionCode:
         return instruction("LD (nn),HL", self._slot(value))
 
     def _slot(self, value: Value) -> str:
-        return _value_slot(self._function.name, value)
+        return value_slot(self._function.name, value)
 
     def _label(self, block_name: str) -> str:
-        return _block_label(self._function.name, block_name)
+        return block_label(self._function.name, block_name)

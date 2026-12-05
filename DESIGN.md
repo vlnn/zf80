@@ -1,6 +1,7 @@
 # zf80 design
 
-Status: agreed design, 2026-12-05. Milestones 0 and 1 are done (section 11).
+Status: agreed design, 2026-12-05. Milestones 0 and 1 are done and milestone 2
+is in progress (section 11).
 
 zf80 is a new minimal Forth-like language and a whole-program cross-compiler
 for the Z80. The compiler runs on a host machine, is written in Python, and
@@ -446,7 +447,7 @@ assembler, 48K `.z80` snapshot, and the `zf80` command.
   literals, `+ -`, `DUP DROP SWAP OVER ROT`, `TIMES … NEXT` with `I`, calls,
   and the prelude words `1+ 1- NIP TUCK 2DUP 2DROP`.
 - Code generation keeps every value in a static 16-bit slot. It is correct
-  and deliberately slow: k_sum takes 106 576 T-states against x80cc's 6 227.
+  and deliberately slow: k_sum takes 106 667 T-states against x80cc's 6 227.
   That is the starting point for milestone 2.
 - `entry` returns `main`'s top result in HL, which is how kernels report
   their checksum. `start` calls `entry`, then disables interrupts and halts;
@@ -454,6 +455,36 @@ assembler, 48K `.z80` snapshot, and the `zf80` command.
 - Recursion is rejected until milestone 3.
 - Snapshots are checked by rebuilding memory from the file and running it in
   the emulator core. They have not been loaded in a full Spectrum emulator.
+
+**Milestone 2, in progress.** `kernels/baseline.json` pins every ported
+kernel's T-states and bytes; the tests fail when a measurement drifts.
+
+| Step | k_sum T-states | Bytes |
+|---|---:|---:|
+| Static slots (milestone 1) | 106 667 | 166 |
+| Inlining, add/sub folding, block merging, dead code removal | 64 176 | 97 |
+| Registers, in-place steps, bottom-tested loops | 7 028 | 15 |
+| x80cc | 6 227 | 15 |
+
+Done so far:
+
+- Every call is inlined. Size-aware inlining arrives with the speed/size
+  flags.
+- Values are coloured onto HL, DE and BC. Additions and subtractions go
+  through HL; steps of up to 3 become `INC`/`DEC` in the value's own
+  register; a loop's test is copied to the end of its body.
+- Edge moves between registers are sequenced as parallel moves, with
+  `EX DE,HL` or `PUSH`/`POP` for cycles.
+
+Still to do in this milestone:
+
+- Spilling. A function that needs more than three pairs at once falls back
+  to static slots for all of its values.
+- Byte-wide counters and reuse of flags. For k_sum that means
+  `DEC C / JP NZ` in place of `DEC BC / LD A,B / OR C / JP NZ`, about 25
+  T-states an iteration against 35 now, which would put it below x80cc.
+- Memory words, `CREATE`, `ALLOT`, `WALK` and the logic words, then the
+  k_fill and k_bytes ports.
 
 ## 12. Risks and open points
 

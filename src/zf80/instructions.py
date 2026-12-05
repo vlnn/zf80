@@ -23,38 +23,69 @@ class Opcode:
         return len(self.encoding) + self.operand.value
 
 
-def _table(*rows: tuple[str, str, Operand, int]) -> dict[str, Opcode]:
-    return {
-        mnemonic: Opcode(mnemonic, bytes.fromhex(encoding), operand, ticks)
-        for mnemonic, encoding, operand, ticks in rows
-    }
+REGISTER_CODES = {"B": 0, "C": 1, "D": 2, "E": 3, "H": 4, "L": 5, "A": 7}
+PAIR_CODES = {"BC": 0, "DE": 1, "HL": 2}
+
+Row = tuple[str, bytes, Operand, int]
 
 
-OPCODES = _table(
-    ("NOP", "00", Operand.NONE, 4),
-    ("LD HL,nn", "21", Operand.WORD, 10),
-    ("LD DE,nn", "11", Operand.WORD, 10),
-    ("LD HL,(nn)", "2a", Operand.WORD, 16),
-    ("LD (nn),HL", "22", Operand.WORD, 16),
-    ("LD DE,(nn)", "ed5b", Operand.WORD, 20),
-    ("LD (nn),DE", "ed53", Operand.WORD, 20),
-    ("LD A,H", "7c", Operand.NONE, 4),
-    ("EX DE,HL", "eb", Operand.NONE, 4),
-    ("ADD HL,DE", "19", Operand.NONE, 11),
-    ("SBC HL,DE", "ed52", Operand.NONE, 15),
-    ("OR A", "b7", Operand.NONE, 4),
-    ("OR L", "b5", Operand.NONE, 4),
-    ("DEC HL", "2b", Operand.NONE, 6),
-    ("PUSH HL", "e5", Operand.NONE, 11),
-    ("POP HL", "e1", Operand.NONE, 10),
-    ("JP nn", "c3", Operand.WORD, 10),
-    ("JP Z,nn", "ca", Operand.WORD, 10),
-    ("JP NZ,nn", "c2", Operand.WORD, 10),
-    ("CALL nn", "cd", Operand.WORD, 17),
-    ("RET", "c9", Operand.NONE, 10),
-    ("DI", "f3", Operand.NONE, 4),
-    ("HALT", "76", Operand.NONE, 4),
-)
+def _fixed_rows() -> list[Row]:
+    rows = [
+        ("NOP", "00", Operand.NONE, 4),
+        ("LD HL,(nn)", "2a", Operand.WORD, 16),
+        ("LD (nn),HL", "22", Operand.WORD, 16),
+        ("LD BC,(nn)", "ed4b", Operand.WORD, 20),
+        ("LD (nn),BC", "ed43", Operand.WORD, 20),
+        ("LD DE,(nn)", "ed5b", Operand.WORD, 20),
+        ("LD (nn),DE", "ed53", Operand.WORD, 20),
+        ("EX DE,HL", "eb", Operand.NONE, 4),
+        ("JP nn", "c3", Operand.WORD, 10),
+        ("JP Z,nn", "ca", Operand.WORD, 10),
+        ("JP NZ,nn", "c2", Operand.WORD, 10),
+        ("CALL nn", "cd", Operand.WORD, 17),
+        ("RET", "c9", Operand.NONE, 10),
+        ("DI", "f3", Operand.NONE, 4),
+        ("HALT", "76", Operand.NONE, 4),
+    ]
+    return [(name, bytes.fromhex(code), operand, t) for name, code, operand, t in rows]
+
+
+def _register_rows() -> list[Row]:
+    codes = REGISTER_CODES
+    loads = [
+        (f"LD {to},{source}", bytes([0x40 | codes[to] << 3 | codes[source]]))
+        for to in codes
+        for source in codes
+        if to != source
+    ]
+    ors = [(f"OR {source}", bytes([0xB0 | codes[source]])) for source in codes]
+    return [(name, code, Operand.NONE, 4) for name, code in loads + ors]
+
+
+def _pair_rows() -> list[Row]:
+    rows: list[Row] = []
+    for pair, code in PAIR_CODES.items():
+        shifted = code << 4
+        rows += [
+            (f"LD {pair},nn", bytes([0x01 | shifted]), Operand.WORD, 10),
+            (f"INC {pair}", bytes([0x03 | shifted]), Operand.NONE, 6),
+            (f"DEC {pair}", bytes([0x0B | shifted]), Operand.NONE, 6),
+            (f"ADD HL,{pair}", bytes([0x09 | shifted]), Operand.NONE, 11),
+            (f"SBC HL,{pair}", bytes([0xED, 0x42 | shifted]), Operand.NONE, 15),
+            (f"PUSH {pair}", bytes([0xC5 | shifted]), Operand.NONE, 11),
+            (f"POP {pair}", bytes([0xC1 | shifted]), Operand.NONE, 10),
+        ]
+    return rows
+
+
+OPCODES = {
+    mnemonic: Opcode(mnemonic, encoding, operand, ticks)
+    for mnemonic, encoding, operand, ticks in (
+        *_fixed_rows(),
+        *_register_rows(),
+        *_pair_rows(),
+    )
+}
 
 
 @dataclass(frozen=True)

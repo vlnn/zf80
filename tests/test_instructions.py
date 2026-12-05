@@ -17,7 +17,9 @@ ORG = 0x8000
 SCRATCH = 0x9000
 RET_TICKS = OPCODES["RET"].ticks
 
-NEEDS_SPECIAL_SETUP = {"POP HL", "PUSH HL", "RET", "HALT"}
+NEEDS_SPECIAL_SETUP = {"RET", "HALT"} | {
+    name for name in OPCODES if name.startswith(("PUSH", "POP"))
+}
 TRANSFERS_CONTROL = {name for name in OPCODES if name.startswith(("JP", "CALL"))}
 
 OPERAND_SAMPLES = {Operand.NONE: None, Operand.WORD: SCRATCH}
@@ -71,10 +73,13 @@ def test_straight_line_opcodes_cost_their_listed_ticks(mnemonic):
 @pytest.mark.parametrize(
     ("items", "mnemonics"),
     [
-        pytest.param(
-            (instruction("PUSH HL"), instruction("POP HL")),
-            ("PUSH HL", "POP HL"),
-            id="push-pop",
+        *(
+            pytest.param(
+                (instruction(f"PUSH {pair}"), instruction(f"POP {pair}")),
+                (f"PUSH {pair}", f"POP {pair}"),
+                id=f"push-pop-{pair.lower()}",
+            )
+            for pair in ("BC", "DE", "HL")
         ),
         pytest.param(
             (instruction("JP nn", "next"), Label("next")),
