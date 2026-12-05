@@ -135,7 +135,7 @@ def test_running_total_keeps_its_total_in_hl_and_steps_its_counter_in_place():
         pytest.param("1+", 100, 200, 20, id="count-up-byte-counter"),
         pytest.param("1+", 156, 256, 20, id="count-of-256-wraps-in-a-byte"),
         pytest.param("i 1+ +", 300, 500, 35, id="running-total-word-counter"),
-        pytest.param("1+", 300, 500, 30, id="count-up-word-counter"),
+        pytest.param("1+", 300, 500, 20, id="count-up-in-two-nested-byte-counts"),
         pytest.param("256 +", 100, 200, 18, id="a-page-forward-steps-the-high-byte"),
         pytest.param("256 -", 100, 200, 18, id="a-page-back-steps-the-high-byte"),
         pytest.param("512 +", 100, 200, 29, id="whole-pages-touch-only-the-high-byte"),
@@ -158,6 +158,11 @@ def test_loop_iterations_cost_what_the_selected_instructions_cost(
         pytest.param(": main 0 255 times 1+ next ;", 255, id="255-iterations"),
         pytest.param(": main 0 256 times 1+ next ;", 256, id="256-iterations"),
         pytest.param(": main 0 257 times 1+ next ;", 257, id="257-iterations"),
+        pytest.param(": main 0 511 times 1+ next ;", 511, id="511-iterations"),
+        pytest.param(": main 0 512 times 1+ next ;", 512, id="512-iterations"),
+        pytest.param(": main 0 513 times 1+ next ;", 513, id="513-iterations"),
+        pytest.param(": main 0 40000 times 1+ next ;", 40000, id="40000-iterations"),
+        pytest.param(": main 0 65535 times 1+ next ;", 65535, id="65535-iterations"),
         pytest.param(": main 0 256 times i + next ;", 32640, id="256-with-index-used"),
         pytest.param(": main 0 255 times i + next ;", 32385, id="255-with-index-used"),
         pytest.param(": main 0 1 times 1+ next ;", 1, id="one-iteration"),
@@ -199,4 +204,14 @@ def test_counts_known_to_fit_a_byte_live_in_single_registers():
     assert sorted(map(len, counters)) == [1, 1], (
         "the outer counter and the inner one started from it should each take "
         "one 8-bit register"
+    )
+
+
+def test_a_byte_fetched_only_to_be_tested_goes_no_further_than_a():
+    def cost(text):
+        source = f'create s z" {text}" : main s begin dup c@ while 1+ repeat ;'
+        return kernel_cost(source).ticks
+
+    assert (cost("x" * 30) - cost("x" * 10)) / 20 == 27, (
+        "each character should cost a pointer step, a fetch, a test of A and a jump"
     )

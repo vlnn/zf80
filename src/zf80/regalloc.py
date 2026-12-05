@@ -1,11 +1,13 @@
-"""Register allocation over HL, DE and BC by graph colouring.
+"""Register allocation over HL, DE, BC and their halves by graph colouring.
 
-There is no spilling yet: a function whose values do not fit three pairs is
-reported as unallocatable and the caller falls back to static slots.
+Values that do not fit are moved to static slots one at a time; a function
+that still cannot be allocated is reported and the caller falls back to slots
+for everything.
 """
 
+from collections.abc import Iterator
 from collections import Counter, defaultdict
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from itertools import count
 
 from zf80.ir import (
@@ -83,6 +85,7 @@ class Allocation:
     is_entry: bool
     spill_slots: tuple[str, ...] = ()
     unsigned: frozenset[Value] = frozenset()
+    halved_steps: dict[Value, Value] = field(default_factory=dict)
 
     def path(self, binary: Binary) -> str:
         return path(binary, self.facts, self.immediates)
@@ -176,6 +179,7 @@ class _Attempt:
                         self._is_entry,
                         tuple(slots),
                         self._unsigned,
+                        halved_counter_steps(legal, immediates),
                     )
                     return allocation, tuple(victims)
                 if not may_spill:
@@ -580,11 +584,13 @@ def _fused_byte_tests(
         for block in function.blocks
         if block.instructions
         and isinstance(block.terminator, BranchIfZero)
-        and isinstance(last := block.instructions[-1], Binary)
+        and isinstance(last := block.instructions[-1], Binary | Load8)
         and last.result == block.terminator.value
         and uses[last.result] == 1
-        and last.result in facts.byte
-        and path(last, facts, immediates) == BYTE
+        and (
+            isinstance(last, Load8)
+            or (last.result in facts.byte and path(last, facts, immediates) == BYTE)
+        )
     )
 
 
@@ -619,6 +625,37 @@ def byte_counter_steps(
     byte, keeps a zero high byte. One starting at 256 wraps correctly in a
     byte, as DJNZ does, provided nothing but the loop itself reads it.
     """
+    steps: dict[Value, tuple[Value, int]] = {}
+    for counter, stepped, begins, only_counts in _counted_loops(function, immediates):
+        start = immediates.get(begins, BYTE_MAX if begins in known_bytes else None)
+        if isinstance(start, int) and (
+            1 <= start <= BYTE_MAX or (start == BYTE_MAX + 1 and only_counts)
+        ):
+            steps[stepped] = (counter, start)
+    return steps
+
+
+def halved_counter_steps(
+    function: Function, immediates: dict[Value, int]
+) -> dict[Value, Value]:
+    """Decrements of longer constant counts that nothing but the loop reads.
+
+    Such a counter can run as two nested 8-bit counts in the halves of one pair.
+    """
+    return {
+        stepped: counter
+        for counter, stepped, begins, only_counts in _counted_loops(function, immediates)
+        if only_counts
+        and isinstance(immediates.get(begins), int)
+        and immediates[begins] > BYTE_MAX + 1
+    }
+
+
+def _counted_loops(
+    function: Function, immediates: dict[Value, int]
+) -> Iterator[tuple[Value, Value, Value, bool]]:
+    """Each counter tested at the top of a loop, with its decrement, the value it
+    starts from, and whether the loop alone reads it."""
     uses = Counter(
         value
         for block in function.blocks
@@ -631,7 +668,6 @@ def byte_counter_steps(
         for i in block.instructions
         if isinstance(i, Binary) and i.op == "sub" and immediates.get(i.right) == 1
     }
-    steps: dict[Value, tuple[Value, int]] = {}
     for header in function.blocks:
         counter = _tested_param(header)
         if counter is None:
@@ -639,15 +675,9 @@ def byte_counter_steps(
         incoming = _incoming(function, header, header.params.index(counter))
         stepped = [v for v in incoming if decrements.get(v) == counter]
         starts = [v for v in incoming if decrements.get(v) != counter]
-        if len(stepped) != 1 or len(starts) != 1:
-            continue
-        start = immediates.get(starts[0], BYTE_MAX if starts[0] in known_bytes else None)
-        only_counts = uses[counter] == 2 and uses[stepped[0]] == 1
-        if isinstance(start, int) and (
-            1 <= start <= BYTE_MAX or (start == BYTE_MAX + 1 and only_counts)
-        ):
-            steps[stepped[0]] = (counter, start)
-    return steps
+        if len(stepped) == 1 and len(starts) == 1:
+            only_counts = uses[counter] == 2 and uses[stepped[0]] == 1
+            yield counter, stepped[0], starts[0], only_counts
 
 
 def _tested_param(block: Block) -> Value | None:

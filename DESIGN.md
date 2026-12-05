@@ -626,13 +626,83 @@ On the same branch:
 
 The five earlier kernels are within a few T-states of where they were.
 
+**Loops (same branch, second round).** Every ported kernel is now under the
+1.5× ceiling, and the twelve together cost 1.12× of x80cc.
+
+| Kernel | Before this round | Now | x80cc | Ratio now |
+|---|---:|---:|---:|---:|
+| k_sum | 5 010 | 5 010 | 6 227 | 0.80 |
+| k_fill | 20 013 | 20 013 | 23 897 | 0.84 |
+| k_bytes | 23 861 | 23 861 | 18 929 | 1.26 |
+| k_crc | 46 621 | 46 621 | 34 104 | 1.37 |
+| k_sort | 252 894 | 167 245 | 153 634 | 1.09 |
+| k_sieve | 437 696 | 263 514 | 222 781 | 1.18 |
+| k_string | 120 497 | 102 657 | 74 335 | 1.38 |
+| k_calls | 29 022 | 29 022 | 24 637 | 1.18 |
+| k_fib | 214 031 | 214 031 | 217 952 | 0.98 |
+| k_memset | 55 314 | 42 158 | 39 119 | 1.08 |
+| k_columns | 231 935 | 174 135 | 152 088 | 1.14 |
+| k_bits | 105 584 | 99 423 | 94 167 | 1.06 |
+| All twelve ported | 1 542 478 | 1 187 690 | 1 061 870 | 1.12 |
+
+What was added, each as a general pass rather than a kernel-specific fix:
+
+- **Induction variables** (`induction.py`, on `loops.py`). A value built
+  from a loop's induction variable by adding or subtracting something the
+  loop never changes becomes a loop parameter of its own and is stepped:
+  `flags j +` turns into a pointer. A counted loop can end on another
+  induction variable that moves by the same amount, which lets the counter
+  go. Block parameters that only feed themselves are removed.
+- **Rewrites are chosen by estimated cost** (`tuning.py`). Each candidate is
+  compiled, and it is kept only if the T-states of the generated code,
+  with each loop level counted eight times over, go down. Stepping a
+  pointer costs a register, so whether it pays depends on what else the
+  loop holds; the estimate sees the spills that a rewrite causes.
+- **Value ranges** (`ranges.py`). Bounds on every value are found by
+  iterating to a fixed point, with branches narrowing what they tested. A
+  less-than between values that are never negative reads the carry flag
+  instead of sign and overflow, and against a whole number of pages
+  compares the high byte alone. A count known to fit a byte is counted in
+  one 8-bit register even when it is not a constant.
+- **Spilled values are tried back in a register.** Values are moved to
+  memory one at a time until the rest fit; a later choice often makes an
+  earlier one unnecessary. After allocation succeeds each spilled value is
+  retried, the most used first. This is what moved k_sort.
+- **Wide adds and subtracts work between any pairs.** They no longer claim
+  HL: a sum into DE goes through `EX DE,HL`, anything else a byte at a
+  time through A. A multiple of 256 changes the high byte alone, so a
+  pointer a page apart steps with `INC H`.
+- **Short testing blocks are copied into the jumps that reach them**, which
+  turns every loop tested at the top into one tested at the bottom, not
+  only the counted ones. Blocks are laid out with each loop together.
+- **Long count-only loops run as two nested 8-bit counts** in the halves
+  of one pair: `DEC C / JP NZ` on every pass and `DEC B / JP NZ` once in
+  256, instead of a 16-bit decrement and test.
+- A byte fetched only to be tested stays in A; a cell access steps HL back
+  only if the address is read again.
+
+Known limits of this round:
+
+- The cost estimate does not know trip counts or how often a branch is
+  taken. In k_sieve it steps a second pointer in the outer loop that is
+  then spilled across the inner one, which costs about 17 T-states a pass
+  more than rebuilding the address would.
+- A rewritten exit test compares against a value held in a register when
+  the limit is an address plus an offset; the assembler has no operand
+  for the low or high byte of a label yet.
+- Range analysis is per value with narrowing by dominating branches; it
+  does not follow values through memory.
+
 Not done on this branch:
 
 - IX, IY and the alternate set are still unused.
-- Pointers are still recomputed from a base and an index, which is what
-  holds back k_sieve, k_sort and k_columns.
-- Counts above 256 still pay a 16-bit decrement and test on every pass
-  (k_memset), and no loop is unrolled.
+- No loop is unrolled (k_bytes, k_crc), and x80cc's k_string tests each
+  vowel with one `CP` where zf80 still builds a flag in one arm.
+- A cell read twice is fetched twice (k_sort's swap), and spill slots are
+  16-bit cells even for byte values.
+- Compiling is slower: each candidate rewrite and each spilled value costs
+  another allocation of the function. The whole test suite takes about
+  seven seconds.
 
 ## 12. Risks and open points
 

@@ -159,7 +159,9 @@ class _RegisterCode:
         self._sign_is_exact = False
         self._name = allocation.function.name
         self._blocks = {block.name: block for block in allocation.function.blocks}
-        self._accumulator_kept = self._results_beside_a_live_accumulator()
+        self._live_after = self._live_after_each_instruction()
+        self._position = ("", 0)
+        self._halved_counters = self._counters_in_halves()
         self._layout = [b for b in allocation.function.blocks if self._is_entered(b)]
 
     def items(self) -> Iterator[Item]:
@@ -178,7 +180,8 @@ class _RegisterCode:
         self._flags_from = _last_flag_setter(block)
         self._last = block.instructions[-1] if block.instructions else None
         self._zero_high = set()
-        for item in block.instructions:
+        for index, item in enumerate(block.instructions):
+            self._position = (block.name, index)
             yield from self._instruction(item)
         yield from self._terminator(block.terminator, following)
 
@@ -231,11 +234,14 @@ class _RegisterCode:
                 yield instruction(f"RR {LOW[to]}")
             case Load8(result, address):
                 yield self._at(address, "LD A,({})")
-                yield from self._byte_from_a(result, ())
-            case Load16(result):
-                yield from self._fetch_cell(self._register(result))
-            case Store16(value):
-                yield from self._store_cell(self._register(value))
+                if result in self._allocation.fused:
+                    yield instruction("OR A")
+                else:
+                    yield from self._byte_from_a(result, ())
+            case Load16(result, address):
+                yield from self._fetch_cell(self._register(result), address)
+            case Store16(value, address):
+                yield from self._store_cell(self._register(value), address)
             case Store8():
                 yield from self._store(item)
             case Call():
@@ -461,14 +467,19 @@ class _RegisterCode:
             return instruction(template.format(self._register(address)))
         return instruction(template.format("nn"), known)
 
-    def _fetch_cell(self, to: str) -> Iterator[Item]:
+    def _fetch_cell(self, to: str, address: Value) -> Iterator[Item]:
         if to == ACCUMULATOR:
             mnemonics = ("LD A,(HL)", "INC HL", "LD H,(HL)", "LD L,A")
         else:
-            mnemonics = (f"LD {LOW[to]},(HL)", "INC HL", f"LD {HIGH[to]},(HL)", "DEC HL")
+            mnemonics = (
+                f"LD {LOW[to]},(HL)",
+                "INC HL",
+                f"LD {HIGH[to]},(HL)",
+                *self._back_to(address),
+            )
         yield from map(instruction, mnemonics)
 
-    def _store_cell(self, source: str) -> Iterator[Item]:
+    def _store_cell(self, source: str, address: Value) -> Iterator[Item]:
         if source == ACCUMULATOR:
             mnemonics = ("LD A,L", "LD (HL),A", "LD A,H", "INC HL", "LD (HL),A", "DEC HL")
         else:
@@ -476,9 +487,13 @@ class _RegisterCode:
                 f"LD (HL),{LOW[source]}",
                 "INC HL",
                 f"LD (HL),{HIGH[source]}",
-                "DEC HL",
+                *self._back_to(address),
             )
         yield from map(instruction, mnemonics)
+
+    def _back_to(self, address: Value) -> tuple[str, ...]:
+        """Steps HL back to the cell's address, unless nobody reads it again."""
+        return ("DEC HL",) if address in self._live_after[self._position] else ()
 
     def _store(self, store: Store8) -> Iterator[Item]:
         immediates = self._allocation.immediates
@@ -594,6 +609,8 @@ class _RegisterCode:
             yield instruction(f"LD {half[to]},A")
 
     def _step(self, binary: Binary) -> Iterator[Item]:
+        if binary.result in self._halved_counters.values():
+            return
         to, source = self._register(binary.result), self._register(binary.left)
         amount = self._allocation.immediates[binary.right]
         step = STEP[binary.op]
@@ -622,7 +639,8 @@ class _RegisterCode:
         to = self._register(binary.result)
         left, right = self._register(binary.left), self._register(binary.right)
         through_accumulator = to == ACCUMULATOR or (
-            ACCUMULATOR in (left, right) and binary.result not in self._accumulator_kept
+            ACCUMULATOR in (left, right)
+            and not self._accumulator_is_kept(binary.result)
         )
         if through_accumulator and ACCUMULATOR in (left, right):
             yield instruction(f"ADD HL,{right if left == ACCUMULATOR else left}")
@@ -655,22 +673,24 @@ class _RegisterCode:
             yield instruction(f"{operation}{half[right]}")
             yield instruction(f"LD {half[to]},A")
 
-    def _results_beside_a_live_accumulator(self) -> frozenset[Value]:
-        """Results of instructions after which HL still holds another value."""
+    def _live_after_each_instruction(self) -> dict[tuple[str, int], frozenset[Value]]:
         function = self._allocation.function
         registers = self._allocation.registers
         unregistered = {v for v in defined_values(function) if v not in registers}
         after_block = live_out(function, unregistered)
-        return frozenset(
-            result
-            for block in function.blocks
-            for item, live_after in backwards(block, after_block[block.name], unregistered)
-            if not isinstance(item, Terminator)
-            for result in results(item)
-            if any(
-                registers.get(other) in OVERLAPS[ACCUMULATOR]
-                for other in live_after - {result}
-            )
+        live: dict[tuple[str, int], frozenset[Value]] = {}
+        for block in function.blocks:
+            steps = list(backwards(block, after_block[block.name], unregistered))
+            for index, (_, live_after) in enumerate(reversed(steps[1:])):
+                live[block.name, index] = live_after
+        return live
+
+    def _accumulator_is_kept(self, result: Value) -> bool:
+        """True when HL still holds another value after the current instruction."""
+        registers = self._allocation.registers
+        return any(
+            registers.get(other) in OVERLAPS[ACCUMULATOR]
+            for other in self._live_after[self._position] - {result}
         )
 
     def _from_accumulator(self, result: Value) -> Iterator[Item]:
@@ -685,9 +705,10 @@ class _RegisterCode:
             case Jump(target, arguments):
                 yield from self._jump(target, arguments, following)
             case BranchIfZero(value) if value in self._allocation.fused:
-                if self._last.op == "eq":
+                op = getattr(self._last, "op", None)
+                if op == "eq":
                     yield from self._branch_on_equal(terminator, self._last, following)
-                elif self._last.op == "lt":
+                elif op == "lt":
                     yield from self._branch_on_less(terminator, following)
                 else:
                     yield from self._branch(terminator, following, flags_set=True)
@@ -735,7 +756,7 @@ class _RegisterCode:
         block = self._blocks[target]
         yield from parallel_moves(
             [
-                (self._register(param), self._source(argument))
+                (self._register(param), self._start_of(param, argument))
                 for param, argument in zip(block.params, arguments, strict=True)
             ]
         )
@@ -754,6 +775,12 @@ class _RegisterCode:
             )
         elif self._left_flags(tested):
             yield from self._branch(branch, following, flags_set=True)
+        elif tested in self._halved_counters.values():
+            pair = self._register(branch.value)
+            yield instruction(f"DEC {LOW[pair]}")
+            yield instruction("JP NZ,nn", self._label(branch.otherwise))
+            yield instruction(f"DEC {HIGH[pair]}")
+            yield from self._branch(branch, following, flags_set=True)
         elif tested in self._allocation.byte_steps:
             low = LOW[self._register(branch.value)]
             yield instruction(f"INC {low}")
@@ -761,6 +788,23 @@ class _RegisterCode:
             yield from self._branch(branch, following, flags_set=True)
         else:
             yield from self._branch(branch, following)
+
+    def _start_of(self, param: Value, argument: Value) -> str | int:
+        """What a jump moves into a parameter. A count run as two nested 8-bit
+        counts starts with its high half one up, unless the low half is zero."""
+        source = self._source(argument)
+        if param in self._halved_counters and isinstance(source, int):
+            return (source + BYTE_MASK >> 8 & BYTE_MASK) << 8 | source & BYTE_MASK
+        return source
+
+    def _counters_in_halves(self) -> dict[Value, Value]:
+        """Counters, with their decrements, that stay in one pair all along."""
+        registers = self._allocation.registers
+        return {
+            counter: step
+            for step, counter in self._allocation.halved_steps.items()
+            if registers.get(step) == registers.get(counter) and registers.get(step) in HIGH
+        }
 
     def _left_flags(self, tested: Value | None) -> bool:
         """True when the last flag-changing instruction was the 8-bit step of `tested`.
@@ -784,7 +828,10 @@ class _RegisterCode:
     ) -> Iterator[Item]:
         if_zero, otherwise = self._label(branch.if_zero), self._label(branch.otherwise)
         register = None if flags_set else self._register(branch.value)
-        if register in HIGH:
+        just_loaded = isinstance(self._last, Load8) and self._last.result == branch.value
+        if just_loaded and not flags_set:
+            yield instruction("OR A")
+        elif register in HIGH:
             yield instruction(f"LD A,{HIGH[register]}")
             yield instruction(f"OR {LOW[register]}")
         elif register is not None:

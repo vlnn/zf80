@@ -12,8 +12,8 @@
     "size": 68
   },
   "k_columns": {
-    "ticks": 184319,
-    "size": 123
+    "ticks": 174135,
+    "size": 125
   },
   "k_crc": {
     "ticks": 46621,
@@ -28,20 +28,20 @@
     "size": 31
   },
   "k_memset": {
-    "ticks": 55314,
-    "size": 58
+    "ticks": 42158,
+    "size": 62
   },
   "k_sieve": {
-    "ticks": 281874,
+    "ticks": 263514,
     "size": 109
   },
   "k_sort": {
-    "ticks": 175513,
-    "size": 338
+    "ticks": 167245,
+    "size": 331
   },
   "k_string": {
-    "ticks": 109377,
-    "size": 184
+    "ticks": 102657,
+    "size": 178
   },
   "k_sum": {
     "ticks": 5010,
