@@ -4,8 +4,12 @@ A loop qualifies when its header only tests a counter that starts at a
 constant and loses one a pass, and when that test is the only way out. Its
 blocks are then copied once per pass, each copy handing its values to the
 next, and the counter is a different constant in each.
+
+A loop too long for that can still have its body repeated a few times
+between tests of a counter, which then counts rounds of several passes.
 """
 
+import re
 from collections.abc import Iterator
 from dataclasses import dataclass, replace
 
@@ -37,10 +41,26 @@ from zf80.loops import Loop, natural_loops
 RUNTIME_INPUTS = Load8 | Load16 | LoadSlot | Pop | Call
 
 
+# A loop repeated twice can be repeated twice again, and the tuner weighs
+# each doubling against the bytes it adds, so no larger factor is offered.
+FACTORS = (2,)
+COPY_NUMBER = re.compile(r"\.copy(\d+)")
+FEWEST_ROUNDS = 2
+
+
 @dataclass(frozen=True)
 class Counted:
     loop: Loop
     passes: int
+
+
+@dataclass(frozen=True)
+class Repeated:
+    """A counted loop to be run in rounds of `factor` passes."""
+
+    loop: Loop
+    passes: int
+    factor: int
 
 
 def unrollable(function: Function, limit: int) -> Iterator[Counted]:
@@ -61,6 +81,21 @@ def unrollable(function: Function, limit: int) -> Iterator[Counted]:
             and not _computable_when_compiling(function, loop)
         ):
             yield Counted(loop, passes)
+
+
+def repeatable(function: Function, limit: int) -> Iterator[Repeated]:
+    """Every counted loop without a loop inside it, with each factor that
+    divides its passes, leaves it a loop, and whose copies of the body fit
+    `limit` instructions."""
+    loops = natural_loops(function)
+    for loop in loops:
+        passes = known_passes(function, loop)
+        if not passes or _holds_another_loop(loop, loops):
+            continue
+        for factor in FACTORS:
+            divides = passes % factor == 0 and passes // factor >= FEWEST_ROUNDS
+            if divides and factor * _size(function, loop) <= limit:
+                yield Repeated(loop, passes, factor)
 
 
 def _holds_another_loop(loop: Loop, loops: list[Loop]) -> bool:
@@ -262,3 +297,93 @@ def _entering(block: Block, header: Block, first: str) -> Block:
             return replace(block, terminator=Jump(first, arguments))
         case _:
             return block
+
+
+def repeated(function: Function, wanted: Repeated) -> Function:
+    """The loop with `factor` copies of its body in a row and one test for
+    all of them. A new counter counts the rounds; the old one goes on losing
+    one a pass for whatever still reads it."""
+    loop, factor = wanted.loop, wanted.factor
+    blocks = [block for block in function.blocks if block.name in loop.blocks]
+    header = next(block for block in blocks if block.name == loop.header)
+    ids = fresh_ids(function)
+    rounds = Value(next(ids))
+    suffixes = _unused_suffixes(function, factor - 1)
+    copy_headers = [header.name + suffix for suffix in suffixes]
+    tested = Block(
+        header.name,
+        (*header.params, rounds),
+        (),
+        replace(header.terminator, value=rounds),
+    )
+    first = [
+        _entering(block, header, copy_headers[0]) for block in blocks if block is not header
+    ]
+    copies = [
+        _pass(blocks, header, suffix, following, ids)
+        for suffix, following in zip(suffixes, (*copy_headers[1:], header.name))
+    ]
+    last = [_counting_a_round(block, header.name, rounds, ids) for block in copies[-1]]
+    before, after = _around(function, loop)
+    entering = [
+        _starting_rounds(block, header.name, wanted.passes // factor, ids) for block in before
+    ]
+    inside = [tested, *first, *(block for copy in copies[:-1] for block in copy), *last]
+    passes = _passes_of_rounds(function, blocks, ("", *suffixes))
+    return replace(function, blocks=(*entering, *inside, *after), passes=passes)
+
+
+def _unused_suffixes(function: Function, wanted: int) -> list[str]:
+    """Suffixes for the copies of a loop that no block name carries yet, so
+    a loop repeated before can be repeated again."""
+    taken = {
+        int(number)
+        for block in function.blocks
+        for number in COPY_NUMBER.findall(block.name)
+    }
+    first = max(taken, default=0) + 1
+    return [f".copy{number}" for number in range(first, first + wanted)]
+
+
+def _starting_rounds(block: Block, header: str, rounds: int, ids: Iterator[int]) -> Block:
+    """A block that enters the loop also says how many rounds it will run."""
+    match block.terminator:
+        case Jump(target, arguments) if target == header:
+            start = Value(next(ids))
+            return replace(
+                block,
+                instructions=(*block.instructions, Const(start, rounds)),
+                terminator=Jump(target, (*arguments, start)),
+            )
+        case _:
+            return block
+
+
+def _counting_a_round(block: Block, header: str, rounds: Value, ids: Iterator[int]) -> Block:
+    """A block that goes back to the header takes one round off the count."""
+    match block.terminator:
+        case Jump(target, arguments) if target == header:
+            one, left = Value(next(ids)), Value(next(ids))
+            counting = (Const(one, 1), Binary("sub", left, rounds, one))
+            return replace(
+                block,
+                instructions=(*block.instructions, *counting),
+                terminator=Jump(target, (*arguments, left)),
+            )
+        case _:
+            return block
+
+
+def _passes_of_rounds(
+    function: Function, blocks: list[Block], suffixes: tuple[str, ...]
+) -> dict[str, int]:
+    """Every block of the loop, and every copy, runs once a round."""
+    if not function.passes:
+        return {}
+    factor = len(suffixes)
+    a_round = {
+        block.name + suffix: max(1, function.passes.get(block.name, factor) // factor)
+        for suffix in suffixes
+        for block in blocks
+    }
+    return function.passes | a_round

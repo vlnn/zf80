@@ -1,8 +1,9 @@
 """Chooses how a word's values are placed by what its code is estimated to cost."""
 
+from dataclasses import dataclass
 from functools import lru_cache
 
-from zf80.instructions import Instruction, Label
+from zf80.instructions import Instruction, Label, size_of
 from zf80.ir import Function, Load16, Store16
 from zf80.labels import PASSES_PER_ARRIVAL, block_label, is_seldom
 from zf80.levels import DEFAULT, Level
@@ -49,21 +50,35 @@ def _reaches_cells(function: Function) -> bool:
     )
 
 
+@dataclass(frozen=True)
+class Estimate:
+    """What a word's generated code is estimated to cost."""
+
+    ticks: float
+    size: int
+
+
 def weighted_ticks(allocation: Allocation, level: Level = DEFAULT) -> int:
     """T-states of the generated code, each block counted as often as its
     loops are estimated to run it."""
+    return estimate(allocation, level).ticks
+
+
+def estimate(allocation: Allocation, level: Level = DEFAULT) -> Estimate:
+    """The weighted T-states of the generated code and its bytes."""
     function = allocation.function
     weights = {
         block_label(function.name, block): weight
         for block, weight in (function.passes or block_weights(function)).items()
     }
+    code = register_code(allocation, level)
     weight, total = 1, 0
-    for item in register_code(allocation, level):
+    for item in code:
         if isinstance(item, Label):
             weight = _weight_from(item.name, weights, weight)
         elif isinstance(item, Instruction):
             total += item.opcode.ticks * weight
-    return total
+    return Estimate(total, size_of(code))
 
 
 def _weight_from(label: str, weights: dict[str, int], so_far: int) -> int:

@@ -2,6 +2,8 @@ from itertools import permutations, takewhile
 
 import pytest
 
+from plain_loops import ONE_BODY_PER_TEST
+
 from zf80.bench import kernel_cost
 from zf80.compiler import compile_source
 from zf80.harness import run_image
@@ -146,7 +148,7 @@ def test_loop_iterations_cost_what_the_selected_instructions_cost(
     body, short, long, ticks_per_iteration
 ):
     def cost(iterations):
-        return kernel_cost(f": main 0 {iterations} times {body} next ;").ticks
+        return kernel_cost(f": main 0 {iterations} times {body} next ;", ONE_BODY_PER_TEST).ticks
 
     assert (cost(long) - cost(short)) / (long - short) == ticks_per_iteration, (
         "a loop body should compile to the expected register-only instructions"

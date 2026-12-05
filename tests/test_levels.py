@@ -113,15 +113,22 @@ def test_small_uses_the_compact_routines():
     ("source", "level", "loops_left"),
     [
         pytest.param("create b 4 allot : main 0 b 4 walk c@ + next ;", SMALL, True, id="small-keeps-the-loop"),
-        pytest.param("create b 4 allot : main 0 b 4 walk c@ + next ;", DEFAULT, False, id="default-writes-out-four-passes"),
+        pytest.param("create b 4 allot : main 0 b 4 walk c@ + next ;", DEFAULT, True, id="default-keeps-four-passes-run-once"),
+        pytest.param("create b 4 allot : main 0 b 4 walk c@ + next ;", FAST, False, id="fast-writes-out-four-passes"),
+        pytest.param(
+            "create b 4 allot : main 0 200 times b 4 walk c@ + next next ;",
+            DEFAULT,
+            True,
+            id="default-keeps-the-outer-loop",
+        ),
         pytest.param("create b 99 allot : main 0 b 99 walk c@ + next ;", DEFAULT, True, id="default-keeps-ninety-nine-passes"),
         pytest.param(SCRAMBLE, DEFAULT, True, id="default-keeps-twenty-four-longer-passes"),
         pytest.param(SCRAMBLE, FAST, False, id="fast-writes-out-twenty-four-longer-passes"),
         pytest.param(
             "create b 16 allot : main 0 b 16 walk c@ + next ;",
             FAST,
-            True,
-            id="loop-estimated-cheaper-than-its-passes-written-out",
+            False,
+            id="fast-writes-out-sixteen-passes",
         ),
         pytest.param(
             ": main 0 4 times i + next ;",
@@ -131,7 +138,7 @@ def test_small_uses_the_compact_routines():
         ),
         pytest.param(
             "create b 1 allot : main b c@ 3 times 2 times rol8 7 xor next rol8 next ;",
-            DEFAULT,
+            FAST,
             False,
             id="inner-loop-first-then-the-one-around-it",
         ),

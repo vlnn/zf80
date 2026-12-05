@@ -1,5 +1,7 @@
 import pytest
 
+from plain_loops import ONE_BODY_PER_TEST
+
 from zf80.bench import kernel_cost
 from zf80.ir import Load8
 from zf80.lower import lower
@@ -66,7 +68,7 @@ def test_byte_loops_cost_what_the_selected_instructions_cost(
 ):
     def cost(length):
         source = BUFFER + f": main {prefix} buf {length} walk {body} next ;"
-        return kernel_cost(source).ticks
+        return kernel_cost(source, ONE_BODY_PER_TEST).ticks
 
     assert (cost(200) - cost(100)) / 100 == ticks_per_iteration, (
         "a loop over bytes should stay within the registers and A"

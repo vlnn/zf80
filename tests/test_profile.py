@@ -2,6 +2,8 @@ import pytest
 
 from pathlib import Path
 
+from plain_loops import ONE_BODY_PER_TEST
+
 from zf80.compiler import compile_source, measured_block_counts
 from zf80.harness import executed, run_image
 from zf80.instructions import Label, assemble, instruction
@@ -93,7 +95,7 @@ def test_word_costs_list_the_dearest_word_first():
 
 
 def test_block_counts_say_how_often_each_block_was_entered():
-    assembly = compile_source(": main 0 20 times i + next ;")
+    assembly = compile_source(": main 0 20 times i + next ;", level=ONE_BODY_PER_TEST)
     counts = block_counts(assembly, executed(assembly.image, assembly.org))
     body = next(count for name, count in counts.items() if name.endswith("times0.body"))
 

@@ -302,13 +302,17 @@ def _simplified(function: Function) -> Function:
 
 
 class _Simplifier:
-    """Tracks every value as base + offset, folding chains of constant add/sub."""
+    """Tracks every value as base + offset, folding chains of constant
+    add/sub. A link of a chain that something else reads is left standing:
+    stepping on from it costs no register, and reaching past it to the base
+    would keep the base alive beside it."""
 
     def __init__(self, function: Function) -> None:
         self._function = function
         self._ids = fresh_ids(function)
         self._affine: dict[Value, Affine] = {}
         self._alias: dict[Value, Value] = {}
+        self._uses = _use_counts(function)
 
     def run(self) -> Function:
         blocks = tuple(self._block(b) for b in loop_order(self._function))
@@ -356,7 +360,14 @@ class _Simplifier:
             return []
         if base == binary.left and right[0] is None:
             return [binary]
+        if self._steps_on_from_a_value_in_use(binary, left, right):
+            return [binary]
         return self._offset_from(binary.result, base, offset)
+
+    def _steps_on_from_a_value_in_use(self, binary: Binary, left: Affine, right: Affine) -> bool:
+        """Whether this adds a constant to a link that has another reader."""
+        stepped = binary.left if right[0] is None else binary.right
+        return self._uses[stepped] > 1
 
     def _routine_call(self, call: Call) -> list[Instruction]:
         """A routine called with two constants gives constants, unless it
@@ -387,6 +398,15 @@ class _Simplifier:
         constant = Value(next(self._ids))
         self._affine[constant] = (None, amount)
         return [Const(constant, amount), Binary(op, result, base, constant)]
+
+
+def _use_counts(function: Function) -> Counter[Value]:
+    return Counter(
+        value
+        for block in function.blocks
+        for item in (*block.instructions, block.terminator)
+        for value in operands(item)
+    )
 
 
 def _combined(op: str, left: Affine, right: Affine) -> Affine | None:

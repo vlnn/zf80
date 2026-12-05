@@ -2,6 +2,8 @@ from dataclasses import replace
 
 import pytest
 
+from plain_loops import ONE_BODY_PER_TEST
+
 from zf80.bench import kernel_cost
 from zf80.instructions import Instruction, Label
 from zf80.labels import block_label
@@ -142,7 +144,7 @@ def test_weighted_ticks_of_a_known_count_loop_is_close_to_what_the_run_takes(pas
     source = f"create b 1 allot : main b c@ {passes} times rol8 next ;"
     main = main_of(source)
     estimate = weighted_ticks(placed(replace(main, passes=block_weights(main))))
-    measured = kernel_cost(source).ticks
+    measured = kernel_cost(source, ONE_BODY_PER_TEST).ticks
 
     assert abs(estimate - measured) <= measured // 50, (
         "the estimate for a loop whose count is known should be within 2% of the "
