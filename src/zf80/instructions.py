@@ -67,6 +67,8 @@ def _fixed_rows() -> list[Row]:
         ("AND n", "e6", Operand.BYTE, 7),
         ("XOR n", "ee", Operand.BYTE, 7),
         ("OR n", "f6", Operand.BYTE, 7),
+        ("CP n", "fe", Operand.BYTE, 7),
+        ("CP (HL)", "be", Operand.NONE, 7),
         ("ADD A,(HL)", "86", Operand.NONE, 7),
         ("AND (HL)", "a6", Operand.NONE, 7),
         ("XOR (HL)", "ae", Operand.NONE, 7),
@@ -95,6 +97,7 @@ def _register_rows() -> list[Row]:
             ("AND ", 0xA0),
             ("XOR ", 0xA8),
             ("OR ", 0xB0),
+            ("CP ", 0xB8),
         )
         for source in codes
     ]
