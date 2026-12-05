@@ -25,26 +25,65 @@ def calls(name):
     ]
 
 
-def returned(name, left, right):
+TABLES = [
+    pytest.param(runtime.ROUTINES, id="fast"),
+    pytest.param(runtime.COMPACT, id="compact"),
+]
+
+
+def returned(table, name, left, right):
     caller = [
         instruction("LD HL,nn", left),
         instruction("LD DE,nn", right),
         instruction("CALL nn", word_label(name)),
         instruction("RET"),
     ]
-    registers = run_image(assemble([*caller, *runtime.ROUTINES[name].items], ORG).image, ORG).registers
+    registers = run_image(assemble([*caller, *table[name].items], ORG).image, ORG).registers
     return registers.hl, registers.de
 
 
+def size_of(routine):
+    return len(assemble(routine.items, ORG).image)
+
+
+@pytest.mark.parametrize("table", TABLES)
 @pytest.mark.parametrize(
     ("name", "left", "right"),
     [call for name in EXPECTED for call in calls(name)],
 )
-def test_routine_returns_its_results_in_hl_then_de(name, left, right):
+def test_routine_returns_its_results_in_hl_then_de(table, name, left, right):
     expected = EXPECTED[name](left, right)
 
-    assert returned(name, left, right)[: len(expected)] == expected, (
+    assert returned(table, name, left, right)[: len(expected)] == expected, (
         f"{name} of {left} and {right} should return {expected} in HL then DE"
+    )
+
+
+@pytest.mark.parametrize("name", sorted(runtime.ROUTINES))
+def test_compact_routine_keeps_the_name_results_and_limits_of_the_fast_one(name):
+    fast, compact = runtime.ROUTINES[name], runtime.COMPACT[name]
+
+    assert (compact.name, compact.returns, compact.limits) == (
+        fast.name,
+        fast.returns,
+        fast.limits,
+    ), "a compact routine should be callable exactly where the fast one is"
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        runtime.MULTIPLY,
+        runtime.MULTIPLY_BYTES,
+        runtime.DIVIDE_BY_BYTE,
+        runtime.DIVIDE_BY_SMALL,
+        runtime.DIVIDE_BYTES,
+        runtime.DIVIDE_BYTE_BY_SMALL,
+    ],
+)
+def test_compact_routine_is_less_than_half_the_size_of_the_spelled_out_one(name):
+    assert size_of(runtime.COMPACT[name]) * 2 < size_of(runtime.ROUTINES[name]), (
+        f"the compact {name} should loop over its bits and take under half the bytes"
     )
 
 

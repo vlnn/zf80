@@ -1,3 +1,5 @@
+from dataclasses import replace
+
 import pytest
 
 from zf80.instructions import Instruction, Label
@@ -6,7 +8,7 @@ from zf80.loops import loop_depths
 from zf80.lower import lower
 from zf80.optimize import optimize
 from zf80.parser import parse
-from zf80.placement import placed, weighted_ticks
+from zf80.placement import block_weights, placed, weighted_ticks
 from zf80.regalloc import allocate
 from zf80.regcode import register_code
 
@@ -75,10 +77,57 @@ def test_weighted_ticks_counts_straight_line_code_once():
     )
 
 
-def test_weighted_ticks_counts_a_loop_eight_times_over():
-    allocation = allocate(main_of(": main 0 9 times i + next ;"))
+def test_weighted_ticks_counts_a_loop_of_unknown_length_eight_times_over():
+    allocation = allocate(main_of("create b 1 allot : main 0 b c@ times 1+ next ;"))
     outside, inside = plain_ticks(allocation, depth=0), plain_ticks(allocation, depth=1)
 
     assert weighted_ticks(allocation) == outside + 8 * inside, (
-        "code inside one loop should weigh eight times its T-states"
+        "code inside a loop whose count is not known should weigh eight times its T-states"
+    )
+
+
+def test_weighted_ticks_counts_a_loop_as_often_as_it_is_known_to_run():
+    main = main_of("create b 1 allot : main b c@ 9 times 1+ next ;")
+    allocation = allocate(replace(main, passes=block_weights(main)))
+    outside, inside = plain_ticks(allocation, depth=0), plain_ticks(allocation, depth=1)
+
+    assert weighted_ticks(allocation) == outside + 9 * inside, (
+        "code inside a loop that runs nine times should weigh nine times its T-states"
+    )
+
+
+@pytest.mark.parametrize(
+    ("source", "expected"),
+    [
+        pytest.param(": main 1 2 + ;", {1}, id="no-loop"),
+        pytest.param("create b 1 allot : main b c@ 9 times 1+ next ;", {1, 9}, id="known-count"),
+        pytest.param(
+            "create b 1 allot : main 0 b c@ times 1+ next ;",
+            {1, 8},
+            id="unknown-count-taken-as-eight",
+        ),
+        pytest.param(
+            "create b 1 allot : main b c@ 3 times 5 times 1+ next next ;",
+            {1, 3, 15},
+            id="nested-counts-multiply",
+        ),
+        pytest.param(
+            "create b 1 allot : main 0 b c@ times 5 times 1+ next next ;",
+            {1, 8, 40},
+            id="known-inside-unknown",
+        ),
+    ],
+)
+def test_block_weights_multiply_the_pass_counts_of_the_loops_round_a_block(source, expected):
+    assert set(block_weights(main_of(source)).values()) == expected, (
+        "a block should weigh the product of its loops' pass counts, eight "
+        "standing in for a count that is not known"
+    )
+
+
+def test_placed_remembers_its_answer_for_a_word():
+    main = main_of(FETCH_AND_STORE)
+
+    assert placed(main) is placed(main), (
+        "placed should not allocate the same word twice"
     )

@@ -851,46 +851,111 @@ Not done in this milestone:
   three inputs or results that is not inlined, and for a `main` that
   leaves more than three computed values.
 
+**Milestone 6, done.** Par is a test, and the compiler has three levels.
+
+- **The gate** (`par.py`, `tests/test_par.py`). The tests fail when the
+  recorded costs of the kernels pass 1.10× of x80cc's total, when any
+  kernel passes 1.5×, or when an x80cc kernel has no port.
+  `uv run python -m zf80.bench kernels --report` prints each kernel's
+  T-states and bytes beside x80cc's, the totals, and both verdicts.
+- **Levels** (`levels.py`). `-Os`, `-O2` and `-O3` share one pipeline and
+  differ in four limits. Section 5.5 planned a single rate of bytes per
+  T-state; the estimate cannot price a choice that finely yet, so each
+  kind of choice has its own limit.
+
+| | `-Os` | `-O2` | `-O3` |
+|---|---|---|---|
+| Inlining a word used in several places | up to 8 instructions | always | always |
+| Copying a block that ends in a test to where it is jumped to | only if it holds nothing but the test | up to 4 instructions | up to 4 instructions |
+| Writing out the passes of a counted loop | never | up to 128 instructions | up to 256 instructions |
+| Runtime routines | looped | each step spelled out | each step spelled out |
+
+The fifteen kernels at each level, against x80cc's 1 304 861 T-states and
+1 318 bytes:
+
+| Level | T-states | Ratio | Bytes |
+|---|---:|---:|---:|
+| `-Os` | 1 414 919 | 1.084 | 1 456 |
+| `-O2` | 1 292 321 | 0.990 | 1 834 |
+| `-O3` | 1 290 527 | 0.989 | 3 102 |
+
+Par is claimed at `-O2`. Against the figures before this milestone only
+k_crc moved at `-O2`, from 42 525 to 33 935 (1.25× to 1.00×, and from 58
+to 198 bytes): its inner loop of eight passes is written out. `-O3` also
+writes out k_struct's summing loop (7 134 T-states, 1 056 bytes) and a
+loop in k_memset.
+
+What was added besides the limits themselves:
+
+- **Unrolling** (`unrolling.py`). A loop qualifies when its header only
+  tests a counter that starts at a constant and loses one a pass, that
+  test is the only way out, and no other loop is inside it. It is copied
+  once per pass, and the counter is a different constant in each copy.
+  The tuner offers this like any other rewrite and keeps it only if the
+  code is estimated cheaper. For k_columns' four-pass inner loop it is
+  not, and the loop stays: written out, the kernel measures 204 855
+  T-states against 170 039, because the loop's stepped pointers become
+  four computed addresses.
+- **No loop is computed when compiling.** A loop that reads no memory and
+  takes only constants from outside would fold to its result once written
+  out. Section 2.3 rules that out for kernels, and the compiler applies
+  the rule to every program: such a loop is never unrolled. k_long's two
+  loops and k_struct's filling loop are of this kind.
+- **The estimate knows pass counts.** A block weighs the product of the
+  pass counts of its loops, eight standing in where a count is not known.
+  The counts are taken once, before rewrites hide how often a loop turns
+  (a counter replaced by a pointer test, a counter moved to memory), and
+  travel with the function through every rewrite.
+- **A word's allocation is remembered by its content,** the compile-time
+  debt recorded earlier. The test suite grew from 3 900 to 6 000 tests
+  and takes about 50 seconds.
+- **A word kept as a call for size** must take and leave at most three
+  values. If it then cannot be given registers it is inlined after all.
+- **Compact runtime routines** loop over their bits with B as the count.
+  At `-Os` k_muldiv is 114 bytes where `-O2` takes 307.
+
+Known limits of this milestone:
+
+- A count that is not known still weighs eight. k_string's scanning loops
+  really run 69 times a pass, so anything traded between them and the
+  code round them is misjudged.
+- Only whole loops are written out. A long loop is not unrolled by a
+  factor, which is what k_bytes, k_memset and k_sieve's fill would need.
+- `-O3` compiles slowly once a loop is written out: k_struct takes about
+  15 seconds, nearly all of it in allocating the larger function.
+- There is no hard limit on total size, which section 5.5 also names.
+
 ### What comes next
 
-**Where the par gate stands.** The suite is at 0.997× of x80cc and no
-kernel is over 1.26×, so both conditions of section 2.2 hold. Nothing
-enforces them yet.
+**Where the par gate stands.** The suite is at 0.990× of x80cc at `-O2`
+and no kernel is over 1.26×. The tests enforce both conditions.
 
-1. **Milestone 6: the gate as a test.** One test fails when the suite
-   total passes 1.10× or any kernel passes 1.5×; code size is reported
-   next to it. `-Os` and `-O3` are defined as limits on copying, inlining
-   and unrolling rather than as separate pipelines.
-2. **Scaled induction variables.** A value that is linear in a loop
+1. **Scaled induction variables.** A value that is linear in a loop
    counter, such as `i 5 * base +`, becomes a stepped pointer. This takes
    the indexed k_struct from 1.22× to about where the stepped port is,
    and applies to every array of cells or records.
-3. **Cheaper spills.** A spill slot becomes the operand of the instruction
+2. **Cheaper spills.** A spill slot becomes the operand of the instruction
    that reads it (`LD HL,nn` patched in place, 10 T-states against 16 or
    20), which the design allows everywhere. Byte values get byte slots
    read through A. A value stored at the bottom of a loop is not loaded
    again by the test copied there. Touches every kernel that spills:
    k_long, k_sort, k_sieve, k_string, k_bits, k_calls.
-4. **Calls that say what they destroy.** Runtime routines declare the
+3. **Calls that say what they destroy.** Runtime routines declare the
    registers they use, so values in the others stay where they are
    (k_muldiv).
-5. **Reading memory once.** Value numbering for sums, and reuse of a
+4. **Reading memory once.** Value numbering for sums, and reuse of a
    fetched cell or byte while no store can have changed it (k_sort's swap,
    k_columns' double `C@`).
-6. **A better estimate, then unrolling.** The estimate learns trip counts
-   that are constants or bounded by ranges and treats the arms of an `IF`
-   as taken half the time; that fixes the k_sieve choice recorded above.
-   With that in place, small loops with a constant count are unrolled when
-   the estimate says so (k_bytes, k_crc's 8-bit inner loop, k_memset,
-   k_sieve's fill), bounded by a size limit that `-Os` and `-O3` move.
-7. **Milestone 7** as planned: banking for 128K and 256K, `.sna`, vectors,
+5. **Unrolling by a factor.** A long counted loop repeats its body a few
+   times per test of the counter (k_bytes, k_memset, k_sieve's fill).
+   Ranges can also bound a count that is not constant, and the arms of an
+   `IF` can be weighed as taken half the time.
+6. **Milestone 7** as planned: banking for 128K and 256K, `.sna`, vectors,
    the profiler report, and a tuning mode that measures candidates in the
    emulator for programs that terminate.
 
 Debts to clear along the way, none of them tied to a kernel:
 
-- Compile time: cache each function's allocation by its content, so the
-  cost-driven choice does not allocate the same function repeatedly.
 - A word with more than three inputs or results still falls back to the
   slot-only generator.
 - The carry between the cells of a double could ride the CPU flag where
@@ -900,6 +965,8 @@ Debts to clear along the way, none of them tied to a kernel:
   an address needs no register.
 - IX, IY and the alternate register set, once the cheaper spills show what
   pressure is left.
+- Allocation slows down sharply on large functions, which `-O3` now
+  produces.
 
 ## 12. Risks and open points
 

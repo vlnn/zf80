@@ -32,10 +32,13 @@ from zf80.ir import (
 from zf80.expansion import expanded
 from zf80.labels import data_label
 from zf80.loops import loop_order
+from zf80.levels import DEFAULT, Level
 from zf80.lower import ENTRY
-from zf80.runtime import is_routine
+from zf80.placement import placed
+from zf80.runtime import ROUTINES, is_routine
 
 CELL_MODULUS = 0x10000
+MOST_VALUES_IN_REGISTERS = 3
 LARGEST_ADDEND = 0x7FFF
 SIGN_BIT = 0x8000
 
@@ -66,8 +69,29 @@ Rename = Callable[[Value], Value]
 Affine = tuple[Value | None, int]
 
 
-def optimize(module: Module) -> Module:
-    inliner = _Inliner(module, _recursive(module))
+def optimize(module: Module, level: Level = DEFAULT) -> Module:
+    """Inlines, folds and expands every word reachable from the entry.
+
+    A word stays a call when it calls itself, or when the level finds it too
+    large to copy to each of several call sites. One of the latter that then
+    cannot be given registers is inlined after all.
+    """
+    recursive = _recursive(module)
+    called = _worth_calling(module, level.inline_limit) - recursive
+    while True:
+        functions = _optimized(module, recursive | called)
+        unplaced = {
+            name
+            for name in called.intersection(functions)
+            if placed(functions[name], False, level) is None
+        }
+        if not unplaced:
+            return Module(functions, _data_used(functions.values(), module.data))
+        called -= unplaced
+
+
+def _optimized(module: Module, kept: frozenset[str]) -> dict[str, Function]:
+    inliner = _Inliner(module, kept)
     functions: dict[str, Function] = {}
     pending = [ENTRY]
     while pending:
@@ -75,7 +99,28 @@ def optimize(module: Module) -> Module:
         if name not in functions:
             functions[name] = tidied(expanded(tidied(inliner.inlined(name))))
             pending += filterfalse(is_routine, _callees(functions[name]))
-    return Module(functions, _data_used(functions.values(), module.data))
+    return functions
+
+
+def _worth_calling(module: Module, limit: int | None) -> frozenset[str]:
+    """Words used in several places that are larger than `limit` instructions
+    and pass no more than three values each way."""
+    if limit is None:
+        return frozenset()
+    sites = Counter(
+        callee for function in module.functions.values() for callee in _callees(function)
+    )
+    return frozenset(
+        name
+        for name, function in module.functions.items()
+        if sites[name] > 1
+        and _instruction_count(function) > limit
+        and max(len(function.params), function.result_count) <= MOST_VALUES_IN_REGISTERS
+    )
+
+
+def _instruction_count(function: Function) -> int:
+    return sum(len(block.instructions) for block in function.blocks)
 
 
 def _callees(function: Function) -> list[str]:
@@ -247,6 +292,8 @@ class _Simplifier:
                 return [instruction]
             case Binary():
                 return self._binary(instruction)
+            case Call(callee, returned, (left, right)) if is_routine(callee):
+                return self._routine_call(instruction)
             case _:
                 return [instruction]
 
@@ -269,6 +316,16 @@ class _Simplifier:
         if base == binary.left and right[0] is None:
             return [binary]
         return self._offset_from(binary.result, base, offset)
+
+    def _routine_call(self, call: Call) -> list[Instruction]:
+        """A routine called with two constants gives constants, unless it
+        would divide by zero."""
+        left, right = map(self._affine_of, call.arguments)
+        folded = [self._folded(op, left, right) for op in ROUTINES[call.callee].returns]
+        if None in folded:
+            return [call]
+        self._affine.update((result, (None, value)) for result, value in zip(call.results, folded))
+        return [Const(result, value) for result, value in zip(call.results, folded)]
 
     def _folded(self, op: str, left: Affine, right: Affine) -> int | None:
         """What an operation on two constants comes to; division by zero is left
@@ -417,6 +474,13 @@ def _branch_or_jump(value: Value, if_zero: str, otherwise: str) -> Terminator:
 
 
 def _with_merged_blocks(function: Function) -> Function:
+    while (pair := _mergeable(function)) is not None:
+        function = _merged(function, *pair)
+    return function
+
+
+def _mergeable(function: Function) -> tuple[Block, Block, tuple[Value, ...]] | None:
+    """A block and the one it alone jumps to."""
     entry = function.blocks[0].name
     incoming = Counter(
         target for block in function.blocks for target in successors(block.terminator)
@@ -427,10 +491,8 @@ def _with_merged_blocks(function: Function) -> Function:
             case Jump(target, arguments) if (
                 incoming[target] == 1 and target not in (entry, block.name)
             ):
-                return _with_merged_blocks(
-                    _merged(function, block, by_name[target], arguments)
-                )
-    return function
+                return block, by_name[target], arguments
+    return None
 
 
 def _merged(

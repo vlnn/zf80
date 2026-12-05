@@ -732,4 +732,19 @@ PROGRAMS = [
         (523,),
         id="several-cells-of-one-record-added-and-stored",
     ),
+    pytest.param(
+        "create b 1 allot : main 5 b c! b c@ 4 times 100 i 3 + u/ + next ;",
+        (99,),
+        id="division-by-the-index-of-a-short-loop",
+    ),
+    pytest.param(
+        "create b 1 allot : main $a5 b c! b c@ 8 times dup $80 and if 2* 7 xor else 2* then 255 and next ;",
+        (114,),
+        id="eight-conditional-shifts",
+    ),
+    pytest.param(
+        "create b 1 allot : main $5b b c! b c@ 3 times 2 times rol8 7 xor next rol8 next ;",
+        (176,),
+        id="short-loop-inside-a-short-loop",
+    ),
 ]
