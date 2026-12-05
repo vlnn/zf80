@@ -170,7 +170,11 @@ class Instruction:
 
 @dataclass(frozen=True)
 class Label:
+    """Names the address it stands at, or one `ahead` bytes further on,
+    which may be inside the instruction that follows."""
+
     name: str
+    ahead: int = 0
 
 
 @dataclass(frozen=True)
@@ -314,7 +318,7 @@ def _symbols(placed: tuple[Placed, ...]) -> dict[str, int]:
         if isinstance(item, Label):
             if item.name in symbols:
                 raise ValueError(f"label '{item.name}' is defined twice")
-            symbols[item.name] = address
+            symbols[item.name] = address + item.ahead
     return symbols
 
 

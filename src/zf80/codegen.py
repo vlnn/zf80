@@ -7,7 +7,6 @@ from zf80.banking import packed
 from zf80.instructions import (
     OPCODES,
     PAGE_SIZE,
-    Address,
     Bank,
     Bytes,
     Instruction,
@@ -215,9 +214,8 @@ def _vectors(module: Module) -> Iterator[Item]:
     to a plain return."""
     for name in module.vectors:
         yield Label(word_label(name))
-        yield Bytes(JUMP)
-        yield Label(vector_label(name))
-        yield Address(UNSET_VECTOR)
+        yield Label(vector_label(name), ahead=len(JUMP))
+        yield instruction("JP nn", UNSET_VECTOR)
     if module.vectors:
         yield Label(UNSET_VECTOR)
         yield instruction("RET")
