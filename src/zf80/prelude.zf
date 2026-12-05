@@ -1,0 +1,6 @@
+: 1+    ( n -- n )           1 + ;
+: 1-    ( n -- n )           1 - ;
+: nip   ( a b -- b )         swap drop ;
+: tuck  ( a b -- b a b )     swap over ;
+: 2dup  ( a b -- a b a b )   over over ;
+: 2drop ( a b -- )           drop drop ;

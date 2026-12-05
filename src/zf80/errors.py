@@ -2,8 +2,9 @@ from zf80.lexer import Token
 
 
 class CompileError(Exception):
-    def __init__(self, message: str, token: Token) -> None:
-        super().__init__(f"{token.line}:{token.column}: {message}")
+    def __init__(self, message: str, token: Token | None = None) -> None:
+        position = f"{token.line}:{token.column}: " if token else ""
+        super().__init__(f"{position}{message}")
         self.message = message
-        self.line = token.line
-        self.column = token.column
+        self.line = token.line if token else None
+        self.column = token.column if token else None
