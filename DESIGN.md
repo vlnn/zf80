@@ -1,7 +1,6 @@
 # zf80 design
 
-Status: agreed design, 2026-12-05. Milestones 0 and 1 are done and milestone 2
-is in progress (section 11).
+Status: agreed design, 2026-12-05. Milestones 0, 1 and 2 are done (section 11).
 
 zf80 is a new minimal Forth-like language and a whole-program cross-compiler
 for the Z80. The compiler runs on a host machine, is written in Python, and
@@ -99,6 +98,8 @@ the harness, about 2% lower. Par stays defined against the published table.
 - Results are verified against the output of the x80cc-built binary.
 - Idiomatic rewriting is allowed. Algorithmic upgrades are not: a bitwise
   CRC stays bitwise.
+- Words that map to one Z80 instruction count as idiomatic. k_bytes rotates
+  with `ROL8` where the C source writes `(x << 1) | (x >> 7)`.
 
 ## 3. Targets and output
 
@@ -199,7 +200,7 @@ label on a value the compiler already tracks.
 | Group | Words |
 |---|---|
 | Stack | `DUP DROP SWAP OVER ROT` |
-| Arithmetic, logic | `+ - AND OR XOR`, shifts |
+| Arithmetic, logic | `+ - AND OR XOR`, shifts, `ROL8` |
 | Comparison | `= < U< 0=` |
 | Memory | `@ ! C@ C!` |
 | Ports | `P@ P!` |
@@ -456,35 +457,50 @@ assembler, 48K `.z80` snapshot, and the `zf80` command.
 - Snapshots are checked by rebuilding memory from the file and running it in
   the emulator core. They have not been loaded in a full Spectrum emulator.
 
-**Milestone 2, in progress.** `kernels/baseline.json` pins every ported
-kernel's T-states and bytes; the tests fail when a measurement drifts.
+**Milestone 2, done.** `kernels/baseline.json` pins every ported kernel's
+T-states and bytes; the tests fail when a measurement drifts.
 
-| Step | k_sum T-states | Bytes |
-|---|---:|---:|
-| Static slots (milestone 1) | 106 667 | 166 |
-| Inlining, add/sub folding, block merging, dead code removal | 64 176 | 97 |
-| Registers, in-place steps, bottom-tested loops | 7 028 | 15 |
-| x80cc | 6 227 | 15 |
+| Kernel | zf80 T-states | zf80 bytes | x80cc T-states | x80cc bytes | Ratio |
+|---|---:|---:|---:|---:|---:|
+| k_sum | 5 010 | 8 | 6 227 | 15 | 0.80 |
+| k_fill | 20 022 | 34 | 23 897 | 37 | 0.84 |
+| k_bytes | 23 862 | 38 | 18 929 | 75 | 1.26 |
+| Together | 48 894 | 80 | 49 053 | 127 | 1.00 |
 
-Done so far:
+How k_sum got there: 106 667 with static slots, 64 176 after optimising the
+intermediate form, 7 028 with registers, 5 010 with a byte-wide counter.
+
+What the compiler does now:
 
 - Every call is inlined. Size-aware inlining arrives with the speed/size
   flags.
-- Values are coloured onto HL, DE and BC. Additions and subtractions go
-  through HL; steps of up to 3 become `INC`/`DEC` in the value's own
+- Values are coloured onto HL, DE and BC. Wide additions and subtractions
+  go through HL; steps of up to 3 become `INC`/`DEC` in the value's own
   register; a loop's test is copied to the end of its body.
+- A counter starting at a constant up to 256 is stepped with an 8-bit `DEC`
+  whose zero flag is the loop test.
+- Byte values produced by one instruction and read only by the next stay in
+  A and take no pair. Chains of byte operations run entirely in A.
 - Edge moves between registers are sequenced as parallel moves, with
   `EX DE,HL` or `PUSH`/`POP` for cycles.
 
-Still to do in this milestone:
+Language added in this milestone: `CREATE name n ALLOT`, `C@ C!`,
+`addr n WALK … NEXT`, `AND OR XOR`, `ROL8`, and `2*` in the prelude.
 
-- Spilling. A function that needs more than three pairs at once falls back
-  to static slots for all of its values.
-- Byte-wide counters and reuse of flags. For k_sum that means
-  `DEC C / JP NZ` in place of `DEC BC / LD A,B / OR C / JP NZ`, about 25
-  T-states an iteration against 35 now, which would put it below x80cc.
-- Memory words, `CREATE`, `ALLOT`, `WALK` and the logic words, then the
-  k_fill and k_bytes ports.
+Known gaps carried forward:
+
+- **No spilling.** A function that needs more than three pairs at once
+  falls back to static slots for all of its values: correct, but slow.
+  Since everything is inlined into `main`, one such loop slows the whole
+  program. This moves to milestone 3, where calls make it unavoidable.
+- **k_bytes is 26% behind x80cc, and the reason is loop unrolling.** x80cc's
+  assembly for this kernel unrolls the read loop four times and the fill
+  loop twice. Per byte, its loop bodies and zf80's are the same
+  instructions; zf80 pays 14 T-states of loop control on every byte where
+  x80cc pays it once per group. Unrolling belongs with the speed/size
+  flags.
+- `@` and `!` for cells, the `WALK` step variant, `DO … LOOP`, `?IF` and
+  the `BEGIN` family are not implemented yet.
 
 ## 12. Risks and open points
 
