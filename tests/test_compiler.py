@@ -170,3 +170,23 @@ def test_a_program_without_vectors_carries_no_vector_code():
     assert not [name for name in symbols if name.startswith("vector")], (
         "the return a fresh vector points at should exist only when a vector does"
     )
+
+
+@pytest.mark.parametrize(
+    ("source", "expected"),
+    [
+        pytest.param("create v 4 allot : main $9000 v ! $8000 v 2 + ! v @ v 2 + @ u< ;", (0,), id="above"),
+        pytest.param("create v 4 allot : main $8000 v ! $9000 v 2 + ! v @ v 2 + @ u< ;", (0xFFFF,), id="below"),
+        pytest.param("create v 4 allot : main 5 v ! $ffff v 2 + ! v @ v 2 + @ u< ;", (0xFFFF,), id="below-minus-one"),
+        pytest.param("create v 4 allot : main 7 v ! 7 v 2 + ! v @ v 2 + @ u< ;", (0,), id="equal"),
+    ],
+)
+def test_slot_only_code_compares_unsigned(mocker, source, expected):
+    mocker.patch("zf80.codegen.placed", return_value=None)
+
+    results, _ = compiled_results(source)
+
+    assert results == expected, (
+        "code that keeps every value in memory should order cells as "
+        "unsigned numbers for U<"
+    )
