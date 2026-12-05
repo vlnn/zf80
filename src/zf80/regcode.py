@@ -748,7 +748,7 @@ class _RegisterCode:
                 op = getattr(self._last, "op", None)
                 if op == "eq":
                     yield from self._branch_on_equal(terminator, self._last, following)
-                elif op == "lt":
+                elif op in bytewise.ORDERINGS:
                     yield from self._branch_on_less(terminator, following)
                 else:
                     yield from self._branch(terminator, following, flags_set=True)

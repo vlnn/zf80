@@ -52,8 +52,9 @@ def value_ranges(function: Function) -> dict[Value, Range]:
 
 
 def unsigned_comparisons(function: Function) -> frozenset[Value]:
-    """Less-than tests whose two sides can never be negative where they are compared,
-    so that unsigned order, read from the carry flag, is the signed order."""
+    """Tests of order that the carry flag answers: the unsigned ones, and
+    the signed ones whose two sides can never be negative where they are
+    compared, so that unsigned order is the signed order."""
     ranges = _Ranges(function)
     ranges.solved()
     return frozenset(
@@ -61,11 +62,14 @@ def unsigned_comparisons(function: Function) -> frozenset[Value]:
         for block in function.blocks
         for instruction in block.instructions
         if isinstance(instruction, Binary)
-        and instruction.op == "lt"
-        and all(
-            (bounds := ranges.at(operand, block.name)) is not None
-            and never_negative(bounds)
-            for operand in (instruction.left, instruction.right)
+        and (
+            instruction.op == "ult"
+            or instruction.op == "lt"
+            and all(
+                (bounds := ranges.at(operand, block.name)) is not None
+                and never_negative(bounds)
+                for operand in (instruction.left, instruction.right)
+            )
         )
     )
 

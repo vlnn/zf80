@@ -55,6 +55,7 @@ FOLDED = {
     "or": int.__or__,
     "xor": int.__xor__,
     "lt": _less,
+    "ult": lambda left, right: 0xFFFF if left < right else 0,
     "eq": lambda left, right: 0xFFFF if left == right else 0,
     "mul": lambda left, right: left * right % CELL_MODULUS,
     "mulhi": lambda left, right: left * right // CELL_MODULUS,

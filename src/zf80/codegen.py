@@ -301,6 +301,8 @@ class _FunctionCode:
                     yield self._store(result)
                 case Binary("lt", result, left, right):
                     yield from self._less(result, left, right)
+                case Binary("ult", result, left, right):
+                    yield from self._below(result, left, right)
                 case Binary("eq", result, left, right):
                     same = f"{self._slot(result)}.same"
                     yield self._load(left)
@@ -386,6 +388,14 @@ class _FunctionCode:
         yield instruction("LD H,A")
         yield Label(plain)
         yield instruction("ADD HL,HL")
+        yield instruction("SBC HL,HL")
+        yield self._store(result)
+
+    def _below(self, result: Value, left: Value, right: Value) -> Iterator[Item]:
+        yield self._load(left)
+        yield instruction("LD DE,(nn)", self._slot(right))
+        yield instruction("OR A")
+        yield instruction("SBC HL,DE")
         yield instruction("SBC HL,HL")
         yield self._store(result)
 

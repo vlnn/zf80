@@ -161,6 +161,28 @@ PROGRAMS = [
         id="loop-leaves-untouched-slots-alone",
     ),
     pytest.param(": main 0 10 times i 5 < if 1+ then next ;", (5,), id="less-than-constant"),
+    pytest.param(": main 0 10 times i 5 u< if 1+ then next ;", (5,), id="unsigned-less-than-constant"),
+    pytest.param(
+        ": main 0 4 times i $7ffe + $8000 u< if 1+ then next ;",
+        (2,),
+        id="unsigned-less-than-across-the-sign-bit",
+    ),
+    pytest.param(
+        ": main 0 4 times i $fffe + 2 u< if 1+ then next ;",
+        (2,),
+        id="unsigned-less-than-sees-minus-one-as-the-largest",
+    ),
+    pytest.param(
+        "create b $90 c, $80 c, : main b c@ 256 * b 1+ c@ 256 * u< b 1+ c@ 256 * b c@ 256 * u< ;",
+        (0, 0xFFFF),
+        id="unsigned-less-than-of-values-read-from-memory",
+    ),
+    pytest.param(
+        "create b 40 allot : main 0 b begin dup b 40 + u< while swap 1+ swap 3 + repeat drop ;",
+        (14,),
+        id="unsigned-less-than-ends-a-loop-over-addresses",
+    ),
+    pytest.param(": main 3 5 u< 5 3 u< -1 1 u< 1 -1 u< ;", (0xFFFF, 0, 0, 0xFFFF), id="unsigned-less-than-of-constants"),
     pytest.param(
         ": main 0 10 times i 5 - -2 < if 1+ then next ;",
         (3,),

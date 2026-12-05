@@ -29,6 +29,7 @@ BINARY = {
     "or": lambda left, right: left | right,
     "xor": lambda left, right: left ^ right,
     "lt": lambda left, right: -((left ^ 0x8000) < (right ^ 0x8000)),
+    "ult": lambda left, right: -(left < right),
     "eq": lambda left, right: -(left == right),
     "mul": lambda left, right: left * right,
     "mulhi": lambda left, right: left * right >> 16,
