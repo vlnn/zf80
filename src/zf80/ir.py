@@ -47,8 +47,20 @@ class Store8:
     address: Value
 
 
-Instruction = Const | Binary | Unary | Load8 | Store8 | Call
-HasEffects = Store8 | Call
+@dataclass(frozen=True)
+class LoadSlot:
+    result: Value
+    slot: str
+
+
+@dataclass(frozen=True)
+class StoreSlot:
+    value: Value
+    slot: str
+
+
+Instruction = Const | Binary | Unary | Load8 | Store8 | Call | LoadSlot | StoreSlot
+HasEffects = Store8 | Call | StoreSlot
 
 
 @dataclass(frozen=True)
@@ -106,6 +118,10 @@ def operands(item: Instruction | Terminator) -> tuple[Value, ...]:
             return (address,)
         case Store8(value, address):
             return (value, address)
+        case LoadSlot():
+            return ()
+        case StoreSlot(value):
+            return (value,)
         case Call(_, _, arguments) | Jump(_, arguments):
             return arguments
         case BranchIfZero(value):
@@ -151,9 +167,15 @@ def reverse_postorder(function: Function) -> list[Block]:
 
 def results(instruction: Instruction) -> tuple[Value, ...]:
     match instruction:
-        case Const(result) | Binary(_, result) | Unary(_, result) | Load8(result):
+        case (
+            Const(result)
+            | Binary(_, result)
+            | Unary(_, result)
+            | Load8(result)
+            | LoadSlot(result)
+        ):
             return (result,)
-        case Store8():
+        case Store8() | StoreSlot():
             return ()
         case Call(_, results):
             return results
@@ -171,6 +193,10 @@ def with_operands(item, rename: Callable[[Value], Value]):
             return replace(item, address=rename(address))
         case Store8(value, address):
             return replace(item, value=rename(value), address=rename(address))
+        case LoadSlot():
+            return item
+        case StoreSlot(value):
+            return replace(item, value=rename(value))
         case Call(_, _, arguments) | Jump(_, arguments):
             return replace(item, arguments=tuple(map(rename, arguments)))
         case BranchIfZero(value):
@@ -194,3 +220,19 @@ def substituted(function: Function, mapping: dict[Value, Value]) -> Function:
         for block in function.blocks
     )
     return replace(function, blocks=blocks)
+
+
+def with_results(instruction: Instruction, rename: Callable[[Value], Value]) -> Instruction:
+    match instruction:
+        case (
+            Const(result)
+            | Binary(_, result)
+            | Unary(_, result)
+            | Load8(result)
+            | LoadSlot(result)
+        ):
+            return replace(instruction, result=rename(result))
+        case Store8() | StoreSlot():
+            return instruction
+        case Call(_, results):
+            return replace(instruction, results=tuple(map(rename, results)))

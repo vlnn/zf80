@@ -19,13 +19,17 @@ from zf80.ir import (
     Jump,
     Return,
     Load8,
+    LoadSlot,
     Store8,
+    StoreSlot,
     Terminator,
     Unary,
     Value,
     defined_values,
     operands,
     results,
+    with_operands,
+    with_results,
 )
 from zf80.bytewise import (
     THROUGH_HL,
@@ -34,6 +38,7 @@ from zf80.bytewise import (
     path,
     steps_in_place,
 )
+from zf80.labels import spill_slot
 from zf80.liveness import backwards, live_before_instructions, live_out
 
 REGISTERS = ("HL", "DE", "BC")
@@ -41,6 +46,7 @@ DEFAULT_ORDER = ("BC", "DE", "HL")
 ACCUMULATOR = "HL"
 ABI_REGISTERS = ("HL", "DE", "BC")
 COMMUTATIVE = ("add", "and", "or", "xor")
+SPILL_LIMIT = 64
 BITWISE = ("and", "or", "xor")
 
 
@@ -54,6 +60,7 @@ class Allocation:
     fused: frozenset[Value]
     saved: dict[Call, tuple[Value, ...]]
     is_entry: bool
+    spill_slots: tuple[str, ...] = ()
 
     def path(self, binary: Binary) -> str:
         return path(binary, self.facts, self.immediates)
@@ -68,17 +75,144 @@ def allocate(function: Function, is_entry: bool = True) -> Allocation | None:
     if widest > len(ABI_REGISTERS):
         return None
     legal, immediates = _legalised(function)
-    byte_steps = byte_counter_steps(legal, immediates)
-    legal = _with_steps_last(legal, byte_steps)
-    facts = byte_facts(legal, immediates)
-    fused = _fused_comparisons(legal)
-    constraints = _Constraints(legal, immediates, facts, fused, is_entry)
-    registers = _coloured(constraints)
-    if registers is None:
-        return None
-    return Allocation(
-        legal, registers, immediates, byte_steps, facts, fused, constraints.saved, is_entry
+    ids = count(max(v.id for v in (*defined_values(legal), *immediates, Value(0))) + 1)
+    slots: list[str] = []
+    temporaries: set[Value] = set()
+    for _ in range(SPILL_LIMIT):
+        byte_steps = byte_counter_steps(legal, immediates)
+        legal = _with_steps_last(legal, byte_steps)
+        facts = byte_facts(legal, immediates)
+        fused = _fused_comparisons(legal)
+        constraints = _Constraints(legal, immediates, facts, fused, is_entry)
+        registers, stuck = _coloured(constraints)
+        if registers is not None:
+            return Allocation(
+                legal,
+                registers,
+                immediates,
+                byte_steps,
+                facts,
+                fused,
+                constraints.saved,
+                is_entry,
+                tuple(slots),
+            )
+        victim = _spill_candidate(stuck, constraints, temporaries, legal)
+        if victim is None:
+            return None
+        slots.append(spill_slot(function.name, victim))
+        spill = _Spill(victim, slots[-1], immediates, ids)
+        legal = spill.applied_to(legal)
+        temporaries |= spill.temporaries
+    return None
+
+
+def _spill_candidate(
+    stuck: Value,
+    constraints: "_Constraints",
+    temporaries: set[Value],
+    function: Function,
+) -> Value | None:
+    """Picks what to move to memory: the least-read value competing with `stuck`."""
+    reads = Counter(
+        value
+        for block in function.blocks
+        for item in (*block.instructions, block.terminator)
+        for value in operands(item)
     )
+    candidates = ({stuck} | constraints.interferes[stuck]) - temporaries
+    return min(
+        candidates,
+        key=lambda v: (reads[v], -len(constraints.interferes[v]), v.id),
+        default=None,
+    )
+
+
+class _Spill:
+    """Rewrites a function so one value lives in a static slot.
+
+    Each read loads a short-lived copy just before it and each definition
+    stores just after. A block parameter stops being a parameter: every
+    jump into the block stores the argument instead.
+    """
+
+    def __init__(
+        self, victim: Value, slot: str, immediates: dict[Value, int | str], ids
+    ) -> None:
+        self._victim = victim
+        self._slot = slot
+        self._immediates = immediates
+        self._ids = ids
+        self.temporaries: set[Value] = set()
+
+    def applied_to(self, function: Function) -> Function:
+        params = {block.name: block.params for block in function.blocks}
+        blocks = [self._block(block, params) for block in function.blocks]
+        if self._victim not in function.params:
+            return replace(function, blocks=tuple(blocks))
+        arriving = self._temporary()
+        blocks[0] = replace(
+            blocks[0],
+            instructions=(StoreSlot(arriving, self._slot), *blocks[0].instructions),
+        )
+        renamed = tuple(arriving if p == self._victim else p for p in function.params)
+        return replace(function, params=renamed, blocks=tuple(blocks))
+
+    def _temporary(self) -> Value:
+        value = Value(next(self._ids))
+        self.temporaries.add(value)
+        return value
+
+    def _block(self, block: Block, params: dict[str, tuple[Value, ...]]) -> Block:
+        instructions: list[Instruction] = []
+        for item in block.instructions:
+            instructions += self._instruction(item)
+        terminator, stored = self._edge(block.terminator, params)
+        if self._victim in operands(terminator):
+            loaded = self._loaded(instructions)
+            terminator = with_operands(terminator, self._replaced_by(loaded))
+        for argument in stored:
+            if argument in self._immediates:
+                constant = self._temporary()
+                instructions.append(Const(constant, self._immediates[argument]))
+                argument = constant
+            instructions.append(StoreSlot(argument, self._slot))
+        return Block(
+            block.name,
+            tuple(p for p in block.params if p != self._victim),
+            tuple(instructions),
+            terminator,
+        )
+
+    def _instruction(self, item: Instruction) -> list[Instruction]:
+        emitted: list[Instruction] = []
+        if self._victim in operands(item):
+            item = with_operands(item, self._replaced_by(self._loaded(emitted)))
+        if self._victim not in results(item):
+            return [*emitted, item]
+        defined = self._temporary()
+        item = with_results(item, self._replaced_by(defined))
+        return [*emitted, item, StoreSlot(defined, self._slot)]
+
+    def _edge(
+        self, terminator: Terminator, params: dict[str, tuple[Value, ...]]
+    ) -> tuple[Terminator, list[Value]]:
+        """Drops the argument for a spilled parameter; returns it to be stored."""
+        if not isinstance(terminator, Jump) or self._victim not in params[terminator.target]:
+            return terminator, []
+        index = params[terminator.target].index(self._victim)
+        passed = terminator.arguments[index]
+        kept = terminator.arguments[:index] + terminator.arguments[index + 1 :]
+        stored = [] if passed == self._victim else [passed]
+        return replace(terminator, arguments=kept), stored
+
+    def _loaded(self, instructions: list[Instruction]) -> Value:
+        loaded = self._temporary()
+        instructions.append(LoadSlot(loaded, self._slot))
+        return loaded
+
+    def _replaced_by(self, replacement: Value):
+        return lambda value: replacement if value == self._victim else value
 
 
 def _fused_comparisons(function: Function) -> frozenset[Value]:
@@ -389,7 +523,10 @@ class _Constraints:
         self.preferred[second].append(first)
 
 
-def _coloured(constraints: _Constraints) -> dict[Value, str] | None:
+def _coloured(
+    constraints: _Constraints,
+) -> tuple[dict[Value, str] | None, Value | None]:
+    """Colours every value, or reports the first one left without a register."""
     registers: dict[Value, str] = {}
     for value in reversed(_simplification_order(constraints)):
         taken = constraints.forbidden[value] | {
@@ -399,9 +536,9 @@ def _coloured(constraints: _Constraints) -> dict[Value, str] | None:
         }
         free = [register for register in DEFAULT_ORDER if register not in taken]
         if not free:
-            return None
+            return None, value
         registers[value] = _choice(value, free, constraints, registers)
-    return registers
+    return registers, None
 
 
 def _simplification_order(constraints: _Constraints) -> list[Value]:

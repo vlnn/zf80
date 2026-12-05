@@ -15,6 +15,7 @@ from zf80.ir import (
     Load8,
     Return,
     Store8,
+    StoreSlot,
     Terminator,
     Unary,
     Value,
@@ -108,7 +109,7 @@ def _low_only(function: Function, immediates: Immediates) -> frozenset[Value]:
                     for argument, param in zip(arguments, params[target])
                     if param not in low
                 )
-            case BranchIfZero() | Return() | Call():
+            case BranchIfZero() | Return() | Call() | StoreSlot():
                 return operands(item)
             case _:
                 return ()

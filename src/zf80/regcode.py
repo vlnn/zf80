@@ -12,8 +12,10 @@ from zf80.ir import (
     Instruction,
     Jump,
     Load8,
+    LoadSlot,
     Return,
     Store8,
+    StoreSlot,
     Terminator,
     Unary,
     Value,
@@ -85,6 +87,14 @@ def _rotation(pending: dict[str, str]) -> list[Item]:
     return items
 
 
+def _last_flag_setter(block: Block) -> Instruction | None:
+    """The block's last instruction, ignoring trailing ones that leave flags alone."""
+    for item in reversed(block.instructions):
+        if not isinstance(item, LoadSlot | StoreSlot | Const):
+            return item
+    return None
+
+
 def _only_tests(block: Block) -> bool:
     return not block.instructions and isinstance(block.terminator, BranchIfZero)
 
@@ -94,6 +104,7 @@ class _RegisterCode:
         self._allocation = allocation
         self._facts = allocation.facts
         self._zero_high: set[str] = set()
+        self._flags_from: Instruction | None = None
         self._local_labels = count()
         self._sign_is_exact = False
         self._name = allocation.function.name
@@ -110,7 +121,7 @@ class _RegisterCode:
         )
         for block, following in zip(self._layout, [*self._layout[1:], None]):
             yield Label(self._label(block.name))
-            self._last = block.instructions[-1] if block.instructions else None
+            self._flags_from = _last_flag_setter(block)
             for item in block.instructions:
                 yield from self._instruction(item)
             yield from self._terminator(
@@ -151,9 +162,30 @@ class _RegisterCode:
                 yield from self._store(item)
             case Call():
                 yield from self._call(item)
+            case LoadSlot(result, slot):
+                yield instruction(f"LD {self._register(result)},(nn)", slot)
+            case StoreSlot(value, slot):
+                yield instruction(f"LD (nn),{self._register(value)}", slot)
 
     def _call(self, call: Call) -> Iterator[Item]:
-        """Calls a word; pairs holding values needed afterwards ride the stack."""
+        """Calls a word; pairs holding values needed afterwards ride the stack.
+
+        A word that is itself called may be re-entered by this call, so its
+        static slots ride the stack too. EX (SP),HL moves a slot there and
+        back without disturbing HL.
+        """
+        slots = () if self._allocation.is_entry else self._allocation.spill_slots
+        for slot in slots:
+            yield instruction("PUSH HL")
+            yield instruction("LD HL,(nn)", slot)
+            yield instruction("EX (SP),HL")
+        yield from self._call_keeping_registers(call)
+        for slot in reversed(slots):
+            yield instruction("EX (SP),HL")
+            yield instruction("LD (nn),HL", slot)
+            yield instruction("POP HL")
+
+    def _call_keeping_registers(self, call: Call) -> Iterator[Item]:
         saved = [self._register(value) for value in self._allocation.saved[call]]
         for register in saved:
             yield instruction(f"PUSH {register}")
@@ -446,16 +478,23 @@ class _RegisterCode:
             yield from self._goto(
                 branch.otherwise if known else branch.if_zero, following
             )
+        elif self._left_flags(tested):
+            yield from self._branch(branch, following, flags_set=True)
+        elif tested in self._allocation.byte_steps:
+            low = LOW[self._register(branch.value)]
+            yield instruction(f"INC {low}")
+            yield instruction(f"DEC {low}")
+            yield from self._branch(branch, following, flags_set=True)
         else:
-            yield from self._branch(branch, following, self._left_flags(tested))
+            yield from self._branch(branch, following)
 
     def _left_flags(self, tested: Value | None) -> bool:
-        """True when the block's last instruction was the 8-bit step of `tested`.
+        """True when the last flag-changing instruction was the 8-bit step of `tested`.
 
         Moves on the edge are loads, exchanges, pushes and pops, none of which
         change flags.
         """
-        step = self._last
+        step = self._flags_from
         return (
             isinstance(step, Binary)
             and step.result == tested

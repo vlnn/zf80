@@ -10,6 +10,7 @@ from zf80.ir import (
     reverse_postorder,
     substituted,
     with_operands,
+    with_results,
     successors,
     Binary,
     Block,
@@ -96,16 +97,6 @@ def _data_used(functions: Iterable[Function], data: dict[str, int]) -> dict[str,
     return {name: size for name, size in data.items() if data_label(name) in labels}
 
 
-def _with_results(instruction: Instruction, rename: Rename) -> Instruction:
-    match instruction:
-        case Const(result) | Binary(_, result) | Unary(_, result) | Load8(result):
-            return replace(instruction, result=rename(result))
-        case Store8():
-            return instruction
-        case Call(_, results):
-            return replace(instruction, results=tuple(map(rename, results)))
-
-
 def _fresh_ids(function: Function) -> Iterator[int]:
     return count(max((value.id for value in defined_values(function)), default=-1) + 1)
 
@@ -184,7 +175,7 @@ def _copied_blocks(
             prefix + block.name,
             tuple(map(rename, block.params)),
             tuple(
-                _with_results(with_operands(i, rename), rename)
+                with_results(with_operands(i, rename), rename)
                 for i in block.instructions
             ),
             terminator(block.terminator),

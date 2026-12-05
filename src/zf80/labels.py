@@ -20,5 +20,9 @@ def value_slot(function: str, value: Value) -> str:
     return f"slot:{function}.v{value.id}"
 
 
+def spill_slot(function: str, value: Value) -> str:
+    return f"slot:{function}.s{value.id}"
+
+
 def result_slot(function: str, index: int) -> str:
     return f"slot:{function}.r{index}"

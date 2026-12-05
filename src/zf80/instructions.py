@@ -40,6 +40,7 @@ def _fixed_rows() -> list[Row]:
         ("LD DE,(nn)", "ed5b", Operand.WORD, 20),
         ("LD (nn),DE", "ed53", Operand.WORD, 20),
         ("EX DE,HL", "eb", Operand.NONE, 4),
+        ("EX (SP),HL", "e3", Operand.NONE, 19),
         ("JP nn", "c3", Operand.WORD, 10),
         ("JP Z,nn", "ca", Operand.WORD, 10),
         ("JP NZ,nn", "c2", Operand.WORD, 10),

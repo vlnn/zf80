@@ -60,6 +60,8 @@ def generate(module: Module) -> list[Item]:
         else:
             code += register_code(allocation)
             slots += _result_slots(function)
+            for slot in allocation.spill_slots:
+                slots += [Label(slot), Space(SLOT_SIZE)]
     return [*_startup(module.functions[ENTRY]), *code, *slots, *_data(module)]
 
 

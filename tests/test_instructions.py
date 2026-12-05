@@ -17,7 +17,7 @@ ORG = 0x8000
 SCRATCH = 0x9000
 RET_TICKS = OPCODES["RET"].ticks
 
-NEEDS_SPECIAL_SETUP = {"RET", "HALT"} | {
+NEEDS_SPECIAL_SETUP = {"RET", "HALT", "EX (SP),HL"} | {
     name for name in OPCODES if name.startswith(("PUSH", "POP"))
 }
 TRANSFERS_CONTROL = {name for name in OPCODES if name.startswith(("JP", "CALL"))}
@@ -87,6 +87,11 @@ def test_straight_line_opcodes_cost_their_listed_ticks(mnemonic):
             (instruction("JP nn", "next"), Label("next")),
             ("JP nn",),
             id="jp",
+        ),
+        pytest.param(
+            (instruction("EX (SP),HL"), instruction("EX (SP),HL")),
+            ("EX (SP),HL", "EX (SP),HL"),
+            id="exchange-with-stack-top-twice",
         ),
         pytest.param(
             (

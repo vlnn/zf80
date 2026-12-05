@@ -44,6 +44,39 @@ PROGRAMS = [
     pytest.param(": main 0 300 times 1+ next ;", (300,), id="more-than-255-iterations"),
     pytest.param(": main 21 2* ;", (42,), id="double"),
     pytest.param(
+        ": main 1 2 3 4 20 times rot 1+ next + + + ;",
+        (30,),
+        id="four-values-carried-through-a-loop",
+    ),
+    pytest.param(
+        ": main 1 2 3 4 5 6 9 times swap rot next ;",
+        (1, 2, 3, 6, 5, 4),
+        id="six-values-on-the-stack-across-a-loop",
+    ),
+    pytest.param(
+        ": main 0 256 times dup 5 < if 1+ then next ;",
+        (5,),
+        id="byte-counter-tested-after-an-if",
+    ),
+    pytest.param(
+        ": main 0 255 times dup 5 < if 1+ then next ;",
+        (5,),
+        id="byte-counter-of-255-tested-after-an-if",
+    ),
+    pytest.param(
+        ": f ( a b c -- r ) a 1 < if b c + exit then a 1- b c f a + b + c + ; "
+        ": main 3 10 20 f ;",
+        (126,),
+        id="recursion-with-more-live-values-than-registers",
+    ),
+    pytest.param(
+        ": g ( a b c -- r ) a 1 < if b c + exit then "
+        "a 1- c b g  a 2 - b c g +  a + b + c + ; "
+        ": main 4 3 5 g ;",
+        (134,),
+        id="two-recursive-calls-with-spilled-values",
+    ),
+    pytest.param(
         ": scale ( a n -- s ) 0 n times a + next ; : main 7 5 scale ;",
         (35,),
         id="named-inputs-survive-a-loop",

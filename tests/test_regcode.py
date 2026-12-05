@@ -81,12 +81,12 @@ def allocation_of(source):
         pytest.param(": main ;", True, id="empty"),
         pytest.param(": main 0 200 times i 1+ + next ;", True, id="running-total"),
         pytest.param(": main 1 2 3 times swap next ;", True, id="three-live-pairs"),
-        pytest.param(": main 1 2 3 4 times rot next ;", False, id="four-live-pairs"),
+        pytest.param(": main 1 2 3 4 times rot next ;", True, id="four-live-pairs-spill-one"),
     ],
 )
 def test_allocate_reports_whether_values_fit_the_registers(source, fits):
     assert (allocation_of(source) is not None) == fits, (
-        "allocate should succeed exactly when three register pairs are enough"
+        "allocate should fit every function, spilling to slots when pairs run out"
     )
 
 
