@@ -3,8 +3,10 @@
 from collections.abc import Iterator
 from dataclasses import replace
 
+from zf80.banking import packed
 from zf80.instructions import (
     OPCODES,
+    PAGE_SIZE,
     Address,
     Bank,
     Bytes,
@@ -13,6 +15,7 @@ from zf80.instructions import (
     Label,
     Space,
     instruction,
+    size_of,
 )
 from zf80.ir import (
     Binary,
@@ -48,7 +51,7 @@ from zf80.labels import (
 )
 from zf80.levels import DEFAULT, Level
 from zf80.machines import PAGE_AT_START, SPECTRUM_48K, Machine
-from zf80.lower import ENTRY
+from zf80.lower import ENTRY, words_referred_to
 from zf80.errors import CompileError
 from zf80.placement import placed
 from zf80.regalloc import ABI_REGISTERS
@@ -84,25 +87,63 @@ def generate(
 ) -> list[Item]:
     """The whole image: code that is always in memory, then slots and data,
     then the words placed in RAM pages, page by page."""
-    resident: list[Item] = []
-    paged: dict[int, list[Item]] = {}
+    codes: dict[str, list[Item]] = {}
     slots: list[Item] = []
     for function in module.functions.values():
-        home = module.banks.get(function.name)
-        code, own_slots = _function_code(function, module, level)
-        destination = resident if home is None else paged.setdefault(home, [])
-        destination += _reaching_other_pages(code, home, module.banks)
+        codes[function.name], own_slots = _function_code(function, module, level)
         slots += own_slots
+    homes = _homes(module, codes, machine)
+    resident: list[Item] = []
+    paged: dict[int, list[Item]] = {}
+    for name, code in codes.items():
+        home = homes.get(name)
+        destination = resident if home is None else paged.setdefault(home, [])
+        destination += _reaching_other_pages(code, home, homes)
+    in_pages = [item for page in sorted(paged) for item in (Bank(page), *paged[page])]
+    entered = _entered_from_outside(homes, [*resident, *in_pages])
     return [
         *_startup(module.functions[ENTRY]),
         *resident,
         *_routines_called(module, COMPACT if level.compact_routines else ROUTINES),
         *_vectors(module),
-        *_far_entries(module.banks, machine),
+        *_far_entries(entered, machine),
         *slots,
         *_data(module),
-        *(item for page in sorted(paged) for item in (Bank(page), *paged[page])),
+        *in_pages,
     ]
+
+
+def _homes(module: Module, codes: dict[str, list[Item]], machine: Machine) -> dict[str, int]:
+    """The RAM page of every word that goes in one: those placed by hand
+    where they were put, the floating ones wherever there is room."""
+    if not module.banks and not module.floating:
+        return {}
+    banked = [*module.banks, *module.floating]
+    floating = packed(
+        module.floating,
+        {name: size_of(codes[name]) for name in banked},
+        {name: _words_reached(module.functions[name]) for name in banked},
+        module.banks,
+        pages=machine.bank_pages,
+        capacity=PAGE_SIZE,
+    )
+    return {**module.banks, **floating}
+
+
+def _words_reached(function: Function) -> set[str]:
+    called = {
+        item.callee
+        for block in function.blocks
+        for item in block.instructions
+        if isinstance(item, Call)
+    }
+    return called | set(words_referred_to(function))
+
+
+def _entered_from_outside(homes: dict[str, int], items: list[Item]) -> dict[str, int]:
+    """The banked words that some instruction reaches through their entry."""
+    used = {item.operand for item in items if isinstance(item, Instruction)}
+    return {name: page for name, page in homes.items() if far_label(name) in used}
 
 
 def _function_code(

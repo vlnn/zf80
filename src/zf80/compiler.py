@@ -1,11 +1,13 @@
 from collections import Counter
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass, replace
 
+from zf80.banking import STACK_ROOM, PagesFull, coldest_first, fitted
 from zf80.codegen import generate
 from zf80.harness import executed
 from zf80.instructions import WINDOW, Assembly, assemble
 from zf80.ir import Jump, Module
-from zf80.labels import block_label
+from zf80.labels import block_label, word_label
 from zf80.levels import DEFAULT, Level
 from zf80.lower import lower
 from zf80.machines import SPECTRUM_48K, Machine
@@ -25,31 +27,95 @@ def compile_source(
     machine: Machine = SPECTRUM_48K,
 ) -> Assembly:
     """Compiles a program to an image. `measured`, from measured_block_counts,
-    replaces the tuner's estimate of how often each block runs."""
-    module = tuned(optimize(lower(parse(source), machine), level), level, measured)
-    assembly = assemble(generate(module, level, machine), org)
-    if machine.is_paged and org + len(assembly.image) > WINDOW:
-        raise ValueError(
-            f"image of {len(assembly.image)} bytes at {org:#06x} does not fit below "
-            "the paged window; place words in RAM pages with BANK"
-        )
-    return assembly
+    replaces the estimates of how often each block runs and each word is
+    called.
+
+    On a machine with paged memory, what is always in memory has to end
+    below the window with room left for the stack. If it does not, the least
+    often called words are moved to RAM pages until it does.
+    """
+    lowered = lower(parse(source), machine)
+    build = _builder(lowered, org, level, machine, lambda module: tuned(module, level, measured))
+    return _fitting(lowered, build, machine, measured).assembly
 
 
 def measured_block_counts(
-    source: str, level: Level = DEFAULT, machine: Machine = SPECTRUM_48K
+    source: str,
+    level: Level = DEFAULT,
+    machine: Machine = SPECTRUM_48K,
+    org: int = DEFAULT_ORG,
 ) -> dict[str, int]:
     """Runs the program and counts how often each block is entered.
 
     The program is built without tuning, so the counts are for exactly the
     blocks that tuning will later weigh. It has to return for the run to end.
+    If it needs words moved to RAM pages to fit, the calls of every word
+    that may move are counted first, under the word's label, and decide
+    which ones move.
     """
-    module = optimize(lower(parse(source), machine), level)
-    if module.banks:
-        raise ValueError("a program with words placed in RAM pages cannot be measured yet")
-    assembly = assemble(generate(module, level), DEFAULT_ORG)
-    counted = block_counts(assembly, executed(assembly.image, assembly.org))
-    return counted | _counts_of_folded_blocks(module, counted)
+    lowered = lower(parse(source), machine)
+    build = _builder(lowered, org, level, machine, lambda module: module)
+    calls = _calls_of_movable_words(lowered, build, machine)
+    built = _fitting(lowered, build, machine, calls)
+    counted = block_counts(built.assembly, _executed(built.assembly, machine))
+    return counted | _counts_of_folded_blocks(built.module, counted) | calls
+
+
+@dataclass(frozen=True)
+class _Built:
+    assembly: Assembly
+    module: Module
+
+
+_Builder = Callable[[tuple[str, ...]], _Built]
+
+
+def _builder(
+    lowered: Module,
+    org: int,
+    level: Level,
+    machine: Machine,
+    finished: Callable[[Module], Module],
+) -> _Builder:
+    """Builds the program with the given words left to be placed in pages."""
+
+    def built(floating: tuple[str, ...]) -> _Built:
+        module = finished(optimize(replace(lowered, floating=floating), level))
+        assembly = assemble(generate(module, level, machine), org)
+        return _Built(replace(assembly, moved=module.floating), module)
+
+    return built
+
+
+def _fitting(
+    lowered: Module, build: _Builder, machine: Machine, measured: Mapping[str, int] | None
+) -> _Built:
+    if not machine.is_paged:
+        return build(())
+    return fitted(coldest_first(lowered, measured), build, _leaves_the_window)
+
+
+def _leaves_the_window(built: _Built) -> bool:
+    assembly = built.assembly
+    return assembly.org + len(assembly.image) <= WINDOW - STACK_ROOM
+
+
+def _calls_of_movable_words(lowered: Module, build: _Builder, machine: Machine) -> dict[str, int]:
+    """How often each word that may move was called, measured in a build
+    with all of them in pages; nothing for a program that fits as it is."""
+    if not machine.is_paged or _leaves_the_window(build(())):
+        return {}
+    try:
+        assembly = build(coldest_first(lowered)).assembly
+    except PagesFull:
+        return {}
+    ran = _executed(assembly, machine)
+    labels = map(word_label, assembly.moved)
+    return {label: ran.get(assembly.location(label), 0) for label in labels}
+
+
+def _executed(assembly: Assembly, machine: Machine) -> dict[int, int]:
+    return executed(assembly.image, assembly.org, machine=machine, banks=assembly.banks)
 
 
 def _counts_of_folded_blocks(module: Module, counted: dict[str, int]) -> dict[str, int]:

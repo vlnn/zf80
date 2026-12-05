@@ -5,11 +5,12 @@ from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 
 from zf80.instructions import Assembly
-from zf80.labels import WORD_PREFIX, word_written_in
+from zf80.labels import FAR_PREFIX, PAGE_IN, WORD_PREFIX, word_written_in
 from zf80.lower import prelude_words
 
 BLOCK_PREFIX = "block:"
 STARTUP = "(startup)"
+PAGING = "(paging)"
 ROW = "{:24} {:>8} {:>10} {:>6}"
 
 
@@ -25,8 +26,8 @@ class WordCost:
 def block_counts(assembly: Assembly, executed: Mapping[int, int]) -> dict[str, int]:
     """How often each block's first instruction ran."""
     return {
-        name: executed.get(address, 0)
-        for name, address in assembly.symbols.items()
+        name: executed.get(assembly.location(name), 0)
+        for name in assembly.symbols
         if name.startswith(BLOCK_PREFIX)
     }
 
@@ -38,8 +39,8 @@ def word_costs(assembly: Assembly, executed: Mapping[int, int]) -> list[WordCost
     for address, count in executed.items():
         ticks[owners[address]] += count * assembly.timing[address]
     entered = {
-        name.removeprefix(WORD_PREFIX): executed.get(address, 0)
-        for name, address in assembly.symbols.items()
+        name.removeprefix(WORD_PREFIX): executed.get(assembly.location(name), 0)
+        for name in assembly.symbols
         if name.startswith(WORD_PREFIX) and "." not in name.removeprefix(WORD_PREFIX)
     }
     costs = [WordCost(name, entered.get(name), spent) for name, spent in ticks.items()]
@@ -48,10 +49,11 @@ def word_costs(assembly: Assembly, executed: Mapping[int, int]) -> list[WordCost
 
 def _owners(assembly: Assembly) -> dict[int, str]:
     """The word each instruction belongs to: the one named by the nearest
-    word or block label at or before it."""
+    word or block label at or before it. Entries to words in pages and the
+    routine that changes pages count as paging."""
     labels = sorted(
-        (address, _owner(name))
-        for name, address in assembly.symbols.items()
+        (assembly.location(name), _owner(name))
+        for name in assembly.symbols
         if _owner(name) is not None
     )
     owners: dict[int, str] = {}
@@ -71,6 +73,8 @@ def _owner(label: str) -> str | None:
         return word_written_in(function, block, prelude_words())
     if label.startswith(WORD_PREFIX):
         return label.removeprefix(WORD_PREFIX).partition(".")[0]
+    if label.startswith(FAR_PREFIX) or label == PAGE_IN:
+        return PAGING
     return None
 
 

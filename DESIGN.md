@@ -925,12 +925,12 @@ Known limits of this milestone:
   15 seconds, nearly all of it in allocating the larger function.
 - There is no hard limit on total size, which section 5.5 also names.
 
-**Milestone 7, done in part.** Vectors, both snapshot formats for all three
-machines, words placed in RAM pages by hand, the symbol map, the per-word
-profile and tuning by measured counts are built. Placing words
-automatically is not. No kernel uses any of this, and the fifteen kernels
-stand at 1 291 363 T-states (0.990×); k_calls moved from 27 732 to 26 774
-through the better estimate described below.
+**Milestone 7, done** except for the points listed at its end. Vectors,
+both snapshot formats for all three machines, words in RAM pages placed by
+hand or by the compiler, the symbol map, the per-word profile and tuning
+by measured counts are built. No kernel uses any of this, and the fifteen
+kernels stand at 1 291 363 T-states (0.990×); k_calls moved from 27 732 to
+26 774 through the better estimate described below.
 
 - **Machines as data** (`machines.py`). A machine is its number of RAM
   pages and a list of fields, each saying which bits of the page number go
@@ -939,9 +939,9 @@ through the better estimate described below.
   The Scorpion adds a second (#1FFD bit 4 carries the page's bit 3). The
   paging routine, the emulation of paging in the harness, the pages `BANK`
   accepts and the snapshot headers are all derived from that table.
-- **Banked words.** `; BANK n` places a word in page n. It stays a call
-  and passes at most three values each way. For every banked word there is
-  an entry in resident memory:
+- **Banked words.** A word in a page stays a call and passes at most three
+  values each way. A banked word reached from outside its page has an
+  entry in resident memory:
 
   ```
   far:w    LD A,(page now) : PUSH AF : LD A,n : CALL page in
@@ -951,15 +951,44 @@ through the better estimate described below.
 
   References from outside the word's page go to the entry, including the
   address `IS` stores in a vector. A call from the same page goes straight
-  to the word. The entry preserves HL, DE and BC, which carry the
-  arguments and results, and restores whichever page the caller had, so
-  banked words can call words in other pages and recurse. Measured cost
-  of a call through the entry: 245 T-states on the 128K and 425 on the
-  Scorpion, plus 16 bytes of resident memory per banked word.
+  to the word, and a word only reached that way has no entry. The entry
+  preserves HL, DE and BC, which carry the arguments and results, and
+  restores whichever page the caller had, so banked words can call words
+  in other pages and recurse. Measured cost of a call through the entry:
+  245 T-states on the 128K and 425 on the Scorpion, plus 16 bytes of
+  resident memory per entry.
 - **What stays resident:** `main`, data, spill slots, vectors, runtime
   routines and the stack, which starts just below #C000 on a paged
-  machine. Resident memory has to end below #C000 and a page holds 16K;
-  both are errors when exceeded.
+  machine. Resident memory has to end 256 bytes below #C000, the room
+  left to the stack, and a page holds 16K.
+- **Automatic placement** (`banking.py`). A program that fits is built as
+  before and nothing moves. When the resident part is too long:
+  1. The words that may move are ordered coldest first. That excludes
+     `main`, words marked `RESIDENT`, words placed with `BANK`, words
+     passing more than three values, and words of fewer than 24
+     intermediate instructions with their callees written in, for which
+     the entry costs more than they free.
+  2. How cold a word is comes from its estimated calls: the call counts
+     of its callers times the pass counts of the loops the calls sit in,
+     eight for a loop of unknown length. A word behind a vector counts as
+     called by every vector call. With `--tune` the calls are measured
+     instead: a build with every movable word in a page is run, and the
+     entry counts go into the file beside the block counts.
+  3. A binary search finds the shortest run of the coldest words that
+     makes the program fit. Then each of the eight hottest words in that
+     run is put back if the program fits without it. Every probe is a
+     whole build.
+  4. Code generation packs the moved words into pages in that order: each
+     goes to the page with room that holds most of the words it calls or
+     is called by, else to the first page with room. Since the optimiser
+     inlines a moved word's own callees into it, a cold word takes its
+     private helpers along.
+
+  A generated program of 130 words that assembles to 20 545 bytes, 4 417 too
+  many, builds for the 128K with 33 words in page 0. Neither of the two
+  words in its loop moves, and it runs 3.4% slower than the same code
+  would if it all fitted (276 796 T-states against 267 654). The build
+  takes 42 seconds for its 16 probes.
 - **Snapshots.** `.z80` version 3 for all three machines: hardware 4 with
   pages 3 to 10 for the 128K, hardware 10 with pages 3 to 18 and the
   55-byte header extension holding the last write to #1FFD for the
@@ -970,11 +999,15 @@ through the better estimate described below.
   overwrites, so a call through it costs 10 T-states more than a direct
   call. A word a vector leads to is compiled as a word of its own even
   where its direct calls are inlined. An unset vector leads to a `RET`.
-- **Symbol map and profile.** `--map` writes every symbol's address.
-  `--profile` single-steps the program in the emulator and prints calls
-  and T-states per word. Blocks carry the name of the word they were
-  inlined from, so inlined code is credited to the word it was written in
-  and prelude helpers count for their user.
+- **Symbol map and profile.** `--map` writes every symbol's address, with
+  the page for symbols in one. `--profile` single-steps the program in the
+  emulator and prints calls and T-states per word. Blocks carry the name
+  of the word they were inlined from, so inlined code is credited to the
+  word it was written in and prelude helpers count for their user. Code
+  in pages shares addresses, so instructions are identified by location:
+  the address, with the page above it. The entries and the paging routine
+  have a row of their own, `(paging)`, which is what banking costs the
+  program.
 - **Tuning by measured counts.** `--tune FILE` weighs each block by how
   often it ran in an untuned build of the same program. The counts are
   written to FILE and read back on later builds, so a build repeats.
@@ -983,34 +1016,50 @@ through the better estimate described below.
   passes (the outer of two nested byte counts, the high-byte half of a
   16-bit comparison) is now marked and weighed 1/256. With that, measured
   and estimated counts tune all fifteen kernels to the same code.
+- **Large words compile.** Automatic placement only matters for programs
+  far larger than a kernel, and those took minutes: three passes scanned
+  the whole word once per step. With a worklist for low-byte values, a
+  heap for the colouring order and no substitution where a merged block
+  has no parameters, the 20K program above compiles in 3.4 seconds
+  instead of 29, and k_struct at `-O3` in 8 instead of 15. Generated code
+  is the same at every level.
 
 Decisions that differ from the plan in sections 7 and 8:
 
-- **Placement is by hand.** Section 7 has the compiler fill resident
-  memory by hotness and move cold call-graph clusters to pages. Today a
-  word is resident unless it says `BANK`, and `RESIDENT` only states the
-  intent. The trampolines, the rule that same-page calls stay near, and
-  the profile needed to decide are in place.
+- **Words move only when they must.** Section 7 has resident memory
+  filled by hotness as a matter of course. Here nothing moves while the
+  program fits, because every moved word costs its callers 245 T-states a
+  call.
+- **Clusters are not formed explicitly.** A moved word carries what is
+  inlined into it, and packing keeps callers beside callees. Nothing
+  moves a group of words that call each other as one decision.
+- **The search trusts that moving more leaves less behind.** That fails
+  for a word whose calls take only constants: inlined it folds to almost
+  nothing, as a call it costs its entry. Such a word can be moved in
+  vain, and only the eight hottest moved words are tried without.
+- **Placement after tuning can differ from placement when measuring,**
+  since tuned code has other sizes. A word whose status changed then has
+  no measured block counts and is tuned as if nothing in it ran.
 - **Tuning does not race settings.** Section 8 has it try a small set of
-  global settings and keep the fastest. It only replaces the block
-  weights.
-- **Banked programs cannot be profiled or tuned.** The profiler steps a
-  48K memory image. `--profile` and `--tune` say so and stop.
+  global settings and keep the fastest. It only replaces the weights.
 - **Data is never banked,** and there are no dispatch tables.
 - **Contended memory is ignored.** The harness counts no contention, and
-  pages 1, 3 and so on are treated alike, though on real 128K hardware
-  the odd pages are contended.
+  pages are filled in ascending order, though on real 128K hardware the
+  odd pages are contended.
 - **Interrupts are left alone** while a page changes. The byte that
   remembers the page is written before the port, so a handler that
   changes pages can restore the right one, but no such handler can be
   written in the language yet. The 128K ROM's own copy of the port value
   (BANKM) is not kept up to date; the 48K ROM that is paged in does not
   read it.
+- **The stack's 256 bytes are a fixed guess.** Nothing measures how deep
+  a program's stack goes, and deep recursion can still run into data.
 
-Not verified: the paged snapshots have been checked against the format
-specification and by running their pages back through the harness, but
-not loaded in a full Spectrum emulator, and the Scorpion's paging has not
-been checked against real hardware or a Scorpion emulator.
+Not verified: the snapshots for the 128K and the Scorpion have been
+checked against the format specification and by running their pages back
+through the harness, but not loaded in a full Spectrum emulator, and the
+Scorpion's paging has not been checked against real hardware or a
+Scorpion emulator.
 
 ### What comes next
 
@@ -1037,11 +1086,10 @@ and no kernel is over 1.26×. The tests enforce both conditions.
    times per test of the counter (k_bytes, k_memset, k_sieve's fill).
    Ranges can also bound a count that is not constant, and the arms of an
    `IF` can be weighed as taken half the time.
-6. **The rest of milestone 7.** Automatic placement of words in pages
-   by hotness, with cold call-graph clusters moved whole. Profiling and
-   tuning of banked programs, which needs the profiler to follow paging.
-   Racing a few global settings in the emulator for programs that
-   terminate. Banked data by attribute.
+6. **What milestone 7 left.** Banked data by attribute, which needs a way
+   to say which page a word expects in the window. Racing a few global
+   settings in the emulator for programs that terminate. Preferring
+   uncontended pages. Sizing the stack's room from the call graph.
 
 Debts to clear along the way, none of them tied to a kernel:
 
@@ -1049,16 +1097,18 @@ Debts to clear along the way, none of them tied to a kernel:
   slot-only generator.
 - The carry between the cells of a double could ride the CPU flag where
   the two additions end up next to each other.
-- No snapshot, for any of the three machines, has been loaded in a full
-  Spectrum emulator.
+- Only a 48K snapshot has been loaded in a full Spectrum emulator, by
+  hand (section 14.1). None for the 128K or the Scorpion has.
 - The entry to a banked word could be shorter where the caller's page is
-  known, and a word called only from its own page needs no entry at all.
+  known.
+- Placement probes rebuild the whole program each time. Words whose
+  status did not change could keep their code from the last probe.
 - Operands for the low and high byte of a label, so an exit test against
   an address needs no register.
 - IX, IY and the alternate register set, once the cheaper spills show what
   pressure is left.
-- Allocation slows down sharply on large functions, which `-O3` now
-  produces.
+- Merging blocks and threading branches still rescan a word once per
+  step, which is what is left of the slowness on large words.
 
 ## 12. Risks and open points
 

@@ -8,13 +8,13 @@ from zf80.compiler import DEFAULT_ORG, compile_source, measured_block_counts
 from zf80.errors import CompileError
 from zf80.harness import executed
 from zf80.instructions import WINDOW, Assembly
-from zf80.levels import DEFAULT, LEVELS, Level
-from zf80.machines import MACHINES, SPECTRUM_48K, Machine
+from zf80.labels import word_label
+from zf80.levels import DEFAULT, LEVELS
+from zf80.machines import MACHINES, SPECTRUM_48K
 from zf80.profile import report, word_costs
 from zf80.snapshot import sna_snapshot, z80_snapshot
 
 STACK_TOP = 0x0000
-NOT_MEASURABLE = "a program with words placed in RAM pages cannot be measured yet"
 WRITERS = {"z80": z80_snapshot, "sna": sna_snapshot}
 DEFAULT_FORMAT = "z80"
 
@@ -33,8 +33,10 @@ def main(argv: Sequence[str] | None = None) -> int:
     _output_path(arguments).write_bytes(_snapshot(assembly, arguments))
     if arguments.map:
         arguments.map.write_text(_symbol_map(assembly))
+    if assembly.moved:
+        print(f"{arguments.source}: {_moved(assembly)}", file=sys.stderr)
     if arguments.profile:
-        print(report(word_costs(assembly, executed(assembly.image, assembly.org))))
+        print(report(word_costs(assembly, _executed(assembly, arguments))))
     return 0
 
 
@@ -42,28 +44,48 @@ def _compiled(arguments: argparse.Namespace) -> Assembly:
     source = arguments.source.read_text()
     level = LEVELS[arguments.level]
     machine = MACHINES[arguments.machine]
-    measured = _counts(arguments.tune, source, level, machine) if arguments.tune else None
+    measured = _counts(arguments, source) if arguments.tune else None
     assembly = compile_source(
         source, org=arguments.org, level=level, measured=measured, machine=machine
     )
-    if arguments.profile and assembly.banks:
-        raise ValueError(NOT_MEASURABLE)
     _snapshot(assembly, arguments)
     return assembly
 
 
-def _counts(file: Path, source: str, level: Level, machine: Machine) -> dict[str, int]:
-    """Block counts from the file, measured and written there first if it
-    does not exist yet."""
+def _executed(assembly: Assembly, arguments: argparse.Namespace) -> dict[int, int]:
+    machine = MACHINES[arguments.machine]
+    return executed(assembly.image, assembly.org, machine=machine, banks=assembly.banks)
+
+
+def _counts(arguments: argparse.Namespace, source: str) -> dict[str, int]:
+    """Counts from the file, measured and written there first if it does
+    not exist yet."""
+    file = arguments.tune
     if not file.exists():
-        counts = measured_block_counts(source, level, machine)
+        counts = measured_block_counts(
+            source, LEVELS[arguments.level], MACHINES[arguments.machine], arguments.org
+        )
         file.write_text(json.dumps(counts, indent=2))
     return json.loads(file.read_text())
 
 
 def _symbol_map(assembly: Assembly) -> str:
-    by_address = sorted(assembly.symbols.items(), key=lambda symbol: (symbol[1], symbol[0]))
-    return "".join(f"{address:04X} {name}\n" for name, address in by_address)
+    """Every symbol with its address, resident ones first; a symbol in a
+    RAM page has the page before its address."""
+    names = sorted(assembly.symbols, key=lambda name: (assembly.location(name), name))
+    return "".join(f"{_place(assembly, name)} {name}\n" for name in names)
+
+
+def _place(assembly: Assembly, name: str) -> str:
+    address = f"{assembly.symbols[name]:04X}"
+    return f"{assembly.pages[name]:02}:{address}" if name in assembly.pages else address
+
+
+def _moved(assembly: Assembly) -> str:
+    words = ", ".join(
+        f"{name} (page {assembly.pages[word_label(name)]})" for name in assembly.moved
+    )
+    return f"moved to RAM pages to fit: {words}"
 
 
 def _parser() -> argparse.ArgumentParser:

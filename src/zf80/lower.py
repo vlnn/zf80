@@ -85,7 +85,8 @@ def lower(program: Program, machine: Machine = SPECTRUM_48K) -> Module:
         lowering.function(definition.name)
     functions = _reachable_from_entry(lowering)
     banks = _pages(program.definitions, functions, machine)
-    return Module(functions, data, vectors_used(functions.values(), vectors), banks)
+    resident = frozenset(d.name for d in program.definitions if d.resident)
+    return Module(functions, data, vectors_used(functions.values(), vectors), banks, resident)
 
 
 def _pages(

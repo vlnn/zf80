@@ -72,12 +72,12 @@ def optimize(module: Module, level: Level = DEFAULT) -> Module:
     """Inlines, folds and expands every word reachable from the entry.
 
     A word stays a call when it calls itself, when it is placed in a RAM
-    page, or when the level finds it too large to copy to each of several
-    call sites. One of the last kind that then cannot be given registers is
-    inlined after all.
+    page, when it is to be placed in one, or when the level finds it too
+    large to copy to each of several call sites. One of the last two kinds
+    that then cannot be given registers is inlined after all.
     """
     kept = _recursive(module) | set(module.banks)
-    called = _worth_calling(module, level.inline_limit) - kept
+    called = (_worth_calling(module, level.inline_limit) | set(module.floating)) - kept
     while True:
         functions = _optimized(module, kept | called)
         unplaced = {
@@ -91,6 +91,11 @@ def optimize(module: Module, level: Level = DEFAULT) -> Module:
                 functions=functions,
                 data=_data_used(functions.values(), module.data),
                 vectors=vectors_used(functions.values(), module.vectors),
+                floating=tuple(
+                    name
+                    for name in module.floating
+                    if name in functions and name in kept | called
+                ),
             )
         called -= unplaced
 

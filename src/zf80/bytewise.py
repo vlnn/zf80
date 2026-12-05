@@ -1,6 +1,7 @@
 """Which values are bytes, and which can be computed in A without a register pair."""
 
-from collections import Counter
+from collections import Counter, defaultdict
+from collections.abc import Iterator
 from dataclasses import dataclass
 
 from zf80.ir import (
@@ -104,40 +105,45 @@ def _low_only(function: Function, immediates: Immediates) -> frozenset[Value]:
     """Values whose high byte nobody reads: the largest set consistent with all uses."""
     params = {block.name: block.params for block in function.blocks}
     low = set(defined_values(function))
+    read_once_wide: dict[Value, list[Value]] = defaultdict(list)
+    read: list[Value] = []
+    for block in function.blocks:
+        for item in (*block.instructions, block.terminator):
+            for reader, value in _reads_in_full(item, params, immediates):
+                if reader in low:
+                    read_once_wide[reader].append(value)
+                else:
+                    read.append(value)
+    while read:
+        value = read.pop()
+        if value in low:
+            low.remove(value)
+            read += read_once_wide.pop(value, ())
+    return frozenset(low)
 
-    def read_in_full(item: Instruction | Terminator) -> tuple[Value, ...]:
-        match item:
-            case Load8(_, address) | Store8(_, address) | Load16(_, address):
-                return (address,)
-            case Store16() | Unary("shr1" | "copy"):
-                return operands(item)
-            case Binary("and", _, left, right) if _is_small(right, immediates):
-                return ()
-            case Binary(op, _, left, right) if op in COMPARISONS + CARRIES:
-                return (left, right)
-            case Binary(_, result, left, right):
-                return () if result in low else (left, right)
-            case Jump(target, arguments):
-                return tuple(
-                    argument
-                    for argument, param in zip(arguments, params[target])
-                    if param not in low
-                )
-            case BranchIfZero() | Return() | Call() | StoreSlot() | Push():
-                return operands(item)
-            case _:
-                return ()
 
-    while True:
-        wide = {
-            value
-            for block in function.blocks
-            for item in (*block.instructions, block.terminator)
-            for value in read_in_full(item)
-        }
-        if not low & wide:
-            return frozenset(low)
-        low -= wide
+def _reads_in_full(
+    item: Instruction | Terminator,
+    params: dict[str, tuple[Value, ...]],
+    immediates: Immediates,
+) -> Iterator[tuple[Value | None, Value]]:
+    """Each value the item reads both bytes of, paired with the value whose
+    own high byte has to matter for that to be so, or None if it always is."""
+    match item:
+        case Load8(_, address) | Store8(_, address) | Load16(_, address):
+            yield None, address
+        case Store16() | Unary("shr1" | "copy"):
+            yield from ((None, value) for value in operands(item))
+        case Binary("and", _, _, right) if _is_small(right, immediates):
+            return
+        case Binary(op, _, left, right) if op in COMPARISONS + CARRIES:
+            yield from ((None, left), (None, right))
+        case Binary(_, result, left, right):
+            yield from ((result, left), (result, right))
+        case Jump(target, arguments):
+            yield from zip(params[target], arguments)
+        case BranchIfZero() | Return() | Call() | StoreSlot() | Push():
+            yield from ((None, value) for value in operands(item))
 
 
 def _byte(

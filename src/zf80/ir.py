@@ -143,10 +143,16 @@ class Function:
 
 @dataclass(frozen=True)
 class Module:
+    """`banks` gives the RAM page of each word placed in one by hand,
+    `resident` the words that must not be moved, and `floating` the words
+    the compiler is to place in whichever pages have room."""
+
     functions: dict[str, Function]
     data: dict[str, bytes] = field(default_factory=dict)
     vectors: tuple[str, ...] = ()
     banks: dict[str, int] = field(default_factory=dict)
+    resident: frozenset[str] = frozenset()
+    floating: tuple[str, ...] = ()
 
 
 def operands(item: Instruction | Terminator) -> tuple[Value, ...]:
@@ -255,6 +261,9 @@ def with_operands(item, rename: Callable[[Value], Value]):
 
 
 def substituted(function: Function, mapping: dict[Value, Value]) -> Function:
+    if not mapping:
+        return function
+
     def resolve(value: Value) -> Value:
         while value in mapping:
             value = mapping[value]

@@ -200,19 +200,34 @@ class Address:
 
 ADDRESS_SIZE = 2
 WINDOW = 0xC000
+PAGE_SIZE = MEMORY_SIZE - WINDOW
+ADDRESS_BITS = 16
 Item = Instruction | Label | Space | Bytes | Address | Bank
 
 
 @dataclass(frozen=True)
 class Assembly:
-    """`timing` gives the T-states of the instruction at each address of the
-    image, and `banks` what goes into each RAM page from the window's start."""
+    """`timing` gives the T-states of the instruction at each location,
+    `banks` what goes into each RAM page from the window's start, `pages`
+    the page of each label that is in one, and `moved` the words the
+    compiler itself placed in pages."""
 
     org: int
     image: bytes
     symbols: dict[str, int]
     timing: dict[int, int] = field(default_factory=dict)
     banks: dict[int, bytes] = field(default_factory=dict)
+    pages: dict[str, int] = field(default_factory=dict)
+    moved: tuple[str, ...] = ()
+
+    def location(self, label: str) -> int:
+        return location(self.pages.get(label), self.symbols[label])
+
+
+def location(page: int | None, address: int) -> int:
+    """One number for where an instruction is: its address, with the RAM
+    page above the address bits when it is in one. Pages share addresses."""
+    return address if page is None else (page + 1) << ADDRESS_BITS | address
 
 
 def instruction(mnemonic: str, operand: int | str | None = None) -> Instruction:
@@ -235,12 +250,16 @@ def assemble(items: Iterable[Item], org: int) -> Assembly:
     for page, content in sections.items():
         _check_fits(content, WINDOW, MEMORY_SIZE, f"RAM page {page}")
     banks = {page: bytes(content) for page, content in sections.items() if content}
-    return Assembly(org, image, symbols, _timing(placed), banks)
+    return Assembly(org, image, symbols, _timing(placed), banks, _label_pages(placed))
+
+
+class ImageTooLarge(ValueError):
+    """What was assembled does not fit where it has to go."""
 
 
 def _check_fits(content: bytes, start: int, end: int, where: str) -> None:
     if start + len(content) > end:
-        raise ValueError(
+        raise ImageTooLarge(
             f"image of {len(content)} bytes at {start:#06x} does not fit in {where}"
         )
 
@@ -263,9 +282,17 @@ def _placed(items: tuple[Item, ...], org: int) -> Iterator[Placed]:
 
 def _timing(placed: tuple[Placed, ...]) -> dict[int, int]:
     return {
-        address: item.opcode.ticks
+        location(page, address): item.opcode.ticks
         for page, address, item in placed
-        if page is None and isinstance(item, Instruction)
+        if isinstance(item, Instruction)
+    }
+
+
+def _label_pages(placed: tuple[Placed, ...]) -> dict[str, int]:
+    return {
+        item.name: page
+        for page, _, item in placed
+        if page is not None and isinstance(item, Label)
     }
 
 
@@ -289,6 +316,10 @@ def _symbols(placed: tuple[Placed, ...]) -> dict[str, int]:
                 raise ValueError(f"label '{item.name}' is defined twice")
             symbols[item.name] = address
     return symbols
+
+
+def size_of(items: Iterable[Item]) -> int:
+    return sum(map(_size, items))
 
 
 def _size(item: Item) -> int:

@@ -310,14 +310,22 @@ What placing a word in a page means:
 - A call from the same page goes straight to the word. A call from anywhere
   else goes through an entry in resident memory that changes the page and
   changes it back: 245 T-states more on the 128K, 425 on the Scorpion, and
-  16 bytes of resident memory for each banked word.
+  16 bytes of resident memory for each word that is reached that way.
 - Data, the stack, vectors and the runtime routines are resident, so a
   banked word uses them like any other word, and `IS` can point a vector at
   a banked word.
-- `main` is always resident. So is every word that does not say `BANK`, so
-  today `RESIDENT` only states the intent; the compiler does not yet place
-  words by itself.
-- Everything resident has to end below #C000, and each page holds 16K.
+- `main` is always resident.
+- Everything resident has to end 256 bytes below #C000, which is the
+  stack's room, and each page holds 16K.
+
+A program that fits needs none of this, and nothing moves. When the
+resident part is too long, the compiler moves words to pages by itself,
+the least often called first, until it fits, and says which ones it
+moved. How often a word is called is estimated from the loops its calls
+sit in, or measured when the program is built with `--tune`. `RESIDENT`
+after a definition keeps that word out of this: it never moves. Neither
+do `main`, words placed with `BANK`, small words, or words that pass more
+than three values. If the program still does not fit, that is an error.
 
 ## What `main` returns
 
@@ -379,6 +387,6 @@ These are in the design and are not accepted today:
 - Byte tags in signatures, such as `( len:b -- )`.
 - `CODE` words and dispatch tables.
 - `MODULE`, `INCLUDE`, and the `INLINE` attribute.
-- Data in RAM pages, and placing words in pages automatically.
+- Data in RAM pages.
 - Text output.
 - Expressions outside definitions, other than a literal before `CONSTANT`.
