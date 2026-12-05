@@ -42,13 +42,20 @@ QUOTIENT_AND_REMAINDER = ("udiv", "umod")
 class Routine:
     """`returns` names the operation each result is, in the order returned.
     A routine that `acts` does something besides working out its results,
-    so a call to it is never dropped, repeated or worked out when compiling."""
+    so a call to it is never dropped, repeated or worked out when compiling.
+    A `short` one is a few instructions that can stand where it is called."""
 
     name: str
     returns: tuple[str, ...]
     limits: tuple[int, int]
     items: tuple[Item, ...]
     acts: bool = False
+    short: bool = False
+
+    @property
+    def body(self) -> tuple[Item, ...]:
+        """The routine without its label and its return."""
+        return self.items[1:-1]
 
     def accepts(self, largest: tuple[int, int]) -> bool:
         return all(value <= limit for value, limit in zip(largest, self.limits))
@@ -60,9 +67,10 @@ def _routine(
     limits: tuple[int, int],
     body: Iterable[Item],
     acts: bool = False,
+    short: bool = False,
 ) -> Routine:
     items = (Label(word_label(name)), *body, instruction("RET"))
-    return Routine(name, returns, limits, items, acts)
+    return Routine(name, returns, limits, items, acts, short)
 
 
 def _port_out() -> Iterator[Item]:
@@ -229,8 +237,8 @@ def _table(spelled_out: bool) -> dict[str, Routine]:
             for name, limits, bits, may_overflow in BYTE_DIVISIONS
         ),
         _routine(DIVIDE, QUOTIENT_AND_REMAINDER, (CELL_MAX, CELL_MAX), _divide(DIVIDE)),
-        _routine(PORT_OUT, (), (CELL_MAX, CELL_MAX), _port_out(), acts=True),
-        _routine(PORT_IN, (PORT_ANSWER,), (CELL_MAX, CELL_MAX), _port_in(), acts=True),
+        _routine(PORT_OUT, (), (CELL_MAX, CELL_MAX), _port_out(), acts=True, short=True),
+        _routine(PORT_IN, (PORT_ANSWER,), (CELL_MAX, CELL_MAX), _port_in(), acts=True, short=True),
     ]
     return {routine.name: routine for routine in routines}
 

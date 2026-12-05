@@ -56,7 +56,7 @@ from zf80.errors import CompileError
 from zf80.placement import placed
 from zf80.regalloc import ABI_REGISTERS
 from zf80.regcode import register_code
-from zf80.runtime import COMPACT, ROUTINES, Routine, is_routine
+from zf80.runtime import COMPACT, ROUTINES, Routine
 
 SLOT_SIZE = 2
 JUMP = OPCODES["JP nn"].encoding
@@ -109,7 +109,9 @@ def generate(
         *startup,
         *_assumed(module),
         *resident,
-        *_routines_called(module, COMPACT if level.compact_routines else ROUTINES),
+        *_routines_called(
+            [*resident, *in_pages], COMPACT if level.compact_routines else ROUTINES
+        ),
         *_vectors(module),
         *_far_entries(entered, machine),
         *slots,
@@ -240,16 +242,13 @@ def _vectors(module: Module) -> Iterator[Item]:
         yield instruction("RET")
 
 
-def _routines_called(module: Module, routines: dict[str, Routine]) -> Iterator[Item]:
-    called = {
-        item.callee
-        for function in module.functions.values()
-        for block in function.blocks
-        for item in block.instructions
-        if isinstance(item, Call) and is_routine(item.callee)
-    }
-    for name in sorted(called):
-        yield from routines[name].items
+def _routines_called(code: Iterable[Item], routines: dict[str, Routine]) -> Iterator[Item]:
+    """The routines some instruction of `code` refers to. One that is
+    written in place everywhere is referred to by none."""
+    used = {item.operand for item in code if isinstance(item, Instruction)}
+    for name in sorted(routines):
+        if word_label(name) in used:
+            yield from routines[name].items
 
 
 def _data(module: Module) -> Iterator[Item]:

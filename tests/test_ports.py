@@ -153,3 +153,36 @@ def test_port_write_records_are_what_the_harness_reports():
     assert run_image(assembly.image, assembly.org).port_writes == (PortWrite(BORDER, 5),), (
         "the harness should report the write with its port and value"
     )
+
+
+TWO_WRITES = ": main 1 $fe p! 2 $fe p! ;"
+ROUTINE = "word:runtime port out"
+
+
+@pytest.mark.parametrize(
+    ("level", "has_routine"),
+    [
+        pytest.param("s", True, id="small-calls-the-routine"),
+        pytest.param("2", False, id="default-writes-it-in-place"),
+        pytest.param("3", False, id="fast-writes-it-in-place"),
+    ],
+)
+def test_port_access_is_written_in_place_except_at_the_small_level(level, has_routine):
+    assembly = compile_source(TWO_WRITES, level=LEVELS[level])
+
+    assert (ROUTINE in assembly.symbols) == has_routine, (
+        "the few instructions of a port write should stand where the write "
+        "is made, saving the call and return, unless size is what counts"
+    )
+
+
+def test_port_write_in_place_saves_the_call_and_the_return():
+    ticks = {}
+    for level in ("s", "2"):
+        assembly = compile_source(TWO_WRITES, level=LEVELS[level])
+        first, second = run_image(assembly.image, assembly.org).port_writes
+        ticks[level] = second.tick - first.tick
+
+    assert ticks["s"] - ticks["2"] == 17 + 10, (
+        "between two writes, the code in place should be a CALL and a RET shorter"
+    )
