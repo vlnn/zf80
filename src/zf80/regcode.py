@@ -23,18 +23,25 @@ from zf80.ir import (
     Terminator,
     Unary,
     Value,
+    defined_values,
     operands,
+    results,
 )
 from zf80.labels import block_label, result_slot, word_label
-from zf80.regalloc import ABI_REGISTERS, ACCUMULATOR, Allocation
+from zf80.liveness import backwards, live_out
+from zf80.regalloc import ABI_REGISTERS, ACCUMULATOR, OVERLAPS, Allocation
 
 HIGH = {"HL": "H", "DE": "D", "BC": "B"}
 SINGLES = ("B", "C", "D", "E", "H", "L")
 LOW = {"HL": "L", "DE": "E", "BC": "C"} | {single: single for single in SINGLES}
 PAIR_OF = {"H": "HL", "L": "HL", "D": "DE", "E": "DE", "B": "BC", "C": "BC"}
 STEP = {"add": "INC", "sub": "DEC"}
+OPPOSITE = {"add": "sub", "sub": "add"}
+SWAPS_WITH_ACCUMULATOR = "DE"
+AFTER_EXCHANGE = {"HL": "DE", "DE": "HL", "BC": "BC"}
 BITWISE = {"and": "AND", "or": "OR", "xor": "XOR"}
 BYTE_MASK = 0xFF
+COPIED_TEST_LIMIT = 4
 SIGN_BIT = 0x80
 WIDE_OPERATIONS = {
     "add": ((LOW, 0, "ADD A,"), (HIGH, 8, "ADC A,")),
@@ -132,6 +139,15 @@ def _only_tests(block: Block) -> bool:
     return not block.instructions and isinstance(block.terminator, BranchIfZero)
 
 
+def _tests_shortly(block: Block) -> bool:
+    """True for a block cheap enough to repeat wherever something jumps to it,
+    which turns a loop tested at the top into one tested at the bottom."""
+    return (
+        isinstance(block.terminator, BranchIfZero)
+        and len(block.instructions) <= COPIED_TEST_LIMIT
+    )
+
+
 class _RegisterCode:
     def __init__(self, allocation: Allocation) -> None:
         self._allocation = allocation
@@ -143,6 +159,7 @@ class _RegisterCode:
         self._sign_is_exact = False
         self._name = allocation.function.name
         self._blocks = {block.name: block for block in allocation.function.blocks}
+        self._accumulator_kept = self._results_beside_a_live_accumulator()
         self._layout = [b for b in allocation.function.blocks if self._is_entered(b)]
 
     def items(self) -> Iterator[Item]:
@@ -155,16 +172,19 @@ class _RegisterCode:
         )
         for block, following in zip(self._layout, [*self._layout[1:], None]):
             yield Label(self._label(block.name))
-            self._flags_from = _last_flag_setter(block)
-            self._last = block.instructions[-1] if block.instructions else None
-            for item in block.instructions:
-                yield from self._instruction(item)
-            yield from self._terminator(
-                block.terminator, following.name if following else None
-            )
+            yield from self._body(block, following.name if following else None)
+
+    def _body(self, block: Block, following: str | None) -> Iterator[Item]:
+        self._flags_from = _last_flag_setter(block)
+        self._last = block.instructions[-1] if block.instructions else None
+        self._zero_high = set()
+        for item in block.instructions:
+            yield from self._instruction(item)
+        yield from self._terminator(block.terminator, following)
 
     def _is_entered(self, block: Block) -> bool:
-        """A block that only tests is copied into its jumps, so it may be unreachable."""
+        """A short block ending in a test is copied into its jumps, so it may be
+        unreachable."""
         function = self._allocation.function
         branch_targets = {
             target
@@ -174,7 +194,7 @@ class _RegisterCode:
         }
         return (
             block is function.blocks[0]
-            or not _only_tests(block)
+            or not _tests_shortly(block)
             or block.name in branch_targets
         )
 
@@ -341,10 +361,28 @@ class _RegisterCode:
     def _wide_with_constant(self, binary: Binary) -> Iterator[Item]:
         """Adds or subtracts a constant a byte at a time, tying up no other pair."""
         to = self._register(binary.result)
+        amount = self._allocation.immediates[binary.right]
+        if amount & BYTE_MASK == 0 and self._register(binary.left) in HIGH:
+            yield from self._whole_pages(binary, amount >> 8)
+            return
         for half, shift, operation in WIDE_OPERATIONS[binary.op]:
             yield self._half_to_a(binary.left, half, shift)
             yield self._half_applied(operation, binary.right, half, shift)
             yield instruction(f"LD {half[to]},A")
+
+    def _whole_pages(self, binary: Binary, pages: int) -> Iterator[Item]:
+        """A multiple of 256 changes the high byte alone."""
+        to, source = self._register(binary.result), self._register(binary.left)
+        if to != source:
+            yield instruction(f"LD {LOW[to]},{LOW[source]}")
+        single_steps = {1: STEP[binary.op], BYTE_MASK: STEP[OPPOSITE[binary.op]]}
+        if to == source and pages in single_steps:
+            yield instruction(f"{single_steps[pages]} {HIGH[to]}")
+        else:
+            _, _, operation = WIDE_OPERATIONS[binary.op][0]
+            yield instruction(f"LD A,{HIGH[source]}")
+            yield instruction(f"{operation}n", pages)
+            yield instruction(f"LD {HIGH[to]},A")
 
     def _half_to_a(self, value: Value, half: dict[str, str], shift: int) -> Item:
         """Loads one byte of a value; a value in a single register has no high byte."""
@@ -559,24 +597,59 @@ class _RegisterCode:
         ) == self._register(binary.left)
 
     def _add(self, binary: Binary) -> Iterator[Item]:
+        to = self._register(binary.result)
         left, right = self._register(binary.left), self._register(binary.right)
-        if left == ACCUMULATOR:
-            addend = right
-        elif right == ACCUMULATOR:
-            addend = left
-        else:
+        through_accumulator = to == ACCUMULATOR or (
+            ACCUMULATOR in (left, right) and binary.result not in self._accumulator_kept
+        )
+        if through_accumulator and ACCUMULATOR in (left, right):
+            yield instruction(f"ADD HL,{right if left == ACCUMULATOR else left}")
+            yield from self._from_accumulator(binary.result)
+        elif through_accumulator:
             yield from _copy(ACCUMULATOR, left)
-            addend = right
-        yield instruction(f"ADD HL,{addend}")
-        yield from self._from_accumulator(binary.result)
+            yield instruction(f"ADD HL,{right}")
+        elif to == SWAPS_WITH_ACCUMULATOR and to in (left, right):
+            other = right if left == to else left
+            yield instruction("EX DE,HL")
+            yield instruction(f"ADD HL,{AFTER_EXCHANGE[other]}")
+            yield instruction("EX DE,HL")
+        else:
+            yield from self._byte_by_byte(binary)
 
     def _subtract(self, binary: Binary) -> Iterator[Item]:
-        left = self._register(binary.left)
-        if left != ACCUMULATOR:
-            yield from _copy(ACCUMULATOR, left)
-        yield instruction("OR A")
-        yield instruction(f"SBC HL,{self._register(binary.right)}")
-        yield from self._from_accumulator(binary.result)
+        to, left = self._register(binary.result), self._register(binary.left)
+        if to == left == ACCUMULATOR:
+            yield instruction("OR A")
+            yield instruction(f"SBC HL,{self._register(binary.right)}")
+        else:
+            yield from self._byte_by_byte(binary)
+
+    def _byte_by_byte(self, binary: Binary) -> Iterator[Item]:
+        """Works between any three pairs and leaves every other register alone."""
+        to = self._register(binary.result)
+        left, right = self._register(binary.left), self._register(binary.right)
+        for half, _, operation in WIDE_OPERATIONS[binary.op]:
+            yield instruction(f"LD A,{half[left]}")
+            yield instruction(f"{operation}{half[right]}")
+            yield instruction(f"LD {half[to]},A")
+
+    def _results_beside_a_live_accumulator(self) -> frozenset[Value]:
+        """Results of instructions after which HL still holds another value."""
+        function = self._allocation.function
+        registers = self._allocation.registers
+        unregistered = {v for v in defined_values(function) if v not in registers}
+        after_block = live_out(function, unregistered)
+        return frozenset(
+            result
+            for block in function.blocks
+            for item, live_after in backwards(block, after_block[block.name], unregistered)
+            if not isinstance(item, Terminator)
+            for result in results(item)
+            if any(
+                registers.get(other) in OVERLAPS[ACCUMULATOR]
+                for other in live_after - {result}
+            )
+        )
 
     def _from_accumulator(self, result: Value) -> Iterator[Item]:
         register = self._register(result)
@@ -640,8 +713,11 @@ class _RegisterCode:
                 for param, argument in zip(block.params, arguments, strict=True)
             ]
         )
-        if not _only_tests(block):
+        if not _tests_shortly(block):
             yield from self._goto(target, following)
+            return
+        if not _only_tests(block):
+            yield from self._body(block, following)
             return
         branch = block.terminator
         tested = dict(zip(block.params, arguments)).get(branch.value)

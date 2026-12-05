@@ -1,5 +1,6 @@
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field, replace
+from itertools import count
 
 
 @dataclass(frozen=True)
@@ -181,6 +182,10 @@ def defined_values(function: Function) -> Iterator[Value]:
         yield from block.params
         for instruction in block.instructions:
             yield from results(instruction)
+
+
+def fresh_ids(function: Function) -> Iterator[int]:
+    return count(max((value.id for value in defined_values(function)), default=-1) + 1)
 
 
 def reverse_postorder(function: Function) -> list[Block]:

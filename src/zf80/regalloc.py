@@ -49,6 +49,7 @@ from zf80.bytewise import (
     steps_in_place,
 )
 from zf80.labels import spill_slot
+from zf80.loops import loop_depths
 from zf80.liveness import backwards, live_before_instructions, live_out
 
 REGISTERS = ("HL", "DE", "BC")
@@ -218,7 +219,7 @@ def _spill_candidate(
 
 def _access_costs(function: Function) -> Counter[Value]:
     """How often each value is read or written, weighting each loop level by 8."""
-    depths = _loop_depths(function)
+    depths = loop_depths(function)
     cost: Counter[Value] = Counter()
     for block in function.blocks:
         weight = LOOP_WEIGHT ** depths[block.name]
@@ -231,24 +232,6 @@ def _access_costs(function: Function) -> Counter[Value]:
                 for value in results(item):
                     cost[value] += weight
     return cost
-
-
-def _loop_depths(function: Function) -> dict[str, int]:
-    """Counts the loops around each block, taking a loop to span from its
-    header to the last block that jumps back to it."""
-    position = {block.name: index for index, block in enumerate(function.blocks)}
-    last_jump_back: dict[int, int] = {}
-    for index, block in enumerate(function.blocks):
-        for target in successors(block.terminator):
-            header = position[target]
-            if header <= index:
-                last_jump_back[header] = max(last_jump_back.get(header, index), index)
-    return {
-        block.name: sum(
-            header <= index <= end for header, end in last_jump_back.items()
-        )
-        for index, block in enumerate(function.blocks)
-    }
 
 
 class _Spill:
@@ -462,7 +445,7 @@ def _widened_for_cold_reads(
     Returns None when there is nothing to widen.
     """
     uses = _ByteUses(immediates, facts, counters)
-    depths = _loop_depths(function)
+    depths = loop_depths(function)
     hottest: Counter[Value] = Counter()
     for block in function.blocks:
         touched = set(block.params)
@@ -740,15 +723,19 @@ def _constant_on_the_right(binary: Binary, immediates: dict[Value, int]) -> Bina
 def _steps_sunk(
     instructions: list[Instruction], immediates: dict[Value, int]
 ) -> list[Instruction]:
-    """Moves each in-place step below the other uses of its source.
+    """Moves each in-place step below the other uses of its source, and no further.
 
     A step can reuse its source's register only once the source is dead.
     """
     ordered = list(instructions)
     for instruction in instructions:
         if isinstance(instruction, Binary) and steps_in_place(instruction, immediates):
-            ordered.remove(instruction)
-            ordered.insert(_first_use(ordered, instruction.result), instruction)
+            position = ordered.index(instruction)
+            if _last_use(ordered, instruction.left, instruction) > position:
+                ordered.remove(instruction)
+                source_dead = _last_use(ordered, instruction.left, instruction) + 1
+                needed = _first_use(ordered, instruction.result)
+                ordered.insert(min(source_dead, needed), instruction)
     return ordered
 
 
@@ -757,6 +744,19 @@ def _first_use(instructions: list[Instruction], value: Value) -> int:
         if value in operands(instruction):
             return index
     return len(instructions)
+
+
+def _last_use(
+    instructions: list[Instruction], value: Value, apart_from: Instruction
+) -> int:
+    return max(
+        (
+            index
+            for index, instruction in enumerate(instructions)
+            if instruction is not apart_from and value in operands(instruction)
+        ),
+        default=-1,
+    )
 
 
 class _Constraints:
@@ -849,10 +849,6 @@ class _Constraints:
             self._prefer_same(binary.result, binary.left)
             self._prefer_same(binary.result, binary.right)
             return
-        for survivor in live_after - {binary.result}:
-            self.forbidden[survivor].update(OVERLAPS[ACCUMULATOR])
-        if binary.op == "sub":
-            self.forbidden[binary.right].update(OVERLAPS[ACCUMULATOR])
         self.preferred[binary.result].append(ACCUMULATOR)
         if binary.left not in live_after:
             self.preferred[binary.left].append(ACCUMULATOR)

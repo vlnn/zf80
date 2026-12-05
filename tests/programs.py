@@ -1,5 +1,7 @@
 import pytest
 
+SUM_OF_LOW_BYTES = sum((1000 - i) & 255 for i in range(300))
+
 PROGRAMS = [
     pytest.param(": main ;", (), id="empty"),
     pytest.param(": main 7 ;", (7,), id="literal"),
@@ -382,5 +384,48 @@ PROGRAMS = [
         ": main 1 2 3 buf 4 walk drop rot next ;",
         (2, 3, 1),
         id="walk-with-more-values-than-registers",
+    ),
+    pytest.param(
+        "create buf 8 allot "
+        ": main buf 8 walk 3 swap c! next 0 8 times buf i + c@ + next ;",
+        (24,),
+        id="bytes-read-at-base-plus-index",
+    ),
+    pytest.param(
+        "create buf 8 allot "
+        ": main 8 times i buf i + c! next buf 7 + c@ buf c@ + ;",
+        (7,),
+        id="bytes-written-at-base-plus-index",
+    ),
+    pytest.param(
+        ": main 0 10 times 100 i - + next ;",
+        (955,),
+        id="index-subtracted-from-a-constant",
+    ),
+    pytest.param(
+        ": main 0 300 times 1000 i - 255 and + next ;",
+        (SUM_OF_LOW_BYTES,),
+        id="index-subtracted-in-a-long-loop",
+    ),
+    pytest.param(
+        ": main 0 3 begin dup 40 < while swap 1+ swap 7 + repeat drop ;",
+        (6,),
+        id="while-loop-stepping-by-seven",
+    ),
+    pytest.param(
+        "create a 600 allot create b 600 allot "
+        ": main 7 a 300 + c! 9 b 300 + c! "
+        "0 44 3 times dup a + c@ over b + c@ + rot + swap 256 + next drop ;",
+        (16,),
+        id="two-arrays-read-at-one-stepping-offset",
+    ),
+    pytest.param(
+        "create f 64 allot "
+        ": main f 64 walk 1 swap c! next "
+        "0 62 times 63 i - dup f + c@ if swap 1+ swap "
+        "dup dup + begin dup 64 < while 0 over f + c! over + repeat drop "
+        "then drop next ;",
+        (18,),
+        id="small-sieve",
     ),
 ]

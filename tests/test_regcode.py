@@ -136,6 +136,9 @@ def test_running_total_keeps_its_total_in_hl_and_steps_its_counter_in_place():
         pytest.param("1+", 156, 256, 20, id="count-of-256-wraps-in-a-byte"),
         pytest.param("i 1+ +", 300, 500, 35, id="running-total-word-counter"),
         pytest.param("1+", 300, 500, 30, id="count-up-word-counter"),
+        pytest.param("256 +", 100, 200, 18, id="a-page-forward-steps-the-high-byte"),
+        pytest.param("256 -", 100, 200, 18, id="a-page-back-steps-the-high-byte"),
+        pytest.param("512 +", 100, 200, 29, id="whole-pages-touch-only-the-high-byte"),
     ],
 )
 def test_loop_iterations_cost_what_the_selected_instructions_cost(

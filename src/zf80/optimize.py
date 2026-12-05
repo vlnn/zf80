@@ -1,13 +1,11 @@
 from collections import Counter
 from collections.abc import Callable, Iterable, Iterator
 from dataclasses import replace
-from itertools import count
 
 from zf80.ir import (
-    defined_values,
+    fresh_ids,
     operands,
     results,
-    reverse_postorder,
     substituted,
     with_operands,
     with_results,
@@ -30,6 +28,7 @@ from zf80.ir import (
     Value,
 )
 from zf80.labels import data_label
+from zf80.loops import loop_order
 from zf80.lower import ENTRY
 
 CELL_MODULUS = 0x10000
@@ -60,7 +59,7 @@ def optimize(module: Module) -> Module:
     while pending:
         name = pending.pop()
         if name not in functions:
-            functions[name] = _to_fixed_point(inliner.inlined(name))
+            functions[name] = tidied(inliner.inlined(name))
             pending += _callees(functions[name])
     return Module(functions, _data_used(functions.values(), module.data))
 
@@ -105,10 +104,6 @@ def _data_used(
     return {name: content for name, content in data.items() if data_label(name) in labels}
 
 
-def _fresh_ids(function: Function) -> Iterator[int]:
-    return count(max((value.id for value in defined_values(function)), default=-1) + 1)
-
-
 class _Inliner:
     def __init__(self, module: Module, recursive: frozenset[str]) -> None:
         self._module = module
@@ -148,7 +143,7 @@ def _inlined(function: Function, site: CallSite, callee: Function) -> Function:
     after = Block(
         after_call, call.results, block.instructions[index + 1 :], block.terminator
     )
-    body = _copied_blocks(callee, call, prefix, after_call, _fresh_ids(function))
+    body = _copied_blocks(callee, call, prefix, after_call, fresh_ids(function))
     blocks = (
         *function.blocks[:block_index],
         before,
@@ -192,7 +187,7 @@ def _copied_blocks(
     ]
 
 
-def _to_fixed_point(function: Function) -> Function:
+def tidied(function: Function) -> Function:
     while True:
         improved = _without_dead_code(_with_merged_blocks(_simplified(function)))
         if improved == function:
@@ -209,12 +204,12 @@ class _Simplifier:
 
     def __init__(self, function: Function) -> None:
         self._function = function
-        self._ids = _fresh_ids(function)
+        self._ids = fresh_ids(function)
         self._affine: dict[Value, Affine] = {}
         self._alias: dict[Value, Value] = {}
 
     def run(self) -> Function:
-        blocks = tuple(self._block(b) for b in reverse_postorder(self._function))
+        blocks = tuple(self._block(b) for b in loop_order(self._function))
         return replace(self._function, blocks=blocks)
 
     def _block(self, block: Block) -> Block:
@@ -323,22 +318,60 @@ def _merged(
 
 
 def _without_dead_code(function: Function) -> Function:
-    used = {
-        value
+    """Drops what nothing observes, block parameters that only feed themselves included."""
+    live = _live_values(function)
+    entry = function.blocks[0].name
+    kept = {
+        block.name: [
+            index
+            for index, param in enumerate(block.params)
+            if param in live or block.name == entry
+        ]
         for block in function.blocks
-        for item in (*block.instructions, block.terminator)
-        for value in operands(item)
     }
+
+    def terminator(original: Terminator) -> Terminator:
+        if isinstance(original, Jump):
+            arguments = tuple(original.arguments[i] for i in kept[original.target])
+            return replace(original, arguments=arguments)
+        return original
+
     blocks = tuple(
         replace(
             block,
+            params=tuple(block.params[i] for i in kept[block.name]),
             instructions=tuple(
                 i
                 for i in block.instructions
-                if isinstance(i, HasEffects) or used.intersection(results(i))
+                if isinstance(i, HasEffects) or live.intersection(results(i))
             ),
+            terminator=terminator(block.terminator),
         )
         for block in function.blocks
     )
-    pruned = replace(function, blocks=blocks)
-    return function if pruned == function else _without_dead_code(pruned)
+    return replace(function, blocks=blocks)
+
+
+def _live_values(function: Function) -> set[Value]:
+    feeds: dict[Value, list[Value]] = {}
+    pending: list[Value] = []
+    params = {block.name: block.params for block in function.blocks}
+    for block in function.blocks:
+        for instruction in block.instructions:
+            if isinstance(instruction, HasEffects):
+                pending += operands(instruction)
+            for result in results(instruction):
+                feeds.setdefault(result, []).extend(operands(instruction))
+        match block.terminator:
+            case Jump(target, arguments):
+                for param, argument in zip(params[target], arguments, strict=True):
+                    feeds.setdefault(param, []).append(argument)
+            case other:
+                pending += operands(other)
+    live: set[Value] = set()
+    while pending:
+        value = pending.pop()
+        if value not in live:
+            live.add(value)
+            pending += feeds.get(value, [])
+    return live
