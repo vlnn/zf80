@@ -23,6 +23,8 @@ def word_named_by(label: object) -> str | None:
     return None
 
 
+INTERRUPT_HANDLER = "interrupt handler"
+FRAME_COUNTER = "frame counter"
 PAGE_IN = "page in"
 PAGE_NOW = "page now"
 FAR_PREFIX = "far:"

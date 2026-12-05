@@ -18,7 +18,7 @@ from zf80.ir import (
 from runtime_models import EXPECTED as ROUTINES
 
 from zf80.addresses import Offset
-from zf80.runtime import PORT_IN, PORT_OUT
+from zf80.runtime import FRAMES, PORT_IN, PORT_OUT, SYNC
 from zf80.labels import data_label, vector_label, word_named_by
 
 CELL_MASK = 0xFFFF
@@ -61,6 +61,7 @@ class _Machine:
         self.module = module
         self.port_input = port_input
         self.port_writes: list[tuple[int, int]] = []
+        self.frames = 0
         self.memory: dict[int, int] = {}
         self.addresses: dict[str, int] = {}
         self.targets: dict[str, str] = {}
@@ -141,6 +142,10 @@ def _execute(machine: _Machine, block: Block, environment: Environment) -> None:
                 machine.port_writes.append((environment[port], environment[value] & 0xFF))
             case Call(callee, (result,), (port,)) if callee == PORT_IN:
                 environment[result] = machine.port_input(environment[port]) & 0xFF
+            case Call(callee, (), ()) if callee == SYNC:
+                machine.frames = (machine.frames + 1) & CELL_MASK
+            case Call(callee, (result,), ()) if callee == FRAMES:
+                environment[result] = machine.frames
             case Call(callee, results, passed) if callee in ROUTINES:
                 values = ROUTINES[callee](*(environment[a] for a in passed))
                 environment.update(zip(results, values))

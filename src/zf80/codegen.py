@@ -37,6 +37,8 @@ from zf80.ir import (
 )
 from zf80.labels import (
     ENTRY_LABEL,
+    FRAME_COUNTER,
+    INTERRUPT_HANDLER,
     PAGE_IN,
     PAGE_NOW,
     UNSET_VECTOR,
@@ -56,11 +58,13 @@ from zf80.errors import CompileError
 from zf80.placement import placed
 from zf80.regalloc import ABI_REGISTERS
 from zf80.regcode import register_code
-from zf80.runtime import COMPACT, ROUTINES, Routine
+from zf80.runtime import COMPACT, NEED_THE_FRAME_INTERRUPT, ROUTINES, Routine
 
 SLOT_SIZE = 2
 JUMP = OPCODES["JP nn"].encoding
 CALL = "CALL nn"
+FILLING_THE_TABLE = "interrupt table fill"
+BYTE_MASK = 0xFF
 
 CARRY_FLAG_AS_A_CELL = (
     "SBC A,A",
@@ -94,7 +98,9 @@ def generate(
         slots += own_slots
     homes = _homes(module, codes, machine)
     seen = {**module.windows, **homes}
-    startup = _switching_pages(_startup(module.functions[ENTRY]), None, seen)
+    in_frames = _needs_the_frame_interrupt(module)
+    installing = _frame_interrupt_installed(machine) if in_frames else ()
+    startup = _switching_pages(_startup(module.functions[ENTRY], installing), None, seen)
     resident: list[Item] = []
     paged: dict[int, list[Item]] = {}
     for name, code in codes.items():
@@ -113,6 +119,7 @@ def generate(
             [*resident, *in_pages], COMPACT if level.compact_routines else ROUTINES
         ),
         *_vectors(module),
+        *(_frame_interrupt() if in_frames else ()),
         *_far_entries(entered, machine),
         *slots,
         *_data(module),
@@ -263,8 +270,60 @@ def _datum(name: str, content: bytes) -> Iterator[Item]:
     yield Bytes(content)
 
 
-def _startup(main: Function) -> Iterator[Item]:
+def _needs_the_frame_interrupt(module: Module) -> bool:
+    return any(
+        isinstance(item, Call) and item.callee in NEED_THE_FRAME_INTERRUPT
+        for function in module.functions.values()
+        for block in function.blocks
+        for item in block.instructions
+    )
+
+
+def _frame_interrupt_installed(machine: Machine) -> Iterator[Item]:
+    """Sets up interrupt mode 2 with the handler below. The hardware puts
+    any byte on the bus at an interrupt, so all 257 entries of the vector
+    table hold the same byte, and the jump to the handler stands at the
+    address made of that byte twice. Table and jump lie outside the image,
+    below the stack, and are written here."""
+    table, jump = machine.interrupt_table, machine.interrupt_jump
+    byte = jump & BYTE_MASK
+    yield instruction("DI")
+    yield instruction("LD HL,nn", table)
+    yield instruction("LD B,n", 0)
+    yield Label(FILLING_THE_TABLE)
+    yield instruction("LD (HL),n", byte)
+    yield instruction("INC HL")
+    yield instruction("DEC B")
+    yield instruction("JP NZ,nn", FILLING_THE_TABLE)
+    yield instruction("LD (HL),n", byte)
+    yield instruction("LD A,n", JUMP[0])
+    yield instruction("LD (nn),A", jump)
+    yield instruction("LD HL,nn", INTERRUPT_HANDLER)
+    yield instruction("LD (nn),HL", jump + len(JUMP))
+    yield instruction("LD A,n", table >> 8)
+    yield instruction("LD I,A")
+    yield instruction("IM 2")
+    yield instruction("EI")
+
+
+def _frame_interrupt() -> Iterator[Item]:
+    """The handler counts the frame and touches nothing else: INC HL leaves
+    the flags alone."""
+    yield Label(INTERRUPT_HANDLER)
+    yield instruction("PUSH HL")
+    yield instruction("LD HL,(nn)", FRAME_COUNTER)
+    yield instruction("INC HL")
+    yield instruction("LD (nn),HL", FRAME_COUNTER)
+    yield instruction("POP HL")
+    yield instruction("EI")
+    yield instruction("RET")
+    yield Label(FRAME_COUNTER)
+    yield Bytes(bytes(SLOT_SIZE))
+
+
+def _startup(main: Function, installing: Iterable[Item] = ()) -> Iterator[Item]:
     yield Label(ENTRY_LABEL)
+    yield from installing
     yield instruction("CALL nn", word_label(main.name))
     if main.result_count:
         yield instruction("LD HL,(nn)", result_slot(main.name, main.result_count - 1))

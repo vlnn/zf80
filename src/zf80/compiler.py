@@ -5,9 +5,15 @@ from dataclasses import dataclass, replace
 from zf80.banking import STACK_ROOM, PagesFull, coldest_first, fitted
 from zf80.codegen import generate
 from zf80.harness import executed
-from zf80.instructions import WINDOW, Assembly, LayoutAssumptionBroken, assemble
+from zf80.instructions import (
+    MEMORY_SIZE,
+    WINDOW,
+    Assembly,
+    LayoutAssumptionBroken,
+    assemble,
+)
 from zf80.ir import Jump, Module
-from zf80.labels import block_label, word_label
+from zf80.labels import INTERRUPT_HANDLER, block_label, word_label
 from zf80.levels import DEFAULT, Level
 from zf80.lower import lower
 from zf80.machines import SPECTRUM_48K, Machine
@@ -105,14 +111,36 @@ def _builder(
 def _fitting(
     lowered: Module, build: _Builder, machine: Machine, measured: Mapping[str, int] | None
 ) -> _Built:
-    if not machine.is_paged:
-        return build(())
-    return fitted(coldest_first(lowered, measured), build, _leaves_the_window)
+    def fits(built: _Built) -> bool:
+        return _resident_end(built.assembly) <= _resident_limit(built.assembly, machine)
+
+    if machine.is_paged:
+        return fitted(coldest_first(lowered, measured), build, fits)
+    whole = build(())
+    if not fits(whole):
+        raise ValueError(
+            f"the program ends at {_resident_end(whole.assembly):#06x}, past the "
+            f"interrupt jump at {machine.interrupt_jump:#06x} that SYNC and FRAMES need"
+        )
+    return whole
+
+
+def _resident_end(assembly: Assembly) -> int:
+    return assembly.org + len(assembly.image)
+
+
+def _resident_limit(assembly: Assembly, machine: Machine) -> int:
+    """Where what is always in memory has to end: below the stack's room
+    on a paged machine, and below the interrupt jump in a program that
+    has the frame interrupt set up."""
+    below_the_stack = WINDOW - STACK_ROOM if machine.is_paged else MEMORY_SIZE
+    if INTERRUPT_HANDLER in assembly.symbols:
+        return min(below_the_stack, machine.interrupt_jump)
+    return below_the_stack
 
 
 def _leaves_the_window(built: _Built) -> bool:
-    assembly = built.assembly
-    return assembly.org + len(assembly.image) <= WINDOW - STACK_ROOM
+    return _resident_end(built.assembly) <= WINDOW - STACK_ROOM
 
 
 def _calls_of_movable_words(lowered: Module, build: _Builder, machine: Machine) -> dict[str, int]:
