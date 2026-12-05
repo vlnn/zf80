@@ -37,7 +37,11 @@ from zf80.ir import (
     with_results,
 )
 from zf80.bytewise import (
+    BYTE,
+    CELL_LOGIC,
+    COMPARE,
     COMPARISONS,
+    STEP,
     THROUGH_HL,
     ByteFacts,
     byte_facts,
@@ -53,6 +57,12 @@ ACCUMULATOR = "HL"
 ABI_REGISTERS = ("HL", "DE", "BC")
 COMMUTATIVE = ("add", "and", "or", "xor", "eq")
 OTHER_PAIRS = ("DE", "BC")
+SINGLES = ("C", "B", "E", "D", "L", "H")
+PAIR_OF = {"H": "HL", "L": "HL", "D": "DE", "E": "DE", "B": "BC", "C": "BC"}
+LOW_OF = {"HL": "L", "DE": "E", "BC": "C"}
+OVERLAPS = {pair: {pair, *(s for s in SINGLES if PAIR_OF[s] == pair)} for pair in REGISTERS} | {
+    single: {single, PAIR_OF[single]} for single in SINGLES
+}
 SPILL_LIMIT = 64
 LOOP_WEIGHT = 8
 BITWISE = ("and", "or", "xor")
@@ -88,11 +98,13 @@ def allocate(function: Function, is_entry: bool = True) -> Allocation | None:
     slots: list[str] = []
     temporaries: set[Value] = set()
     for _ in range(SPILL_LIMIT):
-        byte_steps = byte_counter_steps(legal, immediates)
+        counters = byte_counter_steps(legal, immediates)
+        byte_steps = frozenset(counters)
         legal = _with_steps_last(legal, byte_steps)
         facts = byte_facts(legal, immediates)
         fused = _fused_comparisons(legal)
-        constraints = _Constraints(legal, immediates, facts, fused, is_entry)
+        single = _single_register_values(legal, immediates, facts, counters, fused)
+        constraints = _Constraints(legal, immediates, facts, fused, is_entry, single)
         registers, stuck = _coloured(constraints)
         if registers is not None:
             return Allocation(
@@ -346,6 +358,103 @@ class _Spill:
         return lambda value: replacement if value == self._victim else value
 
 
+def _single_register_values(
+    function: Function,
+    immediates: dict[Value, int | str],
+    facts: ByteFacts,
+    counters: dict[Value, tuple[Value, int]],
+    fused: frozenset[Value],
+) -> frozenset[Value]:
+    """Values that fit one 8-bit register and are only used where one will do."""
+    counting = set(counters) | {counter for counter, _ in counters.values()}
+    small = {
+        value
+        for step, (counter, start) in counters.items()
+        if start <= 255
+        for value in (step, counter)
+    }
+    bytes_ = facts.byte | small
+
+    def defined_narrowly(item: Instruction) -> bool:
+        match item:
+            case Const(_, value):
+                return isinstance(value, int)
+            case Load8() | Unary("rol8"):
+                return True
+            case Binary(_, result):
+                kind = path(item, facts, immediates)
+                return kind == BYTE or (
+                    kind == STEP and (result in facts.low_only or result in counters)
+                )
+            case _:
+                return False
+
+    def read_narrowly(item: Instruction | Terminator, value: Value) -> bool:
+        match item:
+            case Binary(_, _, left):
+                kind = path(item, facts, immediates)
+                return (
+                    kind == BYTE
+                    or (kind == STEP and value == left)
+                    or (kind in (COMPARE, CELL_LOGIC) and value in bytes_)
+                )
+            case Unary("rol8") | Jump():
+                return True
+            case Store8(stored, address):
+                return value == stored and value != address
+            case BranchIfZero():
+                return value in bytes_ or value in counting
+            case _:
+                return False
+
+    wide = set(function.params) | set(immediates) | facts.in_a | fused
+    params = {block.name: block.params for block in function.blocks}
+    for block in function.blocks:
+        if isinstance(block.terminator, Jump):
+            passed = zip(block.terminator.arguments, params[block.terminator.target])
+            wide.update(
+                param
+                for argument, param in passed
+                if isinstance(immediates.get(argument), str)
+            )
+        for item in block.instructions:
+            if not defined_narrowly(item):
+                wide.update(results(item))
+        for item in (*block.instructions, block.terminator):
+            wide.update(v for v in operands(item) if not read_narrowly(item, v))
+    candidates = facts.byte | facts.low_only | counting
+    wide |= set(defined_values(function)) - candidates
+    for group in _move_groups(function, immediates, facts):
+        if group & wide:
+            wide |= group
+    return frozenset(v for v in defined_values(function) if v not in wide)
+
+
+def _move_groups(
+    function: Function, immediates: dict[Value, int | str], facts: ByteFacts
+) -> list[set[Value]]:
+    """Groups of values that should share a register kind to avoid conversions:
+    a block parameter with what is passed to it, and a step with its source."""
+    group: dict[Value, set[Value]] = {}
+
+    def join(first: Value, second: Value) -> None:
+        merged = group.get(first, {first}) | group.get(second, {second})
+        for member in merged:
+            group[member] = merged
+
+    params = {block.name: block.params for block in function.blocks}
+    for block in function.blocks:
+        for item in block.instructions:
+            if isinstance(item, Binary) and path(item, facts, immediates) == STEP:
+                join(item.result, item.left)
+        if isinstance(block.terminator, Jump):
+            target = params[block.terminator.target]
+            for argument, param in zip(block.terminator.arguments, target):
+                if argument not in immediates:
+                    join(argument, param)
+    return list({id(g): g for g in group.values()}.values())
+
+
 def _fused_comparisons(function: Function) -> frozenset[Value]:
     """Comparisons whose only reader is the branch right after them."""
     uses = Counter(
@@ -368,7 +477,7 @@ def _fused_comparisons(function: Function) -> frozenset[Value]:
 
 def byte_counter_steps(
     function: Function, immediates: dict[Value, int]
-) -> frozenset[Value]:
+) -> dict[Value, tuple[Value, int]]:
     """Finds loop-counter decrements that an 8-bit DEC can do, zero flag included.
 
     A counter starting at a constant up to 255 keeps a zero high byte. One
@@ -387,7 +496,7 @@ def byte_counter_steps(
         for i in block.instructions
         if isinstance(i, Binary) and i.op == "sub" and immediates.get(i.right) == 1
     }
-    steps = set()
+    steps: dict[Value, tuple[Value, int]] = {}
     for header in function.blocks:
         counter = _tested_param(header)
         if counter is None:
@@ -399,8 +508,8 @@ def byte_counter_steps(
             continue
         only_counts = uses[counter] == 2 and uses[stepped[0]] == 1
         if 1 <= starts[0] <= 255 or (starts[0] == 256 and only_counts):
-            steps.add(stepped[0])
-    return frozenset(steps)
+            steps[stepped[0]] = (counter, starts[0])
+    return steps
 
 
 def _tested_param(block: Block) -> Value | None:
@@ -567,8 +676,10 @@ class _Constraints:
         facts: ByteFacts,
         fused: frozenset[Value],
         is_entry: bool,
+        single: frozenset[Value] = frozenset(),
     ) -> None:
         self._facts = facts
+        self.single = single
         self._is_entry = is_entry
         self._unregistered = set(immediates) | facts.in_a | fused
         self.saved: dict[Call, tuple[Value, ...]] = {}
@@ -610,7 +721,7 @@ class _Constraints:
                 case Store16(value, address):
                     self.forbidden[address].update(OTHER_PAIRS)
                     if value != address:
-                        self.forbidden[value].add(ACCUMULATOR)
+                        self.forbidden[value].update(OVERLAPS[ACCUMULATOR])
                 case Call(_, returned, passed):
                     self._wish_abi(passed)
                     self._wish_abi(returned)
@@ -648,9 +759,9 @@ class _Constraints:
             self._prefer_same(binary.result, binary.right)
             return
         for survivor in live_after - {binary.result}:
-            self.forbidden[survivor].add(ACCUMULATOR)
+            self.forbidden[survivor].update(OVERLAPS[ACCUMULATOR])
         if binary.op == "sub":
-            self.forbidden[binary.right].add(ACCUMULATOR)
+            self.forbidden[binary.right].update(OVERLAPS[ACCUMULATOR])
         self.preferred[binary.result].append(ACCUMULATOR)
         if binary.left not in live_after:
             self.preferred[binary.left].append(ACCUMULATOR)
@@ -669,15 +780,19 @@ class _Constraints:
 def _coloured(
     constraints: _Constraints,
 ) -> tuple[dict[Value, str] | None, Value | None]:
-    """Colours every value, or reports the first one left without a register."""
+    """Colours every value, or reports the first one left without a register.
+
+    A value marked single takes one 8-bit register; the rest take a pair.
+    A pair and its two halves exclude one another.
+    """
     registers: dict[Value, str] = {}
     for value in reversed(_simplification_order(constraints)):
-        taken = constraints.forbidden[value] | {
-            registers[other]
-            for other in constraints.interferes[value]
-            if other in registers
-        }
-        free = [register for register in DEFAULT_ORDER if register not in taken]
+        taken = set(constraints.forbidden[value])
+        for other in constraints.interferes[value]:
+            if other in registers:
+                taken |= OVERLAPS[registers[other]]
+        order = SINGLES if value in constraints.single else DEFAULT_ORDER
+        free = [register for register in order if register not in taken]
         if not free:
             return None, value
         registers[value] = _choice(value, free, constraints, registers)
@@ -714,9 +829,12 @@ def _choice(
         for wish in constraints.preferred[partner]
         if isinstance(wish, str)
     ]
-    claimed = _claimed_by_neighbours(value, constraints, registers)
+    single = value in constraints.single
+    claimed = set().union(
+        *(OVERLAPS[r] for r in _claimed_by_neighbours(value, constraints, registers))
+    )
     wanted = [
-        wish if isinstance(wish, str) else registers.get(wish)
+        _same_kind(wish if isinstance(wish, str) else registers.get(wish), single)
         for wish in (*wishes, *inherited)
     ]
     for candidates in (
@@ -728,6 +846,15 @@ def _choice(
             if register in free:
                 return register
     return free[0]
+
+
+def _same_kind(register: str | None, single: bool) -> str | None:
+    """The pair or single register corresponding to a wished-for register."""
+    if register is None:
+        return None
+    if single:
+        return LOW_OF.get(register, register)
+    return PAIR_OF.get(register, register)
 
 
 def _claimed_by_neighbours(

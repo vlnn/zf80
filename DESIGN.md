@@ -598,6 +598,32 @@ Why these kernels are still slow, as far as the generated code shows:
 - **k_sort multiplies by shifts and adds** and reads each array cell twice
   per comparison.
 
+**Single registers (branch `half-registers`).** A byte value whose every use
+reads one byte now takes a single 8-bit register, so two such values share a
+pair. A loop parameter, the values passed to it and its in-place steps keep
+the same kind of register, which avoids a conversion on every pass.
+
+| Kernel | Before | With single registers | x80cc | Ratio now |
+|---|---:|---:|---:|---:|
+| k_crc | 76 012 | 67 666 | 34 104 | 1.98 |
+| k_sieve | 444 850 | 437 696 | 222 781 | 1.96 |
+| k_string | 128 039 | 120 199 | 74 335 | 1.62 |
+| k_columns | 337 669 | 231 935 | 152 088 | 1.53 |
+| k_bits | 137 824 | 107 504 | 94 167 | 1.14 |
+| All twelve ported | 1 744 135 | 1 584 973 | 1 061 870 | 1.49 |
+
+The five earlier kernels and k_sort and k_memset are within a few T-states of
+where they were.
+
+Not done on this branch:
+
+- A byte that is also read once as a cell, such as an accumulator returned
+  after its loop, keeps a whole pair for its entire life. Widening it at
+  that one read would free a register inside the loop; k_crc is the clearest
+  case.
+- IX, IY and the alternate set are still unused.
+- Pointers are still recomputed from a base and an index.
+
 ## 12. Risks and open points
 
 - **Par is a target, not a promise.** x80cc beats SDCC by half again. The
