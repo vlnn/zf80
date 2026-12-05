@@ -599,30 +599,40 @@ Why these kernels are still slow, as far as the generated code shows:
   per comparison.
 
 **Single registers (branch `half-registers`).** A byte value whose every use
-reads one byte now takes a single 8-bit register, so two such values share a
+reads one byte takes a single 8-bit register, so two such values share a
 pair. A loop parameter, the values passed to it and its in-place steps keep
 the same kind of register, which avoids a conversion on every pass.
 
-| Kernel | Before | With single registers | x80cc | Ratio now |
-|---|---:|---:|---:|---:|
-| k_crc | 76 012 | 67 666 | 34 104 | 1.98 |
-| k_sieve | 444 850 | 437 696 | 222 781 | 1.96 |
-| k_string | 128 039 | 120 199 | 74 335 | 1.62 |
-| k_columns | 337 669 | 231 935 | 152 088 | 1.53 |
-| k_bits | 137 824 | 107 504 | 94 167 | 1.14 |
-| All twelve ported | 1 744 135 | 1 584 973 | 1 061 870 | 1.49 |
+On the same branch:
 
-The five earlier kernels and k_sort and k_memset are within a few T-states of
-where they were.
+- A byte that is read as a cell only outside its hottest loop is widened
+  into a fresh pair at that read, so it can stay in a single register
+  inside the loop.
+- A `TIMES` loop whose body never reads `I` steps its counter last, right
+  before the jump back, where the step's zero flag is the loop test.
+- A byte operation whose result only feeds the next branch is not stored;
+  the branch reads the operation's zero flag.
+
+| Kernel | Before the branch | Now | x80cc | Ratio now |
+|---|---:|---:|---:|---:|
+| k_crc | 76 012 | 46 621 | 34 104 | 1.37 |
+| k_sort | 272 478 | 252 894 | 153 634 | 1.65 |
+| k_sieve | 444 850 | 437 696 | 222 781 | 1.96 |
+| k_string | 128 039 | 120 497 | 74 335 | 1.62 |
+| k_memset | 55 317 | 55 314 | 39 119 | 1.41 |
+| k_columns | 337 669 | 231 935 | 152 088 | 1.53 |
+| k_bits | 137 824 | 105 584 | 94 167 | 1.12 |
+| All twelve ported | 1 744 135 | 1 542 478 | 1 061 870 | 1.45 |
+
+The five earlier kernels are within a few T-states of where they were.
 
 Not done on this branch:
 
-- A byte that is also read once as a cell, such as an accumulator returned
-  after its loop, keeps a whole pair for its entire life. Widening it at
-  that one read would free a register inside the loop; k_crc is the clearest
-  case.
 - IX, IY and the alternate set are still unused.
-- Pointers are still recomputed from a base and an index.
+- Pointers are still recomputed from a base and an index, which is what
+  holds back k_sieve, k_sort and k_columns.
+- Counts above 256 still pay a 16-bit decrement and test on every pass
+  (k_memset), and no loop is unrolled.
 
 ## 12. Risks and open points
 

@@ -141,7 +141,7 @@ def _byte(function: Function, immediates: Immediates) -> frozenset[Value]:
 
     def holds(item: Instruction) -> bool:
         match item:
-            case Load8() | Unary("rol8"):
+            case Load8() | Unary("rol8" | "widen"):
                 return True
             case Const(_, value):
                 return isinstance(value, int) and value <= BYTE_MAX

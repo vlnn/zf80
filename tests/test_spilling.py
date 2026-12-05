@@ -32,7 +32,7 @@ def test_every_word_is_allocated_registers(source):
     ("source", "spills"),
     [
         pytest.param(": main 1 2 3 times swap next ;", False, id="three-live-pairs"),
-        pytest.param(": main 1 2 3 4 times rot next ;", True, id="four-live-pairs"),
+        pytest.param(": main 1000 2000 3000 4 times rot next ;", True, id="three-cells-and-a-counter"),
         pytest.param(
             ": main 1 2 3 4 5 6 9 times swap rot next ;",
             False,

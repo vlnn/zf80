@@ -102,7 +102,11 @@ def allocate(function: Function, is_entry: bool = True) -> Allocation | None:
         byte_steps = frozenset(counters)
         legal = _with_steps_last(legal, byte_steps)
         facts = byte_facts(legal, immediates)
-        fused = _fused_comparisons(legal)
+        fused = _fused_comparisons(legal) | _fused_byte_tests(legal, immediates, facts)
+        widened = _widened_for_cold_reads(legal, immediates, facts, counters, ids)
+        if widened is not None:
+            legal = widened
+            continue
         single = _single_register_values(legal, immediates, facts, counters, fused)
         constraints = _Constraints(legal, immediates, facts, fused, is_entry, single)
         registers, stuck = _coloured(constraints)
@@ -358,6 +362,61 @@ class _Spill:
         return lambda value: replacement if value == self._victim else value
 
 
+class _ByteUses:
+    """Tells which definitions and uses can work with a single 8-bit register."""
+
+    def __init__(
+        self,
+        immediates: dict[Value, int | str],
+        facts: ByteFacts,
+        counters: dict[Value, tuple[Value, int]],
+    ) -> None:
+        self._immediates = immediates
+        self._facts = facts
+        self._counters = counters
+        self.counting = set(counters) | {counter for counter, _ in counters.values()}
+        small = {
+            value
+            for step, (counter, start) in counters.items()
+            if start <= 255
+            for value in (step, counter)
+        }
+        self.bytes = facts.byte | small
+
+    def defined_narrowly(self, item: Instruction) -> bool:
+        match item:
+            case Const(_, value):
+                return isinstance(value, int)
+            case Load8() | Unary("rol8"):
+                return True
+            case Binary(_, result):
+                kind = path(item, self._facts, self._immediates)
+                return kind == BYTE or (
+                    kind == STEP
+                    and (result in self._facts.low_only or result in self._counters)
+                )
+            case _:
+                return False
+
+    def read_narrowly(self, item: Instruction | Terminator, value: Value) -> bool:
+        match item:
+            case Binary(_, _, left):
+                kind = path(item, self._facts, self._immediates)
+                return (
+                    kind == BYTE
+                    or (kind == STEP and value == left)
+                    or (kind in (COMPARE, CELL_LOGIC) and value in self.bytes)
+                )
+            case Unary("rol8" | "widen") | Jump():
+                return True
+            case Store8(stored, address):
+                return value == stored and value != address
+            case BranchIfZero():
+                return value in self.bytes or value in self.counting
+            case _:
+                return False
+
+
 def _single_register_values(
     function: Function,
     immediates: dict[Value, int | str],
@@ -366,47 +425,7 @@ def _single_register_values(
     fused: frozenset[Value],
 ) -> frozenset[Value]:
     """Values that fit one 8-bit register and are only used where one will do."""
-    counting = set(counters) | {counter for counter, _ in counters.values()}
-    small = {
-        value
-        for step, (counter, start) in counters.items()
-        if start <= 255
-        for value in (step, counter)
-    }
-    bytes_ = facts.byte | small
-
-    def defined_narrowly(item: Instruction) -> bool:
-        match item:
-            case Const(_, value):
-                return isinstance(value, int)
-            case Load8() | Unary("rol8"):
-                return True
-            case Binary(_, result):
-                kind = path(item, facts, immediates)
-                return kind == BYTE or (
-                    kind == STEP and (result in facts.low_only or result in counters)
-                )
-            case _:
-                return False
-
-    def read_narrowly(item: Instruction | Terminator, value: Value) -> bool:
-        match item:
-            case Binary(_, _, left):
-                kind = path(item, facts, immediates)
-                return (
-                    kind == BYTE
-                    or (kind == STEP and value == left)
-                    or (kind in (COMPARE, CELL_LOGIC) and value in bytes_)
-                )
-            case Unary("rol8") | Jump():
-                return True
-            case Store8(stored, address):
-                return value == stored and value != address
-            case BranchIfZero():
-                return value in bytes_ or value in counting
-            case _:
-                return False
-
+    uses = _ByteUses(immediates, facts, counters)
     wide = set(function.params) | set(immediates) | facts.in_a | fused
     params = {block.name: block.params for block in function.blocks}
     for block in function.blocks:
@@ -418,16 +437,63 @@ def _single_register_values(
                 if isinstance(immediates.get(argument), str)
             )
         for item in block.instructions:
-            if not defined_narrowly(item):
+            if not uses.defined_narrowly(item):
                 wide.update(results(item))
         for item in (*block.instructions, block.terminator):
-            wide.update(v for v in operands(item) if not read_narrowly(item, v))
-    candidates = facts.byte | facts.low_only | counting
+            wide.update(v for v in operands(item) if not uses.read_narrowly(item, v))
+    candidates = facts.byte | facts.low_only | uses.counting
     wide |= set(defined_values(function)) - candidates
     for group in _move_groups(function, immediates, facts):
         if group & wide:
             wide |= group
     return frozenset(v for v in defined_values(function) if v not in wide)
+
+
+def _widened_for_cold_reads(
+    function: Function,
+    immediates: dict[Value, int | str],
+    facts: ByteFacts,
+    counters: dict[Value, tuple[Value, int]],
+    ids,
+) -> Function | None:
+    """Zero-extends a byte into a fresh pair where it is read as a cell outside
+    its hottest loop, so that the byte itself can stay in a single register.
+
+    Returns None when there is nothing to widen.
+    """
+    uses = _ByteUses(immediates, facts, counters)
+    depths = _loop_depths(function)
+    hottest: Counter[Value] = Counter()
+    for block in function.blocks:
+        touched = set(block.params)
+        for item in (*block.instructions, block.terminator):
+            touched.update(operands(item))
+            if not isinstance(item, Terminator):
+                touched.update(results(item))
+        for value in touched:
+            hottest[value] = max(hottest[value], depths[block.name])
+
+    changed = False
+    blocks = []
+    for block in function.blocks:
+        instructions: list[Instruction] = []
+
+        def widened(item, instructions=instructions, depth=depths[block.name]):
+            nonlocal changed
+            replacements = {}
+            for value in operands(item):
+                cold = depth < hottest[value]
+                if cold and value in uses.bytes and not uses.read_narrowly(item, value):
+                    replacements[value] = Value(next(ids))
+                    instructions.append(Unary("widen", replacements[value], value))
+                    changed = True
+            return with_operands(item, lambda v: replacements.get(v, v))
+
+        for item in block.instructions:
+            instructions.append(widened(item))
+        terminator = widened(block.terminator)
+        blocks.append(replace(block, instructions=tuple(instructions), terminator=terminator))
+    return replace(function, blocks=tuple(blocks)) if changed else None
 
 
 def _move_groups(
@@ -453,6 +519,32 @@ def _move_groups(
                 if argument not in immediates:
                     join(argument, param)
     return list({id(g): g for g in group.values()}.values())
+
+
+def _fused_byte_tests(
+    function: Function, immediates: dict[Value, int | str], facts: ByteFacts
+) -> frozenset[Value]:
+    """Byte results computed in A only to be tested for zero by the next branch.
+
+    The operation's own zero flag answers the test, so nothing is stored.
+    """
+    uses = Counter(
+        value
+        for block in function.blocks
+        for item in (*block.instructions, block.terminator)
+        for value in operands(item)
+    )
+    return frozenset(
+        last.result
+        for block in function.blocks
+        if block.instructions
+        and isinstance(block.terminator, BranchIfZero)
+        and isinstance(last := block.instructions[-1], Binary)
+        and last.result == block.terminator.value
+        and uses[last.result] == 1
+        and last.result in facts.byte
+        and path(last, facts, immediates) == BYTE
+    )
 
 
 def _fused_comparisons(function: Function) -> frozenset[Value]:
@@ -631,7 +723,6 @@ def _branch_comparison_last(
     for comparison in instructions:
         if (
             isinstance(comparison, Binary)
-            and comparison.op in COMPARISONS
             and comparison.result == terminator.value
             and comparison.result not in read_here
         ):

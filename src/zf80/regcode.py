@@ -194,6 +194,15 @@ class _RegisterCode:
                 yield from self._low_byte_to_a(operand)
                 yield instruction("RLCA")
                 yield from self._byte_from_a(result, (operand,))
+            case Unary("widen", result, operand):
+                to, source = self._register(result), self._register(operand)
+                if source in HIGH:
+                    if to != source:
+                        yield from _copy(to, source)
+                else:
+                    if LOW[to] != source:
+                        yield instruction(f"LD {LOW[to]},{source}")
+                    yield instruction(f"LD {HIGH[to]},n", 0)
             case Unary("shr1", result, operand):
                 to, source = self._register(result), self._register(operand)
                 if to != source:
@@ -433,9 +442,25 @@ class _RegisterCode:
         yield from self._low_byte_to_a(first)
         constant = self._allocation.immediates.get(second)
         keeps_every_bit = binary.op == "and" and (constant or 0) & BYTE_MASK == BYTE_MASK
+        fused = binary.result in self._allocation.fused
+        if keeps_every_bit and not fused and self._already_in_place(binary, first):
+            return
         if not keeps_every_bit:
             yield self._apply_to_a(BYTE_OPERATIONS[binary.op], second)
-        yield from self._byte_from_a(binary.result, (binary.left, binary.right))
+        elif fused:
+            yield instruction("OR A")
+        if not fused:
+            yield from self._byte_from_a(binary.result, (binary.left, binary.right))
+
+    def _already_in_place(self, binary: Binary, source: Value) -> bool:
+        """True when masking with 255 would copy a single register onto itself."""
+        registers = self._allocation.registers
+        return (
+            binary.result in registers
+            and source in registers
+            and registers[binary.result] == registers[source]
+            and registers[source] not in HIGH
+        )
 
     def _apply_to_a(self, operation: str, value: Value) -> Item:
         constant = self._allocation.immediates.get(value)
@@ -567,8 +592,10 @@ class _RegisterCode:
             case BranchIfZero(value) if value in self._allocation.fused:
                 if self._last.op == "eq":
                     yield from self._branch_on_equal(terminator, self._last, following)
-                else:
+                elif self._last.op == "lt":
                     yield from self._branch_on_less(terminator, following)
+                else:
+                    yield from self._branch(terminator, following, flags_set=True)
             case BranchIfZero():
                 yield from self._branch(terminator, following)
 
@@ -653,12 +680,12 @@ class _RegisterCode:
     def _branch(
         self, branch: BranchIfZero, following: str | None, flags_set: bool = False
     ) -> Iterator[Item]:
-        register = self._register(branch.value)
         if_zero, otherwise = self._label(branch.if_zero), self._label(branch.otherwise)
-        if not flags_set and register in HIGH:
+        register = None if flags_set else self._register(branch.value)
+        if register in HIGH:
             yield instruction(f"LD A,{HIGH[register]}")
             yield instruction(f"OR {LOW[register]}")
-        elif not flags_set:
+        elif register is not None:
             yield instruction(f"LD A,{register}")
             yield instruction("OR A")
         if following == branch.otherwise:

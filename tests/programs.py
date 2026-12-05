@@ -44,6 +44,31 @@ PROGRAMS = [
     pytest.param(": main 0 300 times 1+ next ;", (300,), id="more-than-255-iterations"),
     pytest.param(": main 21 2* ;", (42,), id="double"),
     pytest.param(
+        "create b 4 allot : main $81 b c! 3 b 1+ c! 0 b 4 walk c@ $80 and if 1+ then next ;",
+        (1,),
+        id="branch-on-a-masked-byte",
+    ),
+    pytest.param(
+        "create b 4 allot : main 5 b c! 0 b 4 walk c@ 255 and if 1+ then next ;",
+        (1,),
+        id="branch-on-a-byte-masked-with-255",
+    ),
+    pytest.param(
+        "create b 4 allot : main 5 b c! 9 b 1+ c! 0 b 4 walk c@ 5 xor if 1+ then next ;",
+        (3,),
+        id="branch-on-a-byte-xor",
+    ),
+    pytest.param(
+        ": main 0 5 times 3 times 1+ next next ;",
+        (15,),
+        id="nested-loops-that-never-read-their-index",
+    ),
+    pytest.param(
+        ": main 0 4 times dup 2 < if 1+ then next ;",
+        (2,),
+        id="unread-index-with-an-if-in-the-body",
+    ),
+    pytest.param(
         "create b 3 allot : main 7 b c! 0 3 times b c@ 7 = if 1+ then next ;",
         (3,),
         id="byte-equal-to-a-small-constant",
