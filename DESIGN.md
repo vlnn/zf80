@@ -1055,10 +1055,11 @@ Decisions that differ from the plan in sections 7 and 8:
 - **The stack's 256 bytes are a fixed guess.** Nothing measures how deep
   a program's stack goes, and deep recursion can still run into data.
 
-Not verified: the paged snapshots have been checked against the format
-specification and by running their pages back through the harness, but
-not loaded in a full Spectrum emulator, and the Scorpion's paging has not
-been checked against real hardware or a Scorpion emulator.
+Not verified: the snapshots for the 128K and the Scorpion have been
+checked against the format specification and by running their pages back
+through the harness, but not loaded in a full Spectrum emulator, and the
+Scorpion's paging has not been checked against real hardware or a
+Scorpion emulator.
 
 ### What comes next
 
@@ -1096,8 +1097,8 @@ Debts to clear along the way, none of them tied to a kernel:
   slot-only generator.
 - The carry between the cells of a double could ride the CPU flag where
   the two additions end up next to each other.
-- No snapshot, for any of the three machines, has been loaded in a full
-  Spectrum emulator.
+- Only a 48K snapshot has been loaded in a full Spectrum emulator, by
+  hand (section 14.1). None for the 128K or the Scorpion has.
 - The entry to a banked word could be shorter where the caller's page is
   known.
 - Placement probes rebuild the whole program each time. Words whose
