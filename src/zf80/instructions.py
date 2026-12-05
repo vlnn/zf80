@@ -78,6 +78,7 @@ def _fixed_rows() -> list[Row]:
         ("OR (HL)", "b6", Operand.NONE, 7),
         ("DI", "f3", Operand.NONE, 4),
         ("OUT (C),A", "ed79", Operand.NONE, 12),
+        ("IN A,(C)", "ed78", Operand.NONE, 12),
         ("PUSH AF", "f5", Operand.NONE, 11),
         ("POP AF", "f1", Operand.NONE, 10),
         ("HALT", "76", Operand.NONE, 4),

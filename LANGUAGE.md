@@ -179,6 +179,31 @@ create pair 2 allot
 \ main leaves 4660 52 18
 ```
 
+
+### Ports
+
+| Word | Effect | |
+|---|---|---|
+| `P!` | `( value port -- )` | writes the low byte of value to the port |
+| `P@` | `( port -- value )` | reads the port, a byte |
+
+A port is a cell, and all sixteen bits of it reach the address bus: the
+Spectrum tells #7FFD from #BFFD, and one keyboard row from another, by the
+upper eight. Port access is something the program does, not something it
+works out. Every `P!` that runs makes its write, in the order written,
+also when it writes the same value twice. Every `P@` that runs asks the
+port again, also when its answer is dropped.
+
+```forth
+: border ( colour -- )   $fe p! ;
+
+: main ( -- answer )     2 border  $fefe p@ ;
+\ main leaves 255
+```
+
+Nothing answers a port where these examples are run, so the read leaves
+255. On a Spectrum it leaves the keys of one keyboard row.
+
 ### Doubles
 
 A double is 32 bits in two cells, the low cell beneath the high one.
@@ -396,6 +421,11 @@ fit, that is an error.
 returns the top one in HL to whoever called the image, which is how the
 benchmark kernels report their checksums.
 
+`main` may also never return. A program that draws or plays for as long
+as the machine is on ends its `main` in a loop with no way out, such as
+`: main ( -- ) begin 1 $fe p! 2 $fe p! again ;`. It leaves nothing, and
+`zf80 --profile` and `--tune`, which run a program to its end, refuse it.
+
 ## What the compiler rejects
 
 | Source | Message |
@@ -456,7 +486,7 @@ These are in the design and are not accepted today:
 
 - `?IF`, `DO … LOOP`, `+LOOP`, `LEAVE`, and a `WALK` that steps by more
   than one byte.
-- `D<`, `D2/`, and port access with `P@` and `P!`.
+- `D<` and `D2/`.
 - Naming values inside a body with `{ a b }` and rebinding with `TO`.
 - Byte tags in signatures, such as `( len:b -- )`.
 - `CODE` words and dispatch tables.

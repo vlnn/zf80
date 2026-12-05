@@ -32,6 +32,7 @@ from zf80.labels import block_label, result_slot, seldom_label, word_label
 from zf80.levels import DEFAULT, Level
 from zf80.liveness import backwards, live_out
 from zf80.peephole import tidy
+from zf80.runtime import ROUTINES
 from zf80.regalloc import ABI_REGISTERS, ACCUMULATOR, OVERLAPS, Allocation
 
 HIGH = {"HL": "H", "DE": "D", "BC": "B"}
@@ -62,7 +63,7 @@ Move = tuple[str, str | int]
 
 
 def register_code(allocation: Allocation, level: Level = DEFAULT) -> list[Item]:
-    code = _RegisterCode(allocation, level.copied_test_limit)
+    code = _RegisterCode(allocation, level.copied_test_limit, not level.compact_routines)
     return tidy(list(code.items()), _returned_in(allocation))
 
 
@@ -153,9 +154,15 @@ def _only_tests(block: Block) -> bool:
 
 
 class _RegisterCode:
-    def __init__(self, allocation: Allocation, copied_test_limit: int) -> None:
+    def __init__(
+        self,
+        allocation: Allocation,
+        copied_test_limit: int,
+        short_routines_in_place: bool = True,
+    ) -> None:
         self._allocation = allocation
         self._copied_test_limit = copied_test_limit
+        self._short_routines_in_place = short_routines_in_place
         self._facts = allocation.facts
         self._zero_high: set[str] = set()
         self._flags_from: Instruction | None = None
@@ -297,7 +304,7 @@ class _RegisterCode:
                 for argument, register in zip(call.arguments, ABI_REGISTERS)
             ]
         )
-        yield instruction("CALL nn", word_label(call.callee))
+        yield from self._entered(call.callee)
         yield from parallel_moves(
             [
                 (self._register(result), register)
@@ -306,6 +313,14 @@ class _RegisterCode:
         )
         for register in reversed(saved):
             yield instruction(f"POP {register}")
+
+    def _entered(self, callee: str) -> Iterator[Item]:
+        """A call, or the routine itself where it is short and speed counts."""
+        routine = ROUTINES.get(callee)
+        if routine is not None and routine.short and self._short_routines_in_place:
+            yield from routine.body
+        else:
+            yield instruction("CALL nn", word_label(callee))
 
     def _compare(self, binary: Binary) -> Iterator[Item]:
         """Subtracts right from left through A, leaving sign and overflow flags."""

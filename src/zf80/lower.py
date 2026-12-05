@@ -29,6 +29,7 @@ from zf80.labels import data_label, vector_label, word_label, word_named_by
 from zf80.lexer import Token
 from zf80.machines import SPECTRUM_48K, Machine
 from zf80.parser import parse
+from zf80.runtime import PORT_IN, PORT_OUT, is_routine
 from zf80.syntax import (
     Begin,
     Data,
@@ -75,6 +76,8 @@ DOUBLE_WORDS = {"d+": ("add", "carry"), "d-": ("sub", "borrow")}
 UNARY_WORDS = {"rol8": "rol8", "u2/": "shr1"}
 FETCHES = {"c@": Load8, "@": Load16}
 STORES = {"c!": Store8, "!": Store16}
+# Port words are calls to routines: (routine, values taken, values left).
+PORT_WORDS = {"p!": (PORT_OUT, 2, 0), "p@": (PORT_IN, 1, 1)}
 
 
 def lower(program: Program, machine: Machine = SPECTRUM_48K) -> Module:
@@ -490,6 +493,11 @@ class _WordLowering:
             self._push(result)
         elif name in STORES:
             self._emit(STORES[name](*self._pop(2, token)))
+        elif name in PORT_WORDS:
+            routine, taken, left = PORT_WORDS[name]
+            results = tuple(self._value() for _ in range(left))
+            self._emit(Call(routine, results, tuple(self._pop(taken, token))))
+            self._push(*results)
         elif name in DOUBLE_WORDS:
             self._push(*self._double(*DOUBLE_WORDS[name], *self._pop(4, token)))
         elif name in PAIRED_WORDS:
