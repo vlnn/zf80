@@ -81,7 +81,8 @@ class Data:
 @dataclass(frozen=True)
 class Definition:
     """`bank` is the RAM page the word is to be placed in, if it names one;
-    `resident` says it must stay in memory that is always there."""
+    `resident` says it must stay in memory that is always there; `window`
+    is the page it wants in the window while it runs there."""
 
     name: str
     signature: Signature | None
@@ -89,6 +90,7 @@ class Definition:
     token: Token = _position()
     bank: int | None = None
     resident: bool = False
+    window: int | None = None
 
 
 @dataclass(frozen=True)

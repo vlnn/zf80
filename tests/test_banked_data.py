@@ -75,19 +75,19 @@ def test_bank_after_data_names_its_page(source, expected):
         pytest.param(
             "128k",
             TABLE + ": main table c@ ;",
-            "'table' is in RAM page 1; only a word placed in that page can use it",
+            "'table' is in RAM page 1; only a word with BANK 1 or WINDOW 1 can use it",
             id="used-from-resident-memory",
         ),
         pytest.param(
             "128k",
             TABLE + ": third ( -- b ) table c@ ; bank 3 : main third ;",
-            "'table' is in RAM page 1; only a word placed in that page can use it",
+            "'table' is in RAM page 1; only a word with BANK 1 or WINDOW 1 can use it",
             id="used-from-another-page",
         ),
         pytest.param(
             "128k",
             TABLE + ": third ( -- b ) table c@ ; : main third ;",
-            "'table' is in RAM page 1; only a word placed in that page can use it",
+            "'table' is in RAM page 1; only a word with BANK 1 or WINDOW 1 can use it",
             id="used-from-a-word-with-no-page",
         ),
     ],

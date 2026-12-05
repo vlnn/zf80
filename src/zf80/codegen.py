@@ -1,6 +1,6 @@
 """Naive code generation: every value lives in its own static 16-bit slot."""
 
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from dataclasses import replace
 
 from zf80.banking import packed
@@ -92,18 +92,20 @@ def generate(
         codes[function.name], own_slots = _function_code(function, module, level)
         slots += own_slots
     homes = _homes(module, codes, machine)
+    seen = {**module.windows, **homes}
+    startup = _switching_pages(_startup(module.functions[ENTRY]), None, seen)
     resident: list[Item] = []
     paged: dict[int, list[Item]] = {}
     for name, code in codes.items():
         home = homes.get(name)
         destination = resident if home is None else paged.setdefault(home, [])
-        destination += _reaching_other_pages(code, home, homes)
+        destination += _switching_pages(code, seen.get(name), seen)
     for name, page in module.data_pages.items():
         paged.setdefault(page, []).extend(_datum(name, module.data[name]))
     in_pages = [item for page in sorted(paged) for item in (Bank(page), *paged[page])]
-    entered = _entered_from_outside(homes, [*resident, *in_pages])
+    entered = _entered_from_outside(seen, [*startup, *resident, *in_pages])
     return [
-        *_startup(module.functions[ENTRY]),
+        *startup,
         *resident,
         *_routines_called(module, COMPACT if level.compact_routines else ROUTINES),
         *_vectors(module),
@@ -144,10 +146,11 @@ def _words_reached(function: Function) -> set[str]:
     return called | set(words_referred_to(function))
 
 
-def _entered_from_outside(homes: dict[str, int], items: list[Item]) -> dict[str, int]:
-    """The banked words that some instruction reaches through their entry."""
+def _entered_from_outside(seen: dict[str, int], items: list[Item]) -> dict[str, int]:
+    """The words that some instruction reaches through their entry, with
+    the page each has to find in the window."""
     used = {item.operand for item in items if isinstance(item, Instruction)}
-    return {name: page for name, page in homes.items() if far_label(name) in used}
+    return {name: page for name, page in seen.items() if far_label(name) in used}
 
 
 def _function_code(
@@ -168,31 +171,38 @@ def _function_code(
     return register_code(allocation, level), slots
 
 
-def _reaching_other_pages(
-    code: list[Item], home: int | None, banks: dict[str, int]
+def _switching_pages(
+    code: Iterable[Item], page: int | None, seen: dict[str, int]
 ) -> list[Item]:
-    """Sends every reference to a word in a RAM page through that word's
-    entry outside the page. Only a call from the same page goes straight in."""
-    far = {word_label(name): far_label(name) for name in banks}
-    near = {word_label(name) for name, page in banks.items() if page == home}
+    """The code of a word that runs with `page` in the window, or with
+    whatever its caller had if `page` is None, made to change pages where
+    it has to. `seen` gives the page each word must find in the window.
 
-    def reaching(item: Item) -> Item:
-        if not isinstance(item, Instruction) or item.operand not in far:
+    Every reference to such a word goes through the word's entry, which
+    brings its page in and puts the caller's back. Only a call from code
+    that runs with the same page goes straight to the word.
+    """
+    entry = {word_label(name): far_label(name) for name in seen}
+    alike = {word_label(name) for name, wanted in seen.items() if wanted == page}
+
+    def switching(item: Item) -> Item:
+        if not isinstance(item, Instruction) or item.operand not in entry:
             return item
-        if item.opcode.mnemonic == CALL and item.operand in near:
+        if item.opcode.mnemonic == CALL and item.operand in alike:
             return item
-        return replace(item, operand=far[item.operand])
+        return replace(item, operand=entry[item.operand])
 
-    return [reaching(item) for item in code]
+    return [switching(item) for item in code]
 
 
-def _far_entries(banks: dict[str, int], machine: Machine) -> Iterator[Item]:
-    """For each word in a RAM page, an entry that brings its page into the
-    window, calls it and puts the caller's page back; then the paging routine
-    they share and the byte that remembers which page is in."""
-    if not banks:
+def _far_entries(entered: dict[str, int], machine: Machine) -> Iterator[Item]:
+    """For each word that has to find a page in the window, an entry that
+    brings the page in, calls the word and puts the caller's page back;
+    then the paging routine they share and the byte that remembers which
+    page is in."""
+    if not entered:
         return
-    for name, page in sorted(banks.items()):
+    for name, page in sorted(entered.items()):
         yield Label(far_label(name))
         yield instruction("LD A,(nn)", PAGE_NOW)
         yield instruction("PUSH AF")

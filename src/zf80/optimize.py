@@ -78,7 +78,7 @@ def optimize(module: Module, level: Level = DEFAULT) -> Module:
     page is still inlined into the words of the same page.
     """
     recursive = _recursive(module)
-    kept = recursive | set(module.banks)
+    kept = recursive | set(module.banks) | set(module.windows)
     called = (_worth_calling(module, level.inline_limit) | set(module.floating)) - kept
     while True:
         functions = _optimized(module, kept | called, recursive | called)
@@ -97,6 +97,9 @@ def optimize(module: Module, level: Level = DEFAULT) -> Module:
                 },
                 vectors=vectors_used(functions.values(), module.vectors),
                 banks={name: page for name, page in module.banks.items() if name in functions},
+                windows={
+                    name: page for name, page in module.windows.items() if name in functions
+                },
                 floating=tuple(
                     name
                     for name in module.floating
@@ -184,7 +187,7 @@ def _data_used(
 
 class _Inliner:
     """`kept` are the words that stay calls; those not in `kept_everywhere`
-    stay calls only because they are in a RAM page."""
+    stay calls only because they run with a page of their own."""
 
     def __init__(
         self, module: Module, kept: frozenset[str], kept_everywhere: frozenset[str]
@@ -197,21 +200,23 @@ class _Inliner:
     def inlined(self, name: str) -> Function:
         if name not in self._done:
             function = self._module.functions[name]
-            kept = (self._kept - self._in_the_page_of(name)) | set(self._module.vectors)
+            kept = (self._kept - self._seeing_the_page_of(name)) | set(self._module.vectors)
             while (site := _first_call(function, kept)) is not None:
                 function = _inlined(function, site, self.inlined(site[2].callee))
             self._done[name] = function
         return self._done[name]
 
-    def _in_the_page_of(self, name: str) -> frozenset[str]:
-        """The words `name` can have written into it though they are in a
-        page: those of its own page, which is in the window while it runs."""
-        banks = self._module.banks
-        home = banks.get(name)
-        if home is None:
+    def _seeing_the_page_of(self, name: str) -> frozenset[str]:
+        """The words `name` can have written into it though they run with a
+        page of their own: those that run with the same page as it does."""
+        module = self._module
+        seen = module.page_seen_by(name)
+        if seen is None:
             return frozenset()
-        neighbours = {word for word, page in banks.items() if page == home}
-        return frozenset(neighbours) - self._kept_everywhere
+        alike = {
+            word for word in (*module.banks, *module.windows) if module.page_seen_by(word) == seen
+        }
+        return frozenset(alike) - self._kept_everywhere
 
 
 CallSite = tuple[int, int, Call]

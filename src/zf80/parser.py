@@ -1,4 +1,5 @@
 import re
+from collections.abc import Collection
 
 from zf80.errors import CompileError
 from zf80.lexer import Token, tokenize
@@ -23,7 +24,7 @@ RESERVED = frozenset(
         ":", ";", "(", ")", "--",
         "times", "walk", "next", "if", "else", "then", "create", "allot",
         "begin", "until", "again", "while", "repeat", "c,", ",",
-        "constant", "variable", "vector", "is", "bank", "resident",
+        "constant", "variable", "vector", "is", "bank", "resident", "window",
     }
 )
 CELL_SIZE = 2
@@ -32,6 +33,7 @@ LOOPS = {"times": Times, "walk": Walk}
 BLOCK_CLOSERS = frozenset(
     {";", "next", "else", "then", "until", "again", "while", "repeat"}
 )
+PLACEMENTS = ("bank", "resident", "window")
 DATA_WORDS = {"allot": lambda n: bytes(n), "c,": lambda n: bytes([n & 0xFF]), ",": lambda n: n.to_bytes(2, "little")}
 
 DECIMAL = re.compile(r"-?[0-9]+")
@@ -55,7 +57,7 @@ class _Tokens:
     def next_is_number(self) -> bool:
         return bool(self) and _literal_value(self._tokens[self._index].text) is not None
 
-    def next_is_one_of(self, words: dict[str, int]) -> bool:
+    def next_is_one_of(self, words: Collection[str]) -> bool:
         return bool(self) and self._tokens[self._index].word in words
 
     def next_is_string(self) -> bool:
@@ -170,19 +172,22 @@ def _definition(tokens: _Tokens) -> Definition:
         f"definition of '{name.text}' is not closed with ';'", colon
     )
     body = _body(tokens, ";", unclosed)
-    page, resident = _placement(tokens)
-    return Definition(name.word, signature, body, name, page, resident)
+    page, resident, window = _placement(tokens)
+    return Definition(name.word, signature, body, name, page, resident, window)
 
 
-def _placement(tokens: _Tokens) -> tuple[int | None, bool]:
-    """Reads BANK n and RESIDENT after a definition: the page, if one is
-    named, and whether the word is to stay resident."""
-    page = None
+def _placement(tokens: _Tokens) -> tuple[int | None, bool, int | None]:
+    """Reads BANK n, RESIDENT and WINDOW n after a definition: the page the
+    word is placed in, whether it is to stay resident, and the page it
+    wants in the window."""
+    page = window = None
     resident = False
-    while tokens.next_is("bank") or tokens.next_is("resident"):
+    while tokens.next_is_one_of(PLACEMENTS):
         attribute = tokens.take()
         if attribute.word == "bank":
             page = _page_number(tokens, attribute)
+        elif attribute.word == "window":
+            window = _page_number(tokens, attribute)
         else:
             resident = True
         if resident and page is not None:
@@ -190,11 +195,16 @@ def _placement(tokens: _Tokens) -> tuple[int | None, bool]:
                 "a word cannot be placed both in a page and in memory that is always there",
                 attribute,
             )
-    return page, resident
+        if window is not None and page is not None:
+            raise CompileError(
+                "a word placed in a page runs with that page; it cannot also say WINDOW",
+                attribute,
+            )
+    return page, resident, window
 
 
 def _page_number(tokens: _Tokens, attribute: Token) -> int:
-    missing = CompileError("BANK needs a page number", attribute)
+    missing = CompileError(f"{attribute.word.upper()} needs a page number", attribute)
     if not tokens.next_is_number():
         raise missing
     return _as_cell(_literal_value(tokens.take().text), attribute)
