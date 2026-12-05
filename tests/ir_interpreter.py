@@ -7,9 +7,11 @@ from zf80.ir import (
     Function,
     Jump,
     Load8,
+    Load16,
     Module,
     Return,
     Store8,
+    Store16,
     Unary,
     Value,
 )
@@ -25,8 +27,12 @@ BINARY = {
     "or": lambda left, right: left | right,
     "xor": lambda left, right: left ^ right,
     "lt": lambda left, right: -((left ^ 0x8000) < (right ^ 0x8000)),
+    "eq": lambda left, right: -(left == right),
 }
-UNARY = {"rol8": lambda value: ((value << 1) | ((value & 0xFF) >> 7)) & 0xFF}
+UNARY = {
+    "rol8": lambda value: ((value << 1) | ((value & 0xFF) >> 7)) & 0xFF,
+    "shr1": lambda value: value >> 1,
+}
 
 Environment = dict[Value, int]
 
@@ -37,9 +43,10 @@ class _Machine:
         self.memory: dict[int, int] = {}
         self.addresses: dict[str, int] = {}
         address = DATA_START
-        for name, size in module.data.items():
+        for name, content in module.data.items():
             self.addresses[data_label(name)] = address
-            address += size
+            self.memory.update(enumerate(content, start=address))
+            address += len(content)
 
 
 def run_function(module: Module, name: str, *arguments: int) -> tuple[int, ...]:
@@ -76,6 +83,14 @@ def _execute(machine: _Machine, block: Block, environment: Environment) -> None:
                 environment[result] = machine.memory.get(environment[address], 0)
             case Store8(value, address):
                 machine.memory[environment[address]] = environment[value] & 0xFF
+            case Load16(result, address):
+                at = environment[address]
+                low, high = (machine.memory.get(at + k & CELL_MASK, 0) for k in (0, 1))
+                environment[result] = low | high << 8
+            case Store16(value, address):
+                at = environment[address]
+                machine.memory[at] = environment[value] & 0xFF
+                machine.memory[at + 1 & CELL_MASK] = environment[value] >> 8
             case Call(callee, results, passed):
                 values = _run(machine, callee, tuple(environment[a] for a in passed))
                 environment.update(zip(results, values, strict=True))

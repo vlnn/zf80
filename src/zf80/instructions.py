@@ -57,6 +57,9 @@ def _fixed_rows() -> list[Row]:
         ("LD A,(DE)", "1a", Operand.NONE, 7),
         ("LD (BC),A", "02", Operand.NONE, 7),
         ("LD (DE),A", "12", Operand.NONE, 7),
+        ("LD A,(nn)", "3a", Operand.WORD, 13),
+        ("LD (nn),A", "32", Operand.WORD, 13),
+        ("LD (HL),n", "36", Operand.BYTE, 10),
         ("ADD A,n", "c6", Operand.BYTE, 7),
         ("SUB n", "d6", Operand.BYTE, 7),
         ("AND n", "e6", Operand.BYTE, 7),
@@ -101,6 +104,14 @@ def _register_rows() -> list[Row]:
     return [(name, code, Operand.NONE, 4) for name, code in loads + ors + steps]
 
 
+def _shift_rows() -> list[Row]:
+    return [
+        (f"{name} {register}", bytes([0xCB, base | code]), Operand.NONE, 8)
+        for name, base in (("RR", 0x18), ("SRL", 0x38))
+        for register, code in REGISTER_CODES.items()
+    ]
+
+
 def _memory_rows() -> list[Row]:
     codes = REGISTER_CODES
     rows: list[Row] = []
@@ -135,6 +146,7 @@ OPCODES = {
         *_fixed_rows(),
         *_register_rows(),
         *_memory_rows(),
+        *_shift_rows(),
         *_pair_rows(),
     )
 }
@@ -156,7 +168,12 @@ class Space:
     size: int
 
 
-Item = Instruction | Label | Space
+@dataclass(frozen=True)
+class Bytes:
+    content: bytes
+
+
+Item = Instruction | Label | Space | Bytes
 
 
 @dataclass(frozen=True)
@@ -215,6 +232,8 @@ def _size(item: Item) -> int:
             return opcode.size
         case Space(size):
             return size
+        case Bytes(content):
+            return len(content)
         case Label():
             return 0
 
@@ -225,6 +244,8 @@ def _encoded(item: Item, symbols: dict[str, int]) -> bytes:
             return opcode.encoding + _operand_bytes(opcode, operand, symbols)
         case Space(size):
             return bytes(size)
+        case Bytes(content):
+            return content
         case Label():
             return b""
 

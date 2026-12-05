@@ -19,10 +19,12 @@ from zf80.ir import (
     Jump,
     Return,
     Load8,
+    Load16,
     LoadSlot,
     Pop,
     Push,
     Store8,
+    Store16,
     StoreSlot,
     Terminator,
     Unary,
@@ -34,6 +36,7 @@ from zf80.ir import (
     with_results,
 )
 from zf80.bytewise import (
+    COMPARISONS,
     THROUGH_HL,
     ByteFacts,
     byte_facts,
@@ -47,7 +50,8 @@ REGISTERS = ("HL", "DE", "BC")
 DEFAULT_ORDER = ("BC", "DE", "HL")
 ACCUMULATOR = "HL"
 ABI_REGISTERS = ("HL", "DE", "BC")
-COMMUTATIVE = ("add", "and", "or", "xor")
+COMMUTATIVE = ("add", "and", "or", "xor", "eq")
+OTHER_PAIRS = ("DE", "BC")
 SPILL_LIMIT = 64
 BITWISE = ("and", "or", "xor")
 
@@ -295,7 +299,7 @@ def _fused_comparisons(function: Function) -> frozenset[Value]:
         if block.instructions
         and isinstance(block.terminator, BranchIfZero)
         and isinstance(block.instructions[-1], Binary)
-        and block.instructions[-1].op == "lt"
+        and block.instructions[-1].op in COMPARISONS
         and block.instructions[-1].result == block.terminator.value
         and uses[block.terminator.value] == 1
     )
@@ -406,7 +410,7 @@ def _legal_block(block: Block, immediates: dict[Value, int], ids) -> Block:
                 binary = _constant_on_the_right(instruction, immediates)
                 if steps_in_place(binary, immediates):
                     instructions.append(binary)
-                elif binary.op == "lt":
+                elif binary.op in COMPARISONS:
                     instructions.append(
                         replace(
                             binary,
@@ -424,16 +428,20 @@ def _legal_block(block: Block, immediates: dict[Value, int], ids) -> Block:
                     )
             case Unary(_, _, operand):
                 instructions.append(replace(instruction, operand=in_register(operand)))
-            case Load8(_, address):
-                instructions.append(replace(instruction, address=in_register(address)))
-            case Store8(value, address):
+            case Load8():
+                instructions.append(instruction)
+            case Store8(value):
                 instructions.append(
-                    replace(
-                        instruction,
-                        value=in_register_unless_number(value),
-                        address=in_register(address),
-                    )
+                    replace(instruction, value=in_register_unless_number(value))
                 )
+            case Load16(result, address) if address in immediates:
+                instructions.append(LoadSlot(result, immediates[address]))
+            case Store16(value, address) if address in immediates:
+                instructions.append(StoreSlot(in_register(value), immediates[address]))
+            case Load16():
+                instructions.append(instruction)
+            case Store16(value):
+                instructions.append(replace(instruction, value=in_register(value)))
             case Call():
                 instructions.append(instruction)
     terminator = block.terminator
@@ -453,7 +461,7 @@ def _branch_comparison_last(
     for comparison in instructions:
         if (
             isinstance(comparison, Binary)
-            and comparison.op == "lt"
+            and comparison.op in COMPARISONS
             and comparison.result == terminator.value
             and comparison.result not in read_here
         ):
@@ -536,6 +544,12 @@ class _Constraints:
                     self._prefer_same(result, operand)
                 case Load8(_, address) | Store8(_, address):
                     self.preferred[address].append(ACCUMULATOR)
+                case Load16(_, address):
+                    self.forbidden[address].update(OTHER_PAIRS)
+                case Store16(value, address):
+                    self.forbidden[address].update(OTHER_PAIRS)
+                    if value != address:
+                        self.forbidden[value].add(ACCUMULATOR)
                 case Call(_, returned, passed):
                     self._wish_abi(passed)
                     self._wish_abi(returned)

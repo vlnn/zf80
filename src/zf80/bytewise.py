@@ -13,9 +13,11 @@ from zf80.ir import (
     Instruction,
     Jump,
     Load8,
+    Load16,
     Push,
     Return,
     Store8,
+    Store16,
     StoreSlot,
     Terminator,
     Unary,
@@ -35,6 +37,7 @@ WIDE_WITH_BYTE = "wide-with-byte"
 THROUGH_HL = "through-hl"
 CELL_LOGIC = "cell-logic"
 COMPARE = "compare"
+COMPARISONS = ("lt", "eq")
 WIDE_WITH_CONSTANT = "wide-with-constant"
 
 Immediates = dict[Value, int | str]
@@ -61,7 +64,7 @@ def steps_in_place(binary: Binary, immediates: Immediates) -> bool:
 
 
 def path(binary: Binary, facts: ByteFacts, immediates: Immediates) -> str:
-    if binary.op == "lt":
+    if binary.op in COMPARISONS:
         return COMPARE
     computable = facts.computable_in_a(binary.result)
     if facts.in_a & {binary.result, binary.left, binary.right}:
@@ -96,11 +99,13 @@ def _low_only(function: Function, immediates: Immediates) -> frozenset[Value]:
 
     def read_in_full(item: Instruction | Terminator) -> tuple[Value, ...]:
         match item:
-            case Load8(_, address) | Store8(_, address):
+            case Load8(_, address) | Store8(_, address) | Load16(_, address):
                 return (address,)
+            case Store16() | Unary("shr1"):
+                return operands(item)
             case Binary("and", _, left, right) if _is_small(right, immediates):
                 return ()
-            case Binary("lt", _, left, right):
+            case Binary(op, _, left, right) if op in COMPARISONS:
                 return (left, right)
             case Binary(_, result, left, right):
                 return () if result in low else (left, right)
@@ -198,7 +203,7 @@ def _in_a(
                 return True
             case Binary(op, result, left, right):
                 chained = bool(in_a & {left, right})
-                return op != "lt" and computable(result) and (
+                return op not in COMPARISONS and computable(result) and (
                     chained or not steps_in_place(item, immediates)
                 )
             case _:
@@ -210,7 +215,7 @@ def _in_a(
                 return stored == value and address != value
             case Unary("rol8"):
                 return True
-            case Binary("lt"):
+            case Binary(op) if op in COMPARISONS:
                 return False
             case Binary(op, result, left, right) if computable(result):
                 return op != "sub" or left == value

@@ -46,13 +46,23 @@ class If:
     token: Token = _position()
 
 
-Node = Number | WordRef | Times | Walk | If
+@dataclass(frozen=True)
+class Begin:
+    """BEGIN body UNTIL, BEGIN body AGAIN, or BEGIN body WHILE rest REPEAT."""
+
+    body: tuple["Node", ...]
+    ends: str
+    rest: tuple["Node", ...] = ()
+    token: Token = _position()
+
+
+Node = Number | WordRef | Times | Walk | If | Begin
 
 
 @dataclass(frozen=True)
 class Data:
     name: str
-    size: int
+    content: bytes
     token: Token = _position()
 
 

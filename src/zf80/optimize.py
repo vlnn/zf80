@@ -41,7 +41,13 @@ def _less(left: int, right: int) -> int:
     return 0xFFFF if (left ^ SIGN_BIT) < (right ^ SIGN_BIT) else 0
 
 
-BITWISE = {"and": int.__and__, "or": int.__or__, "xor": int.__xor__, "lt": _less}
+BITWISE = {
+    "and": int.__and__,
+    "or": int.__or__,
+    "xor": int.__xor__,
+    "lt": _less,
+    "eq": lambda left, right: 0xFFFF if left == right else 0,
+}
 
 Rename = Callable[[Value], Value]
 Affine = tuple[Value | None, int]
@@ -86,7 +92,9 @@ def _recursive(module: Module) -> frozenset[str]:
     return frozenset(filter(reaches_itself, module.functions))
 
 
-def _data_used(functions: Iterable[Function], data: dict[str, int]) -> dict[str, int]:
+def _data_used(
+    functions: Iterable[Function], data: dict[str, bytes]
+) -> dict[str, bytes]:
     labels = {
         i.value
         for function in functions
@@ -94,7 +102,7 @@ def _data_used(functions: Iterable[Function], data: dict[str, int]) -> dict[str,
         for i in block.instructions
         if isinstance(i, Const)
     }
-    return {name: size for name, size in data.items() if data_label(name) in labels}
+    return {name: content for name, content in data.items() if data_label(name) in labels}
 
 
 def _fresh_ids(function: Function) -> Iterator[int]:

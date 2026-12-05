@@ -3,6 +3,7 @@ import re
 from zf80.errors import CompileError
 from zf80.lexer import Token, tokenize
 from zf80.syntax import (
+    Begin,
     Data,
     Definition,
     If,
@@ -19,10 +20,14 @@ RESERVED = frozenset(
     {
         ":", ";", "(", ")", "--",
         "times", "walk", "next", "if", "else", "then", "create", "allot",
+        "begin", "until", "again", "while", "repeat", "c,", ",",
     }
 )
 LOOPS = {"times": Times, "walk": Walk}
-BLOCK_CLOSERS = frozenset({";", "next", "else", "then"})
+BLOCK_CLOSERS = frozenset(
+    {";", "next", "else", "then", "until", "again", "while", "repeat"}
+)
+DATA_WORDS = {"allot": lambda n: bytes(n), "c,": lambda n: bytes([n & 0xFF]), ",": lambda n: n.to_bytes(2, "little")}
 
 DECIMAL = re.compile(r"-?[0-9]+")
 PREFIXED = {"$": (re.compile(r"\$[0-9a-fA-F]+"), 16), "%": (re.compile(r"%[01]+"), 2)}
@@ -44,6 +49,9 @@ class _Tokens:
 
     def next_is_number(self) -> bool:
         return bool(self) and _literal_value(self._tokens[self._index].text) is not None
+
+    def next_is_string(self) -> bool:
+        return bool(self) and self._tokens[self._index].string is not None
 
     def take(self) -> Token:
         token = self._tokens[self._index]
@@ -72,14 +80,18 @@ def _data(tokens: _Tokens) -> Data:
     create = tokens.take()
     name = tokens.take_or_raise(CompileError("CREATE needs a name", create))
     _check_name(name)
-    size = 0
-    while tokens.next_is_number():
-        amount = tokens.take()
-        allot = tokens.take_or_raise(CompileError("expected ALLOT after a size", amount))
-        if allot.word != "allot":
-            raise CompileError("expected ALLOT after a size", allot)
-        size += _as_cell(_literal_value(amount.text), amount)
-    return Data(name.word, size, name)
+    content = b""
+    while tokens.next_is_number() or tokens.next_is_string():
+        item = tokens.take()
+        if item.string is not None:
+            content += item.string.encode("latin-1") + b"\0"
+            continue
+        expected = CompileError("expected ALLOT, C, or , after a number", item)
+        word = tokens.take_or_raise(expected)
+        if word.word not in DATA_WORDS:
+            raise CompileError("expected ALLOT, C, or , after a number", word)
+        content += DATA_WORDS[word.word](_as_cell(_literal_value(item.text), item))
+    return Data(name.word, content, name)
 
 
 def _definition(tokens: _Tokens) -> Definition:
@@ -153,6 +165,10 @@ def _misplaced_closer(token: Token, unclosed: CompileError) -> CompileError:
         return CompileError("'NEXT' without a matching 'TIMES' or 'WALK'", token)
     if token.word in ("else", "then"):
         return CompileError(f"'{token.word.upper()}' without a matching 'IF'", token)
+    if token.word in ("until", "again", "while", "repeat"):
+        return CompileError(
+            f"'{token.word.upper()}' without a matching 'BEGIN'", token
+        )
     return unclosed
 
 
@@ -170,6 +186,11 @@ def _node(token: Token, tokens: _Tokens) -> Node:
             f"'{token.word.upper()}' is not closed with 'NEXT'", token
         )
         return LOOPS[token.word](_body(tokens, "next", unclosed), token)
+    if token.word == "begin":
+        unclosed = CompileError("'BEGIN' is not closed", token)
+        body, ends = _body_until(tokens, ("until", "again", "while"), unclosed)
+        rest = _body(tokens, "repeat", unclosed) if ends == "while" else ()
+        return Begin(body, ends, rest, token)
     if token.word == "if":
         unclosed = CompileError("'IF' is not closed with 'THEN'", token)
         then_body, closer = _body_until(tokens, ("else", "then"), unclosed)

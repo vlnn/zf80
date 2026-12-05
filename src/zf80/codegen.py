@@ -2,7 +2,7 @@
 
 from collections.abc import Iterator
 
-from zf80.instructions import Item, Label, Space, instruction
+from zf80.instructions import Bytes, Item, Label, Space, instruction
 from zf80.ir import (
     Binary,
     Block,
@@ -12,9 +12,11 @@ from zf80.ir import (
     Function,
     Jump,
     Load8,
+    Load16,
     Module,
     Return,
     Store8,
+    Store16,
     Unary,
     Value,
     defined_values,
@@ -66,9 +68,9 @@ def generate(module: Module) -> list[Item]:
 
 
 def _data(module: Module) -> Iterator[Item]:
-    for name, size in module.data.items():
+    for name, content in module.data.items():
         yield Label(data_label(name))
-        yield Space(size)
+        yield Bytes(content)
 
 
 def _startup(main: Function) -> Iterator[Item]:
@@ -117,6 +119,32 @@ class _FunctionCode:
                     yield self._store(result)
                 case Binary("lt", result, left, right):
                     yield from self._less(result, left, right)
+                case Binary("eq", result, left, right):
+                    same = f"{self._slot(result)}.same"
+                    yield self._load(left)
+                    yield instruction("LD DE,(nn)", self._slot(right))
+                    yield instruction("OR A")
+                    yield instruction("SBC HL,DE")
+                    yield instruction("LD HL,nn", 0)
+                    yield instruction("JP NZ,nn", same)
+                    yield instruction("DEC HL")
+                    yield Label(same)
+                    yield self._store(result)
+                case Unary("shr1", result, operand):
+                    yield self._load(operand)
+                    yield instruction("SRL H")
+                    yield instruction("RR L")
+                    yield self._store(result)
+                case Load16(result, address):
+                    yield self._load(address)
+                    for mnemonic in ("LD A,(HL)", "INC HL", "LD H,(HL)", "LD L,A"):
+                        yield instruction(mnemonic)
+                    yield self._store(result)
+                case Store16(value, address):
+                    yield instruction("LD DE,(nn)", self._slot(value))
+                    yield self._load(address)
+                    for mnemonic in ("LD (HL),E", "INC HL", "LD (HL),D"):
+                        yield instruction(mnemonic)
                 case Binary(op, result, left, right):
                     yield from self._binary(op, result, left, right)
                 case Unary("rol8", result, operand):

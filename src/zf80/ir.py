@@ -48,6 +48,18 @@ class Store8:
 
 
 @dataclass(frozen=True)
+class Load16:
+    result: Value
+    address: Value
+
+
+@dataclass(frozen=True)
+class Store16:
+    value: Value
+    address: Value
+
+
+@dataclass(frozen=True)
 class LoadSlot:
     result: Value
     slot: str
@@ -70,9 +82,20 @@ class Pop:
 
 
 Instruction = (
-    Const | Binary | Unary | Load8 | Store8 | Call | LoadSlot | StoreSlot | Push | Pop
+    Const
+    | Binary
+    | Unary
+    | Load8
+    | Store8
+    | Load16
+    | Store16
+    | Call
+    | LoadSlot
+    | StoreSlot
+    | Push
+    | Pop
 )
-HasEffects = Store8 | Call | StoreSlot | Push | Pop
+HasEffects = Store8 | Store16 | Call | StoreSlot | Push | Pop
 
 
 @dataclass(frozen=True)
@@ -115,7 +138,7 @@ class Function:
 @dataclass(frozen=True)
 class Module:
     functions: dict[str, Function]
-    data: dict[str, int] = field(default_factory=dict)
+    data: dict[str, bytes] = field(default_factory=dict)
 
 
 def operands(item: Instruction | Terminator) -> tuple[Value, ...]:
@@ -126,9 +149,9 @@ def operands(item: Instruction | Terminator) -> tuple[Value, ...]:
             return (left, right)
         case Unary(_, _, operand):
             return (operand,)
-        case Load8(_, address):
+        case Load8(_, address) | Load16(_, address):
             return (address,)
-        case Store8(value, address):
+        case Store8(value, address) | Store16(value, address):
             return (value, address)
         case LoadSlot() | Pop():
             return ()
@@ -184,11 +207,12 @@ def results(instruction: Instruction) -> tuple[Value, ...]:
             | Binary(_, result)
             | Unary(_, result)
             | Load8(result)
+            | Load16(result)
             | LoadSlot(result)
             | Pop(result)
         ):
             return (result,)
-        case Store8() | StoreSlot() | Push():
+        case Store8() | Store16() | StoreSlot() | Push():
             return ()
         case Call(_, results):
             return results
@@ -202,9 +226,9 @@ def with_operands(item, rename: Callable[[Value], Value]):
             return replace(item, left=rename(left), right=rename(right))
         case Unary(_, _, operand):
             return replace(item, operand=rename(operand))
-        case Load8(_, address):
+        case Load8(_, address) | Load16(_, address):
             return replace(item, address=rename(address))
-        case Store8(value, address):
+        case Store8(value, address) | Store16(value, address):
             return replace(item, value=rename(value), address=rename(address))
         case LoadSlot() | Pop():
             return item
@@ -242,11 +266,12 @@ def with_results(instruction: Instruction, rename: Callable[[Value], Value]) -> 
             | Binary(_, result)
             | Unary(_, result)
             | Load8(result)
+            | Load16(result)
             | LoadSlot(result)
             | Pop(result)
         ):
             return replace(instruction, result=rename(result))
-        case Store8() | StoreSlot() | Push():
+        case Store8() | Store16() | StoreSlot() | Push():
             return instruction
         case Call(_, results):
             return replace(instruction, results=tuple(map(rename, results)))

@@ -4,7 +4,17 @@ import pytest
 
 from zf80.errors import CompileError
 from zf80.parser import parse
-from zf80.syntax import Data, Definition, If, Number, Signature, Times, Walk, WordRef
+from zf80.syntax import (
+    Begin,
+    Data,
+    Definition,
+    If,
+    Number,
+    Signature,
+    Times,
+    Walk,
+    WordRef,
+)
 
 
 def only_definition(source):
@@ -100,12 +110,14 @@ def test_parse_builds_definitions(source, expected):
 @pytest.mark.parametrize(
     ("source", "expected"),
     [
-        pytest.param("create buf 256 allot", (Data("buf", 256),), id="allot"),
-        pytest.param("create Mark", (Data("mark", 0),), id="no-space"),
-        pytest.param("create r 2 allot 3 allot", (Data("r", 5),), id="allot-twice"),
+        pytest.param("create buf 256 allot", (Data("buf", bytes(256)),), id="allot"),
+        pytest.param("create Mark", (Data("mark", b""),), id="no-space"),
+        pytest.param("create r 2 allot 3 allot", (Data("r", bytes(5)),), id="allot-twice"),
+        pytest.param("create t 65 c, $1234 ,", (Data("t", b"A\x34\x12"),), id="bytes-and-cells"),
+        pytest.param('create s z" two words" 1 allot', (Data("s", b"two words\0\0"),), id="zero-terminated-string"),
         pytest.param(
             "create a 1 allot : main ; create b $10 allot",
-            (Data("a", 1), Data("b", 16)),
+            (Data("a", bytes(1)), Data("b", bytes(16))),
             id="mixed-with-definitions",
         ),
     ],
@@ -135,6 +147,24 @@ def test_parse_reads_conditionals(body, expected):
     )
 
 
+@pytest.mark.parametrize(
+    ("body", "expected"),
+    [
+        pytest.param("begin 1 until", Begin((Number(1),), "until"), id="until"),
+        pytest.param("begin 1 again", Begin((Number(1),), "again"), id="again"),
+        pytest.param(
+            "begin 1 while 2 repeat",
+            Begin((Number(1),), "while", (Number(2),)),
+            id="while-repeat",
+        ),
+    ],
+)
+def test_parse_reads_begin_loops(body, expected):
+    assert only_definition(f": w {body} ;").body == (expected,), (
+        "BEGIN loops should parse into a Begin node naming how they end"
+    )
+
+
 def test_parse_reads_walk_loops():
     definition = only_definition(": w 3 walk c@ next ;")
 
@@ -161,6 +191,8 @@ def test_parse_keeps_definitions_in_source_order():
         pytest.param("create", "CREATE needs a name", (1, 1), id="create-without-name"),
         pytest.param("create 5", "cannot be a number", (1, 8), id="numeric-data-name"),
         pytest.param("create b 4 +", "expected ALLOT", (1, 12), id="size-without-allot"),
+        pytest.param(": w begin 1 ;", "'BEGIN' is not closed", (1, 5), id="open-begin"),
+        pytest.param(": w 1 until ;", "'UNTIL' without a matching 'BEGIN'", (1, 7), id="stray-until"),
         pytest.param(": w 3 walk ;", "'WALK' is not closed", (1, 7), id="open-walk"),
         pytest.param(": w if 1 ;", "'IF' is not closed with 'THEN'", (1, 5), id="open-if"),
         pytest.param(": w then ;", "'THEN' without a matching 'IF'", (1, 5), id="stray-then"),

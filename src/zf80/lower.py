@@ -15,9 +15,11 @@ from zf80.ir import (
     Instruction,
     Jump,
     Load8,
+    Load16,
     Module,
     Return,
     Store8,
+    Store16,
     Terminator,
     Unary,
     Value,
@@ -27,6 +29,7 @@ from zf80.labels import data_label
 from zf80.lexer import Token
 from zf80.parser import parse
 from zf80.syntax import (
+    Begin,
     Data,
     Definition,
     If,
@@ -55,8 +58,11 @@ BINARY_WORDS = {
     "or": "or",
     "xor": "xor",
     "<": "lt",
+    "=": "eq",
 }
-UNARY_WORDS = {"rol8": "rol8"}
+UNARY_WORDS = {"rol8": "rol8", "u2/": "shr1"}
+FETCHES = {"c@": Load8, "@": Load16}
+STORES = {"c!": Store8, "!": Store16}
 
 
 def lower(program: Program) -> Module:
@@ -71,14 +77,14 @@ def lower(program: Program) -> Module:
 def _data_sizes(
     declarations: Iterable[Data], definitions: dict[str, Definition]
 ) -> dict[str, int]:
-    sizes: dict[str, int] = {}
+    contents: dict[str, bytes] = {}
     for declaration in declarations:
-        if declaration.name in sizes or declaration.name in definitions:
+        if declaration.name in contents or declaration.name in definitions:
             raise CompileError(
                 f"'{declaration.name}' is already defined", declaration.token
             )
-        sizes[declaration.name] = declaration.size
-    return sizes
+        contents[declaration.name] = declaration.content
+    return contents
 
 
 @cache
@@ -186,6 +192,7 @@ class _WordLowering:
         self._exited = False
         self._exit_counts: list[int] = []
         self._aliases: dict[Value, Value] = {}
+        self._literals: dict[Value, int] = {}
         self._blocks: list[Block] = []
         self._open("entry", ())
 
@@ -252,6 +259,8 @@ class _WordLowering:
                     self._loop(node)
                 case If():
                     self._if(node)
+                case Begin():
+                    self._begin(node)
                 case WordRef():
                     self._word(node)
 
@@ -273,12 +282,14 @@ class _WordLowering:
             result = self._value()
             self._emit(Unary(UNARY_WORDS[name], result, *self._pop(1, token)))
             self._push(result)
-        elif name == "c@":
+        elif name in FETCHES:
             result = self._value()
-            self._emit(Load8(result, *self._pop(1, token)))
+            self._emit(FETCHES[name](result, *self._pop(1, token)))
             self._push(result)
-        elif name == "c!":
-            self._emit(Store8(*self._pop(2, token)))
+        elif name in STORES:
+            self._emit(STORES[name](*self._pop(2, token)))
+        elif name == "*":
+            self._push(self._product(*self._pop(2, token), token))
         elif self._lowering.has_data(name):
             self._push(self._const(data_label(name)))
         elif self._lowering.defines(name):
@@ -404,11 +415,13 @@ class _WordLowering:
             carried[k] if k in changing else before[k] for k in range(len(before))
         ]
 
-    def _loop_nodes(self, node: Times | Walk, expected_depth: int) -> None:
+    def _loop_nodes(
+        self, node: Times | Walk | Begin, expected_depth: int | None
+    ) -> None:
         self._loops_open += 1
         self._lower_nodes(node.body)
         self._loops_open -= 1
-        drift = len(self._stack) - expected_depth
+        drift = 0 if expected_depth is None else len(self._stack) - expected_depth
         if drift:
             raise CompileError(
                 f"{node.token.text.upper()} body changes the stack depth by {drift}",
@@ -438,7 +451,82 @@ class _WordLowering:
     def _const(self, value: int | str) -> Value:
         result = self._value()
         self._emit(Const(result, value))
+        if isinstance(value, int):
+            self._literals[result] = value
         return result
+
+    def _product(self, left: Value, right: Value, token: Token) -> Value:
+        """Multiplies by a literal with shifts and adds, high bit first."""
+        if left in self._literals:
+            left, right = right, left
+        if right not in self._literals:
+            raise CompileError(
+                "'*' needs a literal on one side until the runtime library exists",
+                token,
+            )
+        product = None
+        for bit in f"{self._literals[right]:b}":
+            if product is not None:
+                product = self._binary("add", product, product)
+            if bit == "1":
+                product = left if product is None else self._binary("add", product, left)
+        return self._const(0) if product is None else product
+
+    def _begin(self, node: Begin) -> None:
+        """Lowers BEGIN loops; slots the loop leaves alone keep their value."""
+        number = next(self._loop_numbers)
+        head, again, body, after = (
+            f"begin{number}.{part}" for part in ("head", "again", "body", "after")
+        )
+        before = list(self._stack)
+        carried = [self._value() for _ in before]
+        entry = len(self._blocks)
+        self._close(Jump(head, ()))
+        self._open(head, ())
+        self._stack = list(carried)
+        self._loop_nodes(node, None)
+        leaving = list(self._stack)
+        if node.ends == "again":
+            back = len(self._blocks)
+            self._close(Jump(head, ()))
+            leaving = list(carried)
+        else:
+            (flag,) = self._pop(1, node.token)
+            leaving = list(self._stack)
+            if node.ends == "until":
+                self._close(BranchIfZero(flag, if_zero=again, otherwise=after))
+                self._open(again, ())
+            else:
+                self._close(BranchIfZero(flag, if_zero=after, otherwise=body))
+                self._open(body, ())
+                self._loops_open += 1
+                self._lower_nodes(node.rest)
+                self._loops_open -= 1
+            back = len(self._blocks)
+            self._close(Jump(head, ()))
+        drift = len(self._stack) - len(carried)
+        if drift:
+            raise CompileError(
+                f"BEGIN loop changes the stack depth by {drift}", node.token
+            )
+        changing = [k for k, value in enumerate(self._stack) if value != carried[k]]
+        self._blocks[back] = replace(
+            self._blocks[back],
+            terminator=Jump(head, tuple(self._stack[k] for k in changing)),
+        )
+        self._blocks[entry] = replace(
+            self._blocks[entry],
+            terminator=Jump(head, tuple(before[k] for k in changing)),
+        )
+        self._blocks[entry + 1] = replace(
+            self._blocks[entry + 1], params=tuple(carried[k] for k in changing)
+        )
+        aliases = {
+            carried[k]: before[k] for k in range(len(before)) if k not in changing
+        }
+        self._aliases.update(aliases)
+        self._open(after, ())
+        self._stack = [aliases.get(value, value) for value in leaving]
 
     def _binary(self, op: str, left: Value, right: Value) -> Value:
         result = self._value()

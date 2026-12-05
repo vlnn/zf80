@@ -20,8 +20,8 @@
     "size": 34
   },
   "k_memset": {
-    "ticks": 60613,
-    "size": 61
+    "ticks": 55317,
+    "size": 59
   },
   "k_sum": {
     "ticks": 5010,

@@ -12,11 +12,13 @@ from zf80.ir import (
     Instruction,
     Jump,
     Load8,
+    Load16,
     LoadSlot,
     Pop,
     Push,
     Return,
     Store8,
+    Store16,
     StoreSlot,
     Terminator,
     Unary,
@@ -107,6 +109,7 @@ class _RegisterCode:
         self._facts = allocation.facts
         self._zero_high: set[str] = set()
         self._flags_from: Instruction | None = None
+        self._last: Instruction | None = None
         self._local_labels = count()
         self._sign_is_exact = False
         self._name = allocation.function.name
@@ -124,6 +127,7 @@ class _RegisterCode:
         for block, following in zip(self._layout, [*self._layout[1:], None]):
             yield Label(self._label(block.name))
             self._flags_from = _last_flag_setter(block)
+            self._last = block.instructions[-1] if block.instructions else None
             for item in block.instructions:
                 yield from self._instruction(item)
             yield from self._terminator(
@@ -157,9 +161,19 @@ class _RegisterCode:
                 yield from self._low_byte_to_a(operand)
                 yield instruction("RLCA")
                 yield from self._byte_from_a(result, (operand,))
+            case Unary("shr1", result, operand):
+                to, source = self._register(result), self._register(operand)
+                if to != source:
+                    yield from _copy(to, source)
+                yield instruction(f"SRL {HIGH[to]}")
+                yield instruction(f"RR {LOW[to]}")
             case Load8(result, address):
-                yield instruction(f"LD A,({self._register(address)})")
+                yield self._at(address, "LD A,({})")
                 yield from self._byte_from_a(result, ())
+            case Load16(result):
+                yield from self._fetch_cell(self._register(result))
+            case Store16(value):
+                yield from self._store_cell(self._register(value))
             case Store8():
                 yield from self._store(item)
             case Call():
@@ -213,6 +227,9 @@ class _RegisterCode:
 
     def _compare(self, binary: Binary) -> Iterator[Item]:
         """Subtracts right from left through A, leaving sign and overflow flags."""
+        if binary.op == "eq":
+            yield from self._equality(binary)
+            return
         immediates = self._allocation.immediates
         self._sign_is_exact = (
             immediates.get(binary.right) == 0 and binary.left not in immediates
@@ -232,6 +249,38 @@ class _RegisterCode:
         yield instruction("SBC A,A")
         yield instruction(f"LD {LOW[register]},A")
         yield instruction(f"LD {HIGH[register]},A")
+
+    def _equality(self, binary: Binary) -> Iterator[Item]:
+        """Leaves all-ones in the result when both cells match; a fused one waits
+        for its branch."""
+        if binary.result in self._allocation.fused:
+            return
+        register = self._register(binary.result)
+        yield self._half_to_a(binary.left, LOW, 0)
+        yield self._half_applied("XOR ", binary.right, LOW, 0)
+        yield instruction(f"LD {LOW[register]},A")
+        yield self._half_to_a(binary.left, HIGH, 8)
+        yield self._half_applied("XOR ", binary.right, HIGH, 8)
+        yield instruction(f"OR {LOW[register]}")
+        yield instruction("SUB n", 1)
+        yield instruction("SBC A,A")
+        yield instruction(f"LD {LOW[register]},A")
+        yield instruction(f"LD {HIGH[register]},A")
+
+    def _branch_on_equal(
+        self, branch: BranchIfZero, binary: Binary, following: str | None
+    ) -> Iterator[Item]:
+        differ = self._label(branch.if_zero)
+        yield self._half_to_a(binary.left, LOW, 0)
+        yield self._half_applied("SUB ", binary.right, LOW, 0)
+        yield instruction("JP NZ,nn", differ)
+        yield self._half_to_a(binary.left, HIGH, 8)
+        yield self._half_applied("SUB ", binary.right, HIGH, 8)
+        if following == branch.otherwise:
+            yield instruction("JP NZ,nn", differ)
+        else:
+            yield instruction("JP Z,nn", self._label(branch.otherwise))
+            yield from self._goto(branch.if_zero, following)
 
     def _wide_with_constant(self, binary: Binary) -> Iterator[Item]:
         """Adds or subtracts a constant a byte at a time, tying up no other pair."""
@@ -282,19 +331,46 @@ class _RegisterCode:
             case _:
                 yield from self._subtract(binary)
 
+    def _at(self, address: Value, template: str) -> Item:
+        """An instruction addressing memory through a pair or at a known address."""
+        known = self._allocation.immediates.get(address)
+        if known is None:
+            return instruction(template.format(self._register(address)))
+        return instruction(template.format("nn"), known)
+
+    def _fetch_cell(self, to: str) -> Iterator[Item]:
+        if to == ACCUMULATOR:
+            mnemonics = ("LD A,(HL)", "INC HL", "LD H,(HL)", "LD L,A")
+        else:
+            mnemonics = (f"LD {LOW[to]},(HL)", "INC HL", f"LD {HIGH[to]},(HL)", "DEC HL")
+        yield from map(instruction, mnemonics)
+
+    def _store_cell(self, source: str) -> Iterator[Item]:
+        if source == ACCUMULATOR:
+            mnemonics = ("LD A,L", "LD (HL),A", "LD A,H", "INC HL", "LD (HL),A", "DEC HL")
+        else:
+            mnemonics = (
+                f"LD (HL),{LOW[source]}",
+                "INC HL",
+                f"LD (HL),{HIGH[source]}",
+                "DEC HL",
+            )
+        yield from map(instruction, mnemonics)
+
     def _store(self, store: Store8) -> Iterator[Item]:
-        address = self._register(store.address)
-        constant = self._allocation.immediates.get(store.value)
-        if store.value in self._facts.in_a:
-            yield instruction(f"LD ({address}),A")
-        elif address != ACCUMULATOR:
+        immediates = self._allocation.immediates
+        constant = immediates.get(store.value)
+        through_hl = (
+            store.address not in immediates
+            and self._register(store.address) == ACCUMULATOR
+        )
+        if store.value in self._facts.in_a or not through_hl:
             yield from self._low_byte_to_a(store.value)
-            yield instruction(f"LD ({address}),A")
+            yield self._at(store.address, "LD ({}),A")
         elif constant is None:
             yield instruction(f"LD (HL),{LOW[self._register(store.value)]}")
         else:
-            yield instruction("LD A,n", constant & BYTE_MASK)
-            yield instruction("LD (HL),A")
+            yield instruction("LD (HL),n", constant & BYTE_MASK)
 
     def _byte_binary(self, binary: Binary) -> Iterator[Item]:
         first, second = binary.left, binary.right
@@ -429,7 +505,10 @@ class _RegisterCode:
             case Jump(target, arguments):
                 yield from self._jump(target, arguments, following)
             case BranchIfZero(value) if value in self._allocation.fused:
-                yield from self._branch_on_less(terminator, following)
+                if self._last.op == "eq":
+                    yield from self._branch_on_equal(terminator, self._last, following)
+                else:
+                    yield from self._branch_on_less(terminator, following)
             case BranchIfZero():
                 yield from self._branch(terminator, following)
 
