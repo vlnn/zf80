@@ -698,4 +698,38 @@ PROGRAMS = [
         (44016,),
         id="product-beside-its-double",
     ),
+    pytest.param(
+        "create w 4 allot create b 1 allot "
+        ": main $ffff w ! $ffff w 2 + ! 7 b c! b c@ 3 + w ! b c@ w 2 + ! w @ w 2 + @ ;",
+        (10, 7),
+        id="byte-stored-as-a-cell-clears-the-high-byte",
+    ),
+    pytest.param(
+        "create t 40 allot "
+        ": main t 8 times i 3 * over ! 5 + next drop  0 t 8 times dup @ rot + swap 5 + next drop ;",
+        (84,),
+        id="bytes-stored-as-cells-through-a-stepped-pointer",
+    ),
+    pytest.param(
+        "create t 40 allot "
+        ": main t 8 times i 300 + over !  i 7 * over 2 + !  5 + next drop "
+        "0 t 8 times dup @ over 2 + @ + rot + swap 5 + next drop ;",
+        (2624,),
+        id="two-cells-a-record-through-a-stepped-pointer",
+    ),
+    pytest.param(
+        "create t 16 allot "
+        ": main t 8 times i over ! 2 + next drop "
+        "t 8 times dup @ 1+ over ! 2 + next drop "
+        "0 t 8 times dup @ rot + swap 2 + next drop ;",
+        (36,),
+        id="cells-fetched-and-stored-back-through-one-pointer",
+    ),
+    pytest.param(
+        "create t 12 allot "
+        ": main 500 t ! 20 t 2 + ! 3 t 4 + ! "
+        "t dup @ over 2 + @ + over 4 + @ + swap 6 + ! t 6 + @ ;",
+        (523,),
+        id="several-cells-of-one-record-added-and-stored",
+    ),
 ]

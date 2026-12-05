@@ -5,14 +5,10 @@ from dataclasses import replace
 from math import inf
 
 from zf80.induction import exit_replacements, reductions
-from zf80.instructions import Instruction, Label
 from zf80.ir import Function, Module
-from zf80.labels import block_label
 from zf80.lower import ENTRY
 from zf80.optimize import tidied
-from zf80.loops import loop_depths
-from zf80.regalloc import LOOP_WEIGHT, allocate
-from zf80.regcode import register_code
+from zf80.placement import placed, weighted_ticks
 
 
 def tuned(module: Module) -> Module:
@@ -24,21 +20,8 @@ def tuned(module: Module) -> Module:
 
 
 def estimated_ticks(function: Function, is_entry: bool = True) -> float:
-    """T-states of the generated code, each loop level counted eight times over."""
-    allocation = allocate(function, is_entry)
-    if allocation is None:
-        return inf
-    depths = {
-        block_label(function.name, name): depth
-        for name, depth in loop_depths(allocation.function).items()
-    }
-    depth, total = 0, 0
-    for item in register_code(allocation):
-        if isinstance(item, Label):
-            depth = depths.get(item.name, depth)
-        elif isinstance(item, Instruction):
-            total += item.opcode.ticks * LOOP_WEIGHT**depth
-    return total
+    allocation = placed(function, is_entry)
+    return inf if allocation is None else weighted_ticks(allocation)
 
 
 def _tuned(function: Function, is_entry: bool) -> Function:

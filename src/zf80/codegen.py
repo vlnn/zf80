@@ -32,7 +32,8 @@ from zf80.labels import (
 )
 from zf80.lower import ENTRY
 from zf80.errors import CompileError
-from zf80.regalloc import ABI_REGISTERS, allocate
+from zf80.placement import placed
+from zf80.regalloc import ABI_REGISTERS
 from zf80.regcode import register_code
 from zf80.runtime import ROUTINES, is_routine
 
@@ -62,7 +63,7 @@ def generate(module: Module) -> list[Item]:
     code: list[Item] = []
     slots: list[Item] = []
     for function in module.functions.values():
-        allocation = allocate(function, is_entry=function.name == ENTRY)
+        allocation = placed(function, is_entry=function.name == ENTRY)
         if allocation is None and function.name != ENTRY:
             raise CompileError(
                 f"'{function.name}' is recursive and needs more than three "

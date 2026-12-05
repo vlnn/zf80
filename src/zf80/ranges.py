@@ -268,6 +268,8 @@ def _combined(op: str, left: Range, right: Range) -> Range:
 
 
 def _applied(op: str, bounds: Range) -> Range:
+    if op == "copy":
+        return bounds
     if op == "shr1":
         return bounds[0] >> 1, bounds[1] >> 1
     if op == "widen":

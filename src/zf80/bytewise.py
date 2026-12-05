@@ -109,7 +109,7 @@ def _low_only(function: Function, immediates: Immediates) -> frozenset[Value]:
         match item:
             case Load8(_, address) | Store8(_, address) | Load16(_, address):
                 return (address,)
-            case Store16() | Unary("shr1"):
+            case Store16() | Unary("shr1" | "copy"):
                 return operands(item)
             case Binary("and", _, left, right) if _is_small(right, immediates):
                 return ()

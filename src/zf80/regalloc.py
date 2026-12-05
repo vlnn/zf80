@@ -93,18 +93,24 @@ class Allocation:
         return path(binary, self.facts, self.immediates)
 
 
-def allocate(function: Function, is_entry: bool = True) -> Allocation | None:
+def allocate(
+    function: Function, is_entry: bool = True, addresses_may_stay_in_hl: bool = False
+) -> Allocation | None:
     """Assigns registers, or returns None when three pairs are not enough.
 
     A word other than the entry passes its inputs and results in HL, DE and BC.
     Values are moved to memory one at a time until the rest fit; afterwards each
     is tried back in a register, the most used first, because a later choice
     often makes an earlier one unnecessary.
+
+    A cell is reached through HL. An address normally lives elsewhere and
+    lends each access a copy, which leaves HL to arithmetic; allowed to stay
+    in HL, it shares the register with those copies.
     """
     widest = max(len(function.params), 0 if is_entry else function.result_count)
     if widest > len(ABI_REGISTERS):
         return None
-    attempt = _Attempt(function, is_entry)
+    attempt = _Attempt(function, is_entry, addresses_may_stay_in_hl)
     allocation, victims = attempt.run((), may_spill=True)
     if allocation is None:
         return None
@@ -120,9 +126,12 @@ def allocate(function: Function, is_entry: bool = True) -> Allocation | None:
 class _Attempt:
     """One function's allocation, repeatable with a chosen set of values in memory."""
 
-    def __init__(self, function: Function, is_entry: bool) -> None:
+    def __init__(
+        self, function: Function, is_entry: bool, addresses_may_stay_in_hl: bool = False
+    ) -> None:
         self._function = function
         self._is_entry = is_entry
+        self._addresses_may_stay_in_hl = addresses_may_stay_in_hl
         ranges = value_ranges(function)
         self._known_bytes = frozenset(
             v for v, (_, high) in ranges.items() if high <= BYTE_MAX
@@ -166,7 +175,13 @@ class _Attempt:
                     legal, immediates, facts, counters, fused
                 )
                 constraints = _Constraints(
-                    legal, immediates, facts, fused, self._is_entry, single
+                    legal,
+                    immediates,
+                    facts,
+                    fused,
+                    self._is_entry,
+                    single,
+                    self._addresses_may_stay_in_hl,
                 )
                 registers, stuck = _coloured(constraints)
                 if registers is not None:
@@ -454,10 +469,12 @@ class _ByteUses:
                     or (kind == STEP and value == left)
                     or (kind in (COMPARE, CELL_LOGIC, CARRY) and value in self.bytes)
                 )
-            case Unary("rol8" | "widen") | Jump():
+            case Unary("rol8" | "widen" | "copy") | Jump():
                 return True
             case Store8(stored, address):
                 return value == stored and value != address
+            case Store16(stored, address):
+                return value == stored and value != address and value in self.bytes
             case BranchIfZero():
                 return value in self.bytes or value in self.counting
             case _:
@@ -744,6 +761,14 @@ def _legal_block(block: Block, immediates: dict[Value, int], ids) -> Block:
     def in_register_unless_number(value: Value) -> Value:
         return value if isinstance(immediates.get(value), int) else in_register(value)
 
+    def borrowing_hl(address: Value) -> Value:
+        """A cell is reached through HL. The access gets a copy of its address
+        to put there, so the address itself may live in any pair; where it can
+        stay in HL the two share it and the copy costs nothing."""
+        copy = Value(next(ids))
+        instructions.append(Unary("copy", copy, address))
+        return copy
+
     for instruction in block.instructions:
         match instruction:
             case Binary():
@@ -778,10 +803,16 @@ def _legal_block(block: Block, immediates: dict[Value, int], ids) -> Block:
                 instructions.append(LoadSlot(result, immediates[address]))
             case Store16(value, address) if address in immediates:
                 instructions.append(StoreSlot(in_register(value), immediates[address]))
-            case Load16():
-                instructions.append(instruction)
-            case Store16(value):
-                instructions.append(replace(instruction, value=in_register(value)))
+            case Load16(_, address):
+                instructions.append(replace(instruction, address=borrowing_hl(address)))
+            case Store16(value, address):
+                instructions.append(
+                    replace(
+                        instruction,
+                        value=in_register(value),
+                        address=borrowing_hl(address),
+                    )
+                )
             case Call():
                 instructions.append(instruction)
     terminator = block.terminator
@@ -863,8 +894,10 @@ class _Constraints:
         fused: frozenset[Value],
         is_entry: bool,
         single: frozenset[Value] = frozenset(),
+        copies_share: bool = False,
     ) -> None:
         self._facts = facts
+        self._copies_share = copies_share
         self.single = single
         self._is_entry = is_entry
         self._unregistered = set(immediates) | facts.in_a | fused
@@ -894,7 +927,7 @@ class _Constraints:
                 continue
             for result in results(item):
                 if result not in self._unregistered:
-                    self._definition(result, live_after)
+                    self._definition(result, live_after - self._sharing_with(item))
             match item:
                 case Binary():
                     self._binary(item, live_after)
@@ -928,6 +961,12 @@ class _Constraints:
         for param in function.params:
             self._definition(param, entering | set(function.params))
         self._wish_abi(function.params)
+
+    def _sharing_with(self, item: Instruction) -> frozenset[Value]:
+        """A copy holds what its source holds, so the two can share a register."""
+        if self._copies_share and isinstance(item, Unary) and item.op == "copy":
+            return frozenset(operands(item))
+        return frozenset()
 
     def _wish_abi(self, values: tuple[Value, ...]) -> None:
         for value, register in zip(values, ABI_REGISTERS):

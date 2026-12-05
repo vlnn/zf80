@@ -7,6 +7,7 @@ from zf80.ir import Pop, Push
 from zf80.lower import lower
 from zf80.optimize import optimize
 from zf80.parser import parse
+from zf80.placement import placed
 from zf80.regalloc import _Attempt, allocate
 
 KERNELS = Path(__file__).parent.parent / "kernels"
@@ -85,4 +86,26 @@ def test_no_value_stays_in_memory_that_would_fit_a_register(kernel):
     assert needless == [], (
         "allocate should bring back to a register every value that fits once "
         "the others are placed"
+    )
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        pytest.param(
+            "create t 40 allot : main t 8 times i over !  i over 2 + !  5 + next drop ;",
+            id="two-cells-stored-through-one-pointer",
+        ),
+        pytest.param(
+            "create t 40 allot : main t 8 times dup @ 1+ over ! 2 + next drop ;",
+            id="one-cell-fetched-and-stored-through-one-pointer",
+        ),
+    ],
+)
+def test_pointer_used_for_several_cells_stays_in_a_register(source):
+    main = optimize(lower(parse(source))).functions["main"]
+
+    assert placed(main).spill_slots == (), (
+        "a pointer should not be tied to HL for its whole life because cells are "
+        "read or written through it; each access can borrow HL"
     )

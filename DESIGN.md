@@ -753,17 +753,17 @@ counter live in memory, and the counter is loaded again right after it
 is stored (cheaper spills, below).
 
 **Milestone 5, done.** All fifteen kernels are ported and return the x80cc
-checksums. The suite costs 1 307 318 T-states against x80cc's 1 304 861,
-which is 1.002×, inside the 10% of section 2.2; the worst single kernel is
+checksums. The suite costs 1 300 911 T-states against x80cc's 1 304 861,
+which is 0.997×, inside the 10% of section 2.2; the worst single kernel is
 k_bytes at 1.26×, inside the 1.5× ceiling.
 
 | Kernel | zf80 T-states | zf80 bytes | x80cc T-states | x80cc bytes | Ratio |
 |---|---:|---:|---:|---:|---:|
 | k_muldiv | 134 921 | 307 | 180 277 | 47 | 0.75 |
 | k_long | 25 610 | 187 | 53 777 | 155 | 0.48 |
-| k_struct | 10 403 | 189 | 8 937 | 135 | 1.16 |
-| The twelve earlier kernels | 1 136 384 | | 1 061 870 | | 1.07 |
-| All fifteen | 1 307 318 | | 1 304 861 | | 1.002 |
+| k_struct | 8 451 | 171 | 8 937 | 135 | 0.95 |
+| The twelve earlier kernels | 1 131 929 | | 1 061 870 | | 1.07 |
+| All fifteen | 1 300 911 | | 1 304 861 | | 0.997 |
 
 zf80's byte counts include the runtime routines a kernel calls.
 
@@ -805,11 +805,32 @@ How the three kernels come out:
   the second total is returned, so its high cell is never computed. The
   first loop holds two doubles and a counter, five cells for three
   pairs, and costs about 390 T-states a pass, most of it spills.
-- **k_struct.** The port steps a pointer by the record size. Written
-  with an index, `i 5 * points +` at each access, it costs 13 227
-  (1.48×): the product is rebuilt for every field, because induction
-  variables are only recognised as a counter plus or minus something
-  fixed.
+- **k_struct.** The port steps a pointer by the record size. It first
+  cost 10 403 (1.16×), because a pointer through which cells are read or
+  written was tied to HL for its whole life and so ended up in memory;
+  "Cells through a pointer" below is the fix. Written with an index,
+  `i 5 * points +` at each access, the kernel costs 10 872 (1.22×): the
+  product is rebuilt for every field, because induction variables are
+  only recognised as a counter plus or minus something fixed.
+
+**Cells through a pointer.** Two changes to how cells are reached, which
+took k_struct from 10 403 to 8 451 and k_sort from 161 077 to 156 622:
+
+- **An address no longer has to live in HL.** A cell is read or written
+  through HL, and a value used as such an address used to be confined to
+  HL from its definition to its last use. Two addresses alive together,
+  `p` and `p 2 +`, then could not both be placed and one went to memory.
+  Each access now gets a copy of its address for HL, and the address
+  lives in any pair. That also leaves HL to arithmetic, which is what
+  k_sort's fill loop gains from.
+- **Staying in HL remains possible** where it is cheaper. A copy holds
+  what its source holds, so the two may share HL, and the access then
+  steps HL back as before. `placement.py` allocates with addresses kept
+  out of HL first; if values end up in memory it also tries letting them
+  stay, and keeps whichever code is estimated cheaper.
+- **A value known to fit a byte is stored as a cell from one register,**
+  its high byte written as zero. Two such values share a pair, which is
+  what frees a pair for the pointer in k_struct's fill loop.
 
 Decisions taken here that the design left open:
 
@@ -832,7 +853,7 @@ Not done in this milestone:
 
 ### What comes next
 
-**Where the par gate stands.** The suite is at 1.002× of x80cc and no
+**Where the par gate stands.** The suite is at 0.997× of x80cc and no
 kernel is over 1.26×, so both conditions of section 2.2 hold. Nothing
 enforces them yet.
 
@@ -842,7 +863,7 @@ enforces them yet.
    and unrolling rather than as separate pipelines.
 2. **Scaled induction variables.** A value that is linear in a loop
    counter, such as `i 5 * base +`, becomes a stepped pointer. This takes
-   the indexed k_struct from 1.48× to about where the stepped port is,
+   the indexed k_struct from 1.22× to about where the stepped port is,
    and applies to every array of cells or records.
 3. **Cheaper spills.** A spill slot becomes the operand of the instruction
    that reads it (`LD HL,nn` patched in place, 10 T-states against 16 or

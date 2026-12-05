@@ -139,7 +139,7 @@ def test_only_the_routines_a_program_calls_are_included(source, included):
     ],
 )
 def test_slot_only_code_carries_between_the_cells_of_a_double(mocker, source, expected):
-    mocker.patch("zf80.codegen.allocate", return_value=None)
+    mocker.patch("zf80.codegen.placed", return_value=None)
 
     results, _ = compiled_results(source)
 

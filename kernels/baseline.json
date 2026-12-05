@@ -44,16 +44,16 @@
     "size": 106
   },
   "k_sort": {
-    "ticks": 161077,
-    "size": 326
+    "ticks": 156622,
+    "size": 262
   },
   "k_string": {
     "ticks": 75081,
     "size": 137
   },
   "k_struct": {
-    "ticks": 10403,
-    "size": 189
+    "ticks": 8451,
+    "size": 171
   },
   "k_sum": {
     "ticks": 5010,
