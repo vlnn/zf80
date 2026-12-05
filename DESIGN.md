@@ -1272,6 +1272,39 @@ kernels go from 1 220 257 to 1 197 551 T-states at `-O2` (0.935× to
   they destroy". An `INTERRUPT` word that replaces the handler is not
   built either.
 
+**After milestone 7: `PAUSE`.** Decided 2026-12-05 from the proposal in
+14.1, which this completes: its stripes compile as written.
+
+- **`n PAUSE` takes exactly n T-states** and changes no register or flag.
+  Short even counts are `NOP`s and jumps to the next instruction. Odd
+  counts need the 7 T-states of a compare, which changes the flags, so AF
+  is saved round it. Long counts go round a loop in B, or two nested
+  loops, with AF and BC saved. Fourteen counts have no such code: 1, 2,
+  3, 5, 6, 7, 9, 11, 13, 15, 17, 19, 23 and 27. Every count from 1 to 400
+  and several up to two million are timed in the emulator.
+- **The count has to be known when compiling.** This was open in 14.1; a
+  count that is not is an error, and so is one with no code. A count is a
+  cell, so the longest pause is 65 535 T-states, a little under a frame.
+- **Nothing around the pause changes.** A routine can say that it keeps
+  everything, and a call to one puts no value out of its way: nothing is
+  parked on the stack and no register is saved. `PAUSE` and `SYNC` are
+  such routines. The time between two port writes with a pause between
+  them is the time without it plus the pause, to the T-state, at every
+  level. This is the first part of "calls that say what they destroy";
+  the arithmetic routines still count as destroying everything.
+- **Each length is a routine of its own,** always written where it is
+  used, with labels of its own. The peephole pass keeps a jump to the
+  next instruction whose label says it is there to take time.
+- **The stripes.** The program of 14.1 is 106 bytes. In the harness its
+  eight border writes fall 8 599 T-states apart, the 8 512 of
+  `38 LINES PAUSE` and 87 for the loop and the write, starting about 170
+  after the frame interrupt, at the same points of every frame give or
+  take the four T-states of a halted processor.
+- **What can move the bands.** The tuner may write out or double the loop
+  around a pause, which takes the counter's test out of some passes and
+  makes those bands 14 T-states shorter. It did not here. Contended
+  memory and a real machine's border timing are not modelled.
+
 ### What comes next
 
 **Where the par gate stands.** The suite is at 0.918× of x80cc at `-O2`
@@ -1295,15 +1328,17 @@ and no kernel is over 1.04×. The tests enforce both conditions.
    k_long, k_sort, k_sieve, k_string, k_bits, k_calls.
 3. **Calls that say what they destroy.** Runtime routines declare the
    registers they use, so values in the others stay where they are
-   (k_muldiv).
+   (k_muldiv). A routine can already say it destroys nothing, which
+   `PAUSE` and `SYNC` do.
 4. **Reading memory once.** Value numbering for sums, and reuse of a
    fetched cell or byte while no store can have changed it (k_sort's swap,
    k_columns' double `C@`).
 5. **More for loops in rounds.** An odd count, with the odd pass written
    out before the rounds. A count that is not constant, with the rounds
    followed by the passes left over.
-6. **Time.** `PAUSE` (section 14.1), and port access with the port
-   straight in BC and the value in A.
+6. **Port access with the port straight in BC and the value in A,** 29
+   T-states a write where it is 44, and routines that say which
+   registers they destroy, of which only "none" exists.
 7. **What milestone 7 left.** A page chosen at run time (section 14.2).
    Racing a few global settings in the emulator for programs that
    terminate. Preferring uncontended pages. Sizing the stack's room from
@@ -1413,7 +1448,7 @@ The border stayed as it was. Only a write to port #FE changes it, and the
 colour has to be changed while the beam moves down the frame, so the
 program must keep running and must keep time.
 
-**What the border needs.** Everything here but `pause` compiles today.
+**What the border needs.** All of this compiles today.
 
 ```forth
 8 constant bands
@@ -1435,17 +1470,12 @@ a `main` that loops for ever with a harness that can run it for a number
 of T-states. Section 11 records how.
 
 **Decided 2026-12-05 and built:** the interrupt handler with its frame
-counter, `SYNC`, `FRAMES` and `LINES`. Section 11 records how.
+counter, `SYNC`, `FRAMES`, `LINES` and `PAUSE`. Section 11 records how.
+The program above compiles as written.
 
-**Proposed.**
+**Still proposed.**
 
-1. **`n PAUSE` takes exactly n T-states when n is a constant.** The
-   instruction table knows the cost of everything the compiler emits, so
-   it can build a counted loop and pad the remainder. An empty
-   `TIMES … NEXT` is then free to be removed as dead code, and delays do
-   not need `CODE` words. Exact means uncontended T-states with no
-   interrupt inside the pause, the measure of section 2.3.
-2. **Memory the interrupt handler writes is read afresh every time.**
+1. **Memory the interrupt handler writes is read afresh every time.**
    True of `FRAMES` today, since it is a routine that acts. It becomes a
    rule to keep once "Reading memory once" (section 11, what comes next)
    exists and a program can replace the handler: an address the handler
@@ -1457,19 +1487,16 @@ counter, `SYNC`, `FRAMES` and `LINES`. Section 11 records how.
 - Whether the platform table of section 3 may say that #FE ignores the
   upper half of the port, which would let `OUT (n),A` and `IN A,(n)`
   save the load of BC there.
-- `PAUSE` with a count that is not a constant: a loop with a stated cost
-  per pass, or a compile error.
+- Whether the loop around a `PAUSE` should be kept from being written
+  out or doubled, so that every pass of it takes the same time.
 - The order of `AT`: row then column as in BASIC's `PRINT AT`, or column
   then row as in standard Forth's `AT-XY`.
 - `emit` and `type` above take the names the library of 4.10 will want.
   The example is rewritten on the library once text output exists.
 
-**Order of work,** test-first as in section 9.
-
-1. A routine that says which registers it keeps, so a call to it saves
-   none of them.
-2. `PAUSE`, tested on the T-states between two border writes.
-3. The stripes above, tested on the lines their border writes fall on.
+**What is left of the example** is to see it on a machine: the snapshot
+loaded in an emulator that draws the border, which is where contended
+memory and the border's own timing show.
 
 ### 14.2 A page chosen at run time, and data moved between pages
 
