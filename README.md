@@ -20,15 +20,19 @@ writes `kernels/k_sum.z80`, a 48K ZX Spectrum snapshot.
 |---|---|
 | `-o FILE` | the snapshot to write; a name ending in `.sna` chooses that format |
 | `--format {z80,sna}` | the snapshot format, whatever the file is called |
-| `--machine {48k,128k,scorpion}` | the machine to build for; on the last two, `BANK` places words in RAM pages |
+| `--machine {48k,128k,scorpion}` | the machine to build for; on the last two, words can live in RAM pages |
 | `-Os`, `-O2`, `-O3` | small code, the default, speed at any size |
 | `--org ADDRESS` | where the image starts (default 0x8000) |
-| `--map FILE` | write the address of every symbol |
+| `--map FILE` | write the address of every symbol, with its page if it is in one |
 | `--profile` | run the program and print calls and T-states per word |
 | `--tune FILE` | weigh code by how often it ran; counts are measured once, kept in FILE and reused |
 
 `.z80` describes all three machines, `.sna` the 48K and the 128K.
-`--profile` and `--tune` do not yet work on programs with banked words.
+
+On the 128K and the Scorpion a program whose resident part does not fit
+below #C000 gets its least often called words moved to RAM pages; zf80
+names them on stderr. `; BANK n` and `; RESIDENT` after a definition
+decide for a word by hand.
 
 ```sh
 uv run python -m zf80.bench kernels --report
