@@ -1,0 +1,23 @@
+create points 80 allot
+
+: .y ( point -- addr )   2 + ;
+: .color ( point -- addr )   4 + ;
+: last ( -- point )      points 75 + ;
+
+: fill ( -- )
+  last  16 times
+    i 3 *    over !
+    40 i -   over .y !
+    i 7 and  over .color c!
+    5 -
+  next  drop ;
+
+: total ( -- sum )
+  0 last  16 times
+    dup .color c@ if  dup @  over .y @  -  rot + swap  then
+    5 -
+  next  drop ;
+
+: k_struct ( -- sum )    fill total ;
+
+: main ( -- sum )        k_struct ;

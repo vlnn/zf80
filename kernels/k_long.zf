@@ -1,0 +1,7 @@
+: step ( alo ahi blo bhi -- blo bhi clo chi )   2swap 2over d+ ;
+: fibonacci ( -- lo hi )   1 0 1 0  40 times  step  next  2swap 2drop ;
+: thousands ( -- lo hi )   0 0  50 times  i 1000 um* d+  next ;
+
+: k_long ( -- sum )        fibonacci xor  thousands drop  xor ;
+
+: main ( -- sum )          k_long ;

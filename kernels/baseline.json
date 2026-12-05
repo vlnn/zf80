@@ -27,6 +27,10 @@
     "ticks": 20013,
     "size": 31
   },
+  "k_long": {
+    "ticks": 25610,
+    "size": 187
+  },
   "k_memset": {
     "ticks": 42158,
     "size": 62
@@ -46,6 +50,10 @@
   "k_string": {
     "ticks": 75081,
     "size": 137
+  },
+  "k_struct": {
+    "ticks": 10403,
+    "size": 189
   },
   "k_sum": {
     "ticks": 5010,

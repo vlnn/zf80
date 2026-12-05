@@ -110,10 +110,31 @@ class _Expansion:
     def _fresh(self) -> Value:
         return Value(next(self._ids))
 
+    def _delivered(
+        self, item: Binary, together: dict[str, Value], ops: tuple[str, str]
+    ) -> tuple[Value, ...]:
+        """What one call returns: this instruction's own result, and beside it
+        the partner's unless an earlier call has delivered that already."""
+        results = tuple(
+            item.result if op == item.op else self._still_wanted(together.get(op))
+            for op in ops
+        )
+        self._computed.update(results)
+        return results
+
+    def _still_wanted(self, partner: Value | None) -> Value:
+        if partner is None or partner in self._computed:
+            return self._fresh()
+        return partner
+
+    def _needs_both_cells(self, item: Binary, together: dict[str, Value]) -> bool:
+        return item.op == HIGH_PRODUCT or (
+            HIGH_PRODUCT in together and together[HIGH_PRODUCT] not in self._computed
+        )
+
     def _multiplication(self, item: Binary, together: dict[str, Value]) -> list[Instruction]:
-        if HIGH_PRODUCT in together:
-            results = (together.get(PRODUCT) or self._fresh(), together[HIGH_PRODUCT])
-            self._computed.update(results)
+        if self._needs_both_cells(item, together):
+            results = self._delivered(item, together, (PRODUCT, HIGH_PRODUCT))
             return [Call(MULTIPLY_TO_DOUBLE, results, (item.left, item.right))]
         for value, multiplier in ((item.left, item.right), (item.right, item.left)):
             if isinstance(self._constants.get(multiplier), int):
@@ -144,11 +165,7 @@ class _Expansion:
         divisor = self._constants.get(item.right)
         if _is_power_of_two(divisor):
             return self._shift_or_mask(item, divisor)
-        results = (
-            together.get(QUOTIENT) or self._fresh(),
-            together.get(REMAINDER) or self._fresh(),
-        )
-        self._computed.update(results)
+        results = self._delivered(item, together, (QUOTIENT, REMAINDER))
         routine = fastest(DIVIDERS, (self._largest(item.left), self._largest(item.right)))
         return [Call(routine, results, (item.left, item.right))]
 

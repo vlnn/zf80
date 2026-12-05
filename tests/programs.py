@@ -677,4 +677,25 @@ PROGRAMS = [
         (0, 0),
         id="doubles-differ-in-either-cell",
     ),
+    pytest.param(
+        "create w 4 allot : pair ( a b -- a b ) w 2 + ! w ! w @ w 2 + @ ; : main 100 7 pair 2dup u/ rot rot 2dup u/ rot rot umod ;",
+        (14, 14, 2),
+        id="same-division-written-twice",
+    ),
+    pytest.param(
+        "create w 4 allot : pair ( a b -- a b ) w 2 + ! w ! w @ w 2 + @ ; : main 100 7 pair 2dup umod rot rot 2dup u/ rot rot umod ;",
+        (2, 14, 2),
+        id="same-remainder-written-twice",
+    ),
+    pytest.param(
+        "create w 4 allot : pair ( a b -- a b ) w 2 + ! w ! w @ w 2 + @ ; : main 50000 3000 pair 2dup um* 2swap um* d+ ;",
+        (41728, 4577),
+        id="same-double-product-written-twice",
+    ),
+    pytest.param(
+        "create w 4 allot : pair ( a b -- a b ) w 2 + ! w ! w @ w 2 + @ ; "
+        ": main 50000 3000 pair 2dup * rot rot um* + + ;",
+        (44016,),
+        id="product-beside-its-double",
+    ),
 ]
