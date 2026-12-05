@@ -551,9 +551,10 @@ Known gaps:
 - The `WALK` step variant, `DO … LOOP`, `?IF`, `CONSTANT` and `VARIABLE`
   are not implemented yet. `*` needs a literal on one side.
 
-**Milestone 4, in progress.** All seven of its kernels are ported and return
-the x80cc checksums. None is within the 1.5× ceiling except k_memset and
-k_bits.
+**Milestone 4, done.** All seven of its kernels are ported and return the
+x80cc checksums, and every ported kernel is under the 1.5× ceiling; the
+final figures are under "Loops" below. As first ported, only k_memset and
+k_bits were within the ceiling:
 
 | Kernel | zf80 T-states | zf80 bytes | x80cc T-states | x80cc bytes | Ratio |
 |---|---:|---:|---:|---:|---:|
@@ -626,7 +627,7 @@ On the same branch:
 
 The five earlier kernels are within a few T-states of where they were.
 
-**Loops (same branch, second round).** Every ported kernel is now under the
+**Loops (branch `half-registers`, second round; merged).** Every ported kernel is now under the
 1.5× ceiling, and the twelve together cost 1.12× of x80cc.
 
 | Kernel | Before this round | Now | x80cc | Ratio now |
@@ -703,6 +704,70 @@ Not done on this branch:
 - Compiling is slower: each candidate rewrite and each spilled value costs
   another allocation of the function. The whole test suite takes about
   seven seconds.
+
+### What comes next
+
+**Where the par gate stands.** The gate is the whole suite within 10% of
+x80cc's 1 304 861 T-states, which is 1 435 347. The twelve ported kernels
+cost 1 187 690. That leaves 247 657 for k_muldiv, k_long and k_struct,
+against x80cc's 242 991 for the three: they would have to land at 1.02×
+with nothing else improving. So both halves are needed: the three missing
+kernels, and more off the twelve. The twelve are 125 820 T-states over
+x80cc; the steps below are ordered by how much of that each can remove and
+how many kernels it touches.
+
+1. **Milestone 5: runtime library and the last three kernels.** This is the
+   largest unknown, 19% of the suite, and k_muldiv alone is 180 277.
+   - Language: general `*`, `/`, `MOD` and `/MOD`; `CONSTANT` and
+     `VARIABLE`; 32-bit add, subtract and shift for k_long; field offsets
+     for k_struct (already base plus constant, which folds).
+   - Runtime words are hand-written assembly, included only when used and
+     kept out of line, each declaring which registers it takes, returns
+     and destroys, so the allocator keeps values alive across the call
+     without saving everything.
+   - Multiply and divide by a constant stay inline where shifts and adds
+     are cheaper; ranges pick an 8-bit routine when both sides fit a byte.
+   - `LANGUAGE.md` is written in this milestone, since this is where the
+     word list settles.
+2. **Cheaper spills.** A spill slot becomes the operand of the instruction
+   that reads it (`LD HL,nn` patched in place, 10 T-states against 16 or
+   20), which the design allows everywhere. Byte values get byte slots
+   read through A. A value stored at the bottom of a loop is not loaded
+   again by the test copied there. Touches every kernel that spills:
+   k_sort, k_sieve, k_string, k_bits, k_calls.
+3. **Reading memory once.** Value numbering for sums, and reuse of a
+   fetched cell or byte while no store can have changed it (k_sort's swap,
+   k_columns' double `C@`).
+4. **Branches on known values.** A jump into a block that only tests a
+   value the jump itself supplies goes straight to the right target, so a
+   word that returns a flag from several exits costs no flag (k_string's
+   `vowel?`, 28 322 T-states over x80cc today). A byte compared several
+   times stays in A.
+5. **A better estimate, then unrolling.** The estimate learns trip counts
+   that are constants or bounded by ranges and treats the arms of an `IF`
+   as taken half the time; that fixes the k_sieve choice recorded above.
+   With that in place, small loops with a constant count are unrolled when
+   the estimate says so (k_bytes, k_crc's 8-bit inner loop, k_memset,
+   k_sieve's fill), bounded by a size limit that `-Os` and `-O3` move.
+6. **Milestone 6: the gate as a test.** One test fails when the suite total
+   passes 1.10× or any kernel passes 1.5×; code size is reported next to
+   it. `-Os` and `-O3` are defined as limits on copying, inlining and
+   unrolling rather than as separate pipelines.
+7. **Milestone 7** as planned: banking for 128K and 256K, `.sna`, vectors,
+   the profiler report, and a tuning mode that measures candidates in the
+   emulator for programs that terminate.
+
+Debts to clear along the way, none of them tied to a kernel:
+
+- Compile time: cache each function's allocation by its content, so the
+  cost-driven choice does not allocate the same function repeatedly.
+- A word with more than three inputs or results still falls back to the
+  slot-only generator.
+- The snapshot has not been loaded in a full Spectrum emulator.
+- Operands for the low and high byte of a label, so an exit test against
+  an address needs no register.
+- IX, IY and the alternate register set, once the cheaper spills show what
+  pressure is left.
 
 ## 12. Risks and open points
 
