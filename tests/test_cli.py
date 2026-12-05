@@ -323,3 +323,62 @@ def test_cli_tunes_a_program_with_words_in_pages(banked_file, tmp_path):
     assert (status, json.loads(counts_file.read_text()).get("block:far/entry")) == (0, 1), (
         "--tune should measure a banked program and record that far's entry ran once"
     )
+
+
+def test_cli_map_names_the_page_of_symbols_in_pages(banked_file, tmp_path):
+    map_file = tmp_path / "banked.map"
+    main([str(banked_file), "--machine", "128k", "--map", str(map_file)])
+    lines = map_file.read_text().splitlines()
+
+    assert (lines[0], lines[-2:]) == (
+        "8000 entry",
+        ["01:C000 block:far/entry", "01:C000 word:far"],
+    ), (
+        "--map should list resident symbols by address and those in a page "
+        "after them, with the page before the address"
+    )
+
+
+LONG = "3 * 7 + dup 5 * xor " * 6
+OVERFLOWING = (
+    "variable seed "
+    f": setup ( n -- m ) {LONG} ; "
+    f": step ( n -- m ) {LONG} 1+ ; "
+    ": main seed @ setup 100 times step next ;"
+)
+
+
+def org_leaving_room_for_all_but(source, bytes_too_many):
+    return 0xC000 - 256 - len(compile_source(source).image) + bytes_too_many
+
+
+@pytest.fixture
+def overflowing_file(tmp_path):
+    path = tmp_path / "long.zf"
+    path.write_text(OVERFLOWING)
+    return path
+
+
+def test_cli_says_which_words_it_moved_to_pages(overflowing_file, capsys):
+    org = org_leaving_room_for_all_but(OVERFLOWING, 1)
+    status = main([str(overflowing_file), "--machine", "128k", "--org", hex(org)])
+
+    assert (status, capsys.readouterr().err) == (
+        0,
+        f"{overflowing_file}: moved to RAM pages to fit: setup (page 0)\n",
+    ), "a word the compiler moved by itself should be named, with its page, on stderr"
+
+
+@pytest.mark.parametrize(
+    "options",
+    [
+        pytest.param([], id="48k"),
+        pytest.param(["--machine", "128k"], id="128k-with-room"),
+    ],
+)
+def test_cli_stays_quiet_when_nothing_moved(overflowing_file, capsys, options):
+    status = main([str(overflowing_file), *options])
+
+    assert (status, capsys.readouterr().err) == (0, ""), (
+        "a build that fits should print nothing"
+    )

@@ -200,14 +200,17 @@ class Address:
 
 ADDRESS_SIZE = 2
 WINDOW = 0xC000
+PAGE_SIZE = MEMORY_SIZE - WINDOW
 ADDRESS_BITS = 16
 Item = Instruction | Label | Space | Bytes | Address | Bank
 
 
 @dataclass(frozen=True)
 class Assembly:
-    """`timing` gives the T-states of the instruction at each address of the
-    image, and `banks` what goes into each RAM page from the window's start."""
+    """`timing` gives the T-states of the instruction at each location,
+    `banks` what goes into each RAM page from the window's start, `pages`
+    the page of each label that is in one, and `moved` the words the
+    compiler itself placed in pages."""
 
     org: int
     image: bytes
@@ -215,6 +218,7 @@ class Assembly:
     timing: dict[int, int] = field(default_factory=dict)
     banks: dict[int, bytes] = field(default_factory=dict)
     pages: dict[str, int] = field(default_factory=dict)
+    moved: tuple[str, ...] = ()
 
     def location(self, label: str) -> int:
         return location(self.pages.get(label), self.symbols[label])
@@ -249,9 +253,13 @@ def assemble(items: Iterable[Item], org: int) -> Assembly:
     return Assembly(org, image, symbols, _timing(placed), banks, _label_pages(placed))
 
 
+class ImageTooLarge(ValueError):
+    """What was assembled does not fit where it has to go."""
+
+
 def _check_fits(content: bytes, start: int, end: int, where: str) -> None:
     if start + len(content) > end:
-        raise ValueError(
+        raise ImageTooLarge(
             f"image of {len(content)} bytes at {start:#06x} does not fit in {where}"
         )
 
@@ -308,6 +316,10 @@ def _symbols(placed: tuple[Placed, ...]) -> dict[str, int]:
                 raise ValueError(f"label '{item.name}' is defined twice")
             symbols[item.name] = address
     return symbols
+
+
+def size_of(items: Iterable[Item]) -> int:
+    return sum(map(_size, items))
 
 
 def _size(item: Item) -> int:

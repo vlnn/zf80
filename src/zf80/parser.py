@@ -165,11 +165,13 @@ def _definition(tokens: _Tokens) -> Definition:
         f"definition of '{name.text}' is not closed with ';'", colon
     )
     body = _body(tokens, ";", unclosed)
-    return Definition(name.word, signature, body, name, _placement(tokens))
+    page, resident = _placement(tokens)
+    return Definition(name.word, signature, body, name, page, resident)
 
 
-def _placement(tokens: _Tokens) -> int | None:
-    """Reads BANK n and RESIDENT after a definition; the page, if one is named."""
+def _placement(tokens: _Tokens) -> tuple[int | None, bool]:
+    """Reads BANK n and RESIDENT after a definition: the page, if one is
+    named, and whether the word is to stay resident."""
     page = None
     resident = False
     while tokens.next_is("bank") or tokens.next_is("resident"):
@@ -183,7 +185,7 @@ def _placement(tokens: _Tokens) -> int | None:
                 "a word cannot be placed both in a page and in memory that is always there",
                 attribute,
             )
-    return page
+    return page, resident
 
 
 def _page_number(tokens: _Tokens, attribute: Token) -> int:

@@ -4,11 +4,10 @@ from dataclasses import dataclass, field, fields
 
 from z80 import Z80Machine
 
-from zf80.instructions import WINDOW, location
+from zf80.instructions import PAGE_SIZE, WINDOW, location
 from zf80.machines import PAGE_AT_START, SPECTRUM_48K, Machine
 
 MEMORY_SIZE = 0x10000
-PAGE_SIZE = MEMORY_SIZE - WINDOW
 EXIT_TRAP = 0x0000
 DEFAULT_STACK_TOP = MEMORY_SIZE
 DEFAULT_TICK_BUDGET = 100_000_000
