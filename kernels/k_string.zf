@@ -1,7 +1,12 @@
 create text z" The quick brown fox jumps over the lazy dog, twice over the lazy dog."
 
 : length ( s -- n )     dup  begin  dup c@  while  1+  repeat  swap - ;
-: vowel? ( c -- flag )  dup 'a' = swap  dup 'e' = swap  dup 'i' = swap  dup 'o' = swap  'u' =  or or or or ;
+: vowel? ( c -- flag )
+  dup 'a' = if  drop -1 exit  then
+  dup 'e' = if  drop -1 exit  then
+  dup 'i' = if  drop -1 exit  then
+  dup 'o' = if  drop -1 exit  then
+  'u' = ;
 : vowels ( s -- n )     0 swap  begin  dup c@ dup  while  vowel? if  swap 1+ swap  then  1+  repeat  2drop ;
 
 : k_string ( -- sum )   0 0  8 times  swap text length + swap  text vowels +  next  swap 16 * + ;

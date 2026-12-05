@@ -43,6 +43,21 @@ PROGRAMS = [
     ),
     pytest.param(": main 0 300 times 1+ next ;", (300,), id="more-than-255-iterations"),
     pytest.param(": main 21 2* ;", (42,), id="double"),
+    pytest.param(
+        "create b 3 allot : main 7 b c! 0 3 times b c@ 7 = if 1+ then next ;",
+        (3,),
+        id="byte-equal-to-a-small-constant",
+    ),
+    pytest.param(
+        "create b 3 allot : main 7 b c! 0 3 times b c@ $107 = if 1+ then next ;",
+        (0,),
+        id="byte-never-equals-a-wide-constant",
+    ),
+    pytest.param(
+        "create b 3 allot : main 7 b c! 0 3 times b c@ 7 = + next ;",
+        (0xFFFD,),
+        id="byte-equality-as-a-value",
+    ),
     pytest.param(": main 0 6 times i 3 = if 10 + then next ;", (10,), id="equal-to-constant"),
     pytest.param(": main 0 6 times i 3 = + next ;", (0xFFFF,), id="equality-flag-as-a-value"),
     pytest.param(": main 0 3 6 times dup i = if swap 1+ swap then next drop ;", (1,), id="equal-registers"),

@@ -258,14 +258,26 @@ class _RegisterCode:
         register = self._register(binary.result)
         yield self._half_to_a(binary.left, LOW, 0)
         yield self._half_applied("XOR ", binary.right, LOW, 0)
-        yield instruction(f"LD {LOW[register]},A")
-        yield self._half_to_a(binary.left, HIGH, 8)
-        yield self._half_applied("XOR ", binary.right, HIGH, 8)
-        yield instruction(f"OR {LOW[register]}")
+        if not self._both_bytes(binary):
+            yield instruction(f"LD {LOW[register]},A")
+            yield self._half_to_a(binary.left, HIGH, 8)
+            yield self._half_applied("XOR ", binary.right, HIGH, 8)
+            yield instruction(f"OR {LOW[register]}")
         yield instruction("SUB n", 1)
         yield instruction("SBC A,A")
         yield instruction(f"LD {LOW[register]},A")
         yield instruction(f"LD {HIGH[register]},A")
+
+    def _both_bytes(self, binary: Binary) -> bool:
+        """True when neither side can have a high byte, so the low bytes decide."""
+
+        def is_byte(value: Value) -> bool:
+            constant = self._allocation.immediates.get(value)
+            if constant is not None:
+                return isinstance(constant, int) and constant <= BYTE_MASK
+            return value in self._facts.byte
+
+        return is_byte(binary.left) and is_byte(binary.right)
 
     def _branch_on_equal(
         self, branch: BranchIfZero, binary: Binary, following: str | None
@@ -273,9 +285,10 @@ class _RegisterCode:
         differ = self._label(branch.if_zero)
         yield self._half_to_a(binary.left, LOW, 0)
         yield self._half_applied("SUB ", binary.right, LOW, 0)
-        yield instruction("JP NZ,nn", differ)
-        yield self._half_to_a(binary.left, HIGH, 8)
-        yield self._half_applied("SUB ", binary.right, HIGH, 8)
+        if not self._both_bytes(binary):
+            yield instruction("JP NZ,nn", differ)
+            yield self._half_to_a(binary.left, HIGH, 8)
+            yield self._half_applied("SUB ", binary.right, HIGH, 8)
         if following == branch.otherwise:
             yield instruction("JP NZ,nn", differ)
         else:

@@ -1,6 +1,7 @@
 # zf80 design
 
-Status: agreed design, 2026-12-05. Milestones 0 to 3 are done (section 11).
+Status: agreed design, 2026-12-05. Milestones 0 to 3 are done and milestone 4
+is in progress (section 11).
 
 zf80 is a new minimal Forth-like language and a whole-program cross-compiler
 for the Z80. The compiler runs on a host machine, is written in Python, and
@@ -547,8 +548,55 @@ Known gaps:
 - **k_calls is 18% behind.** The loop index minus 50 is recomputed from
   the counter on every pass instead of being stepped, and the loop test
   after the `IF` cannot reuse the counter's flags.
-- `=`, `@` and `!` for cells, the `WALK` step variant, `DO … LOOP`, `?IF`
-  and the `BEGIN` family are not implemented yet.
+- The `WALK` step variant, `DO … LOOP`, `?IF`, `CONSTANT` and `VARIABLE`
+  are not implemented yet. `*` needs a literal on one side.
+
+**Milestone 4, in progress.** All seven of its kernels are ported and return
+the x80cc checksums. None is within the 1.5× ceiling except k_memset and
+k_bits.
+
+| Kernel | zf80 T-states | zf80 bytes | x80cc T-states | x80cc bytes | Ratio |
+|---|---:|---:|---:|---:|---:|
+| k_crc | 76 012 | 116 | 34 104 | 81 | 2.23 |
+| k_sort | 272 478 | 313 | 153 634 | 193 | 1.77 |
+| k_sieve | 444 850 | 103 | 222 781 | 97 | 2.00 |
+| k_string | 128 039 | 163 | 74 335 | 103 | 1.72 |
+| k_memset | 55 317 | 59 | 39 119 | 70 | 1.41 |
+| k_columns | 337 669 | 151 | 152 088 | 101 | 2.22 |
+| k_bits | 137 824 | 116 | 94 167 | 114 | 1.46 |
+| All twelve ported | 1 744 135 | | 1 061 870 | | 1.64 |
+
+Language added: `BEGIN … UNTIL`, `BEGIN … AGAIN`, `BEGIN … WHILE … REPEAT`,
+`=`, `0=` in the prelude, `@` and `!`, `U2/`, `*` by a literal, and
+initialised data (`n C,`, `n ,`, `z" text"`).
+
+What changed in the compiler:
+
+- Spill victims are chosen by access cost per interference, with each loop
+  level weighted by 8. A spilled constant is loaded afresh at each read
+  instead of being kept in a slot, and a read right after a definition
+  reuses the defined copy.
+- `@` and `!` at a fixed address are direct 16-bit loads and stores; `C@`
+  and `C!` at a fixed address use `LD A,(nn)` and `LD (nn),A`.
+- Equality of two bytes compares the low bytes only.
+
+Why these kernels are still slow, as far as the generated code shows:
+
+- **Too many values are live at once.** Everything is inlined into `main`,
+  so the values of an outer loop stay live across inner loops and compete
+  for three pairs. These kernels still have spills inside loops.
+- **Byte values take a whole pair.** A byte counter and a byte accumulator
+  could share one pair as its two halves; the allocator only knows pairs.
+- **Addresses are recomputed.** `flags j +` is rebuilt on every pass
+  instead of a pointer being stepped. In k_sieve the inner loop costs about
+  110 T-states a pass for that reason.
+- **Loop control is paid per element.** Counts above 256 use a full 16-bit
+  decrement and test (k_memset), and no loop is unrolled (k_crc's 8-bit
+  inner loop, k_bytes).
+- **k_crc tests bit 7 and then shifts.** x80cc's figure suggests it shifts
+  once and branches on the carry; that has not been checked in its output.
+- **k_sort multiplies by shifts and adds** and reads each array cell twice
+  per comparison.
 
 ## 12. Risks and open points
 

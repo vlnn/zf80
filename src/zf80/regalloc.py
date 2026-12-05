@@ -32,6 +32,7 @@ from zf80.ir import (
     defined_values,
     operands,
     results,
+    successors,
     with_operands,
     with_results,
 )
@@ -53,6 +54,7 @@ ABI_REGISTERS = ("HL", "DE", "BC")
 COMMUTATIVE = ("add", "and", "or", "xor", "eq")
 OTHER_PAIRS = ("DE", "BC")
 SPILL_LIMIT = 64
+LOOP_WEIGHT = 8
 BITWISE = ("and", "or", "xor")
 
 
@@ -107,10 +109,11 @@ def allocate(function: Function, is_entry: bool = True) -> Allocation | None:
         victim = _spill_candidate(stuck, constraints, temporaries, legal)
         if victim is None:
             return None
-        slots.append(spill_slot(function.name, victim))
-        spill = _Spill(victim, slots[-1], immediates, ids)
+        spill = _Spill(victim, spill_slot(function.name, victim), immediates, ids)
         legal = spill.applied_to(legal)
         temporaries |= spill.temporaries
+        if spill.uses_slot:
+            slots.append(spill_slot(function.name, victim))
     return None
 
 
@@ -183,19 +186,53 @@ def _spill_candidate(
     temporaries: set[Value],
     function: Function,
 ) -> Value | None:
-    """Picks what to move to memory: the least-read value competing with `stuck`."""
-    reads = Counter(
-        value
-        for block in function.blocks
-        for item in (*block.instructions, block.terminator)
-        for value in operands(item)
-    )
+    """Picks what to move to memory among the values competing with `stuck`.
+
+    The best victim is cheap to keep in memory and frees a register for many
+    others: the lowest access cost per value it interferes with.
+    """
+    cost = _access_costs(function)
     candidates = ({stuck} | constraints.interferes[stuck]) - temporaries
     return min(
         candidates,
-        key=lambda v: (reads[v], -len(constraints.interferes[v]), v.id),
+        key=lambda v: (cost[v] / (len(constraints.interferes[v]) + 1), v.id),
         default=None,
     )
+
+
+def _access_costs(function: Function) -> Counter[Value]:
+    """How often each value is read or written, weighting each loop level by 8."""
+    depths = _loop_depths(function)
+    cost: Counter[Value] = Counter()
+    for block in function.blocks:
+        weight = LOOP_WEIGHT ** depths[block.name]
+        for value in block.params:
+            cost[value] += weight
+        for item in (*block.instructions, block.terminator):
+            for value in operands(item):
+                cost[value] += weight
+            if not isinstance(item, Terminator):
+                for value in results(item):
+                    cost[value] += weight
+    return cost
+
+
+def _loop_depths(function: Function) -> dict[str, int]:
+    """Counts the loops around each block, taking a loop to span from its
+    header to the last block that jumps back to it."""
+    position = {block.name: index for index, block in enumerate(function.blocks)}
+    last_jump_back: dict[int, int] = {}
+    for index, block in enumerate(function.blocks):
+        for target in successors(block.terminator):
+            header = position[target]
+            if header <= index:
+                last_jump_back[header] = max(last_jump_back.get(header, index), index)
+    return {
+        block.name: sum(
+            header <= index <= end for header, end in last_jump_back.items()
+        )
+        for index, block in enumerate(function.blocks)
+    }
 
 
 class _Spill:
@@ -203,7 +240,9 @@ class _Spill:
 
     Each read loads a short-lived copy just before it and each definition
     stores just after. A block parameter stops being a parameter: every
-    jump into the block stores the argument instead.
+    jump into the block stores the argument instead. A read right after the
+    definition uses the defined copy, and a constant is loaded afresh at
+    each read instead of being kept in a slot.
     """
 
     def __init__(
@@ -214,8 +253,15 @@ class _Spill:
         self._immediates = immediates
         self._ids = ids
         self.temporaries: set[Value] = set()
+        self.uses_slot = True
+        self._constant: int | str | None = None
 
     def applied_to(self, function: Function) -> Function:
+        for block in function.blocks:
+            for item in block.instructions:
+                if isinstance(item, Const) and item.result == self._victim:
+                    self._constant = item.value
+                    self.uses_slot = False
         params = {block.name: block.params for block in function.blocks}
         blocks = [self._block(block, params) for block in function.blocks]
         if self._victim not in function.params:
@@ -235,8 +281,18 @@ class _Spill:
 
     def _block(self, block: Block, params: dict[str, tuple[Value, ...]]) -> Block:
         instructions: list[Instruction] = []
+        fresh: Value | None = None
         for item in block.instructions:
-            instructions += self._instruction(item)
+            if fresh is not None and self._victim in operands(item):
+                item = with_operands(item, self._replaced_by(fresh))
+            emitted = self._instruction(item)
+            fresh = (
+                emitted[-1].value
+                if emitted and isinstance(emitted[-1], StoreSlot)
+                and emitted[-1].slot == self._slot
+                else None
+            )
+            instructions += emitted
         terminator, stored = self._edge(block.terminator, params)
         if self._victim in operands(terminator):
             loaded = self._loaded(instructions)
@@ -256,6 +312,8 @@ class _Spill:
 
     def _instruction(self, item: Instruction) -> list[Instruction]:
         emitted: list[Instruction] = []
+        if isinstance(item, Const) and item.result == self._victim:
+            return []
         if self._victim in operands(item):
             item = with_operands(item, self._replaced_by(self._loaded(emitted)))
         if self._victim not in results(item):
@@ -278,7 +336,10 @@ class _Spill:
 
     def _loaded(self, instructions: list[Instruction]) -> Value:
         loaded = self._temporary()
-        instructions.append(LoadSlot(loaded, self._slot))
+        if self._constant is None:
+            instructions.append(LoadSlot(loaded, self._slot))
+        else:
+            instructions.append(Const(loaded, self._constant))
         return loaded
 
     def _replaced_by(self, replacement: Value):
