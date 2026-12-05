@@ -47,6 +47,7 @@ from zf80.bytewise import (
     CELL_LOGIC,
     COMPARE,
     COMPARISONS,
+    ORDERINGS,
     STEP,
     THROUGH_HL,
     ByteFacts,
@@ -776,6 +777,8 @@ def _legal_block(block: Block, immediates: dict[Value, int], ids) -> Block:
             case Binary():
                 binary = _constant_on_the_right(instruction, immediates)
                 if steps_in_place(binary, immediates):
+                    instructions.append(binary)
+                elif binary.op in ORDERINGS:
                     instructions.append(binary)
                 elif binary.op in COMPARISONS + CARRIES:
                     instructions.append(
