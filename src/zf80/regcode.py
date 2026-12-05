@@ -29,7 +29,9 @@ from zf80.labels import block_label, result_slot, word_label
 from zf80.regalloc import ABI_REGISTERS, ACCUMULATOR, Allocation
 
 HIGH = {"HL": "H", "DE": "D", "BC": "B"}
-LOW = {"HL": "L", "DE": "E", "BC": "C"}
+SINGLES = ("B", "C", "D", "E", "H", "L")
+LOW = {"HL": "L", "DE": "E", "BC": "C"} | {single: single for single in SINGLES}
+PAIR_OF = {"H": "HL", "L": "HL", "D": "DE", "E": "DE", "B": "BC", "C": "BC"}
 STEP = {"add": "INC", "sub": "DEC"}
 BITWISE = {"and": "AND", "or": "OR", "xor": "XOR"}
 BYTE_MASK = 0xFF
@@ -54,20 +56,50 @@ def register_code(allocation: Allocation) -> list[Item]:
 
 
 def parallel_moves(moves: list[Move]) -> list[Item]:
-    pending = {
-        to: source for to, source in moves if source in HIGH and to != source
-    }
+    """Sequences moves that must appear simultaneous.
+
+    A destination or source is a pair, a single register, or a constant.
+    Everything is broken into byte moves; a cycle goes round through A.
+    """
+    moves = [(to, source) for to, source in moves if to != source]
+    if _is_plain_exchange(moves):
+        others = [m for m in moves if m not in EXCHANGE]
+        return [instruction("EX DE,HL"), *parallel_moves(others)]
+    pending: dict[str, str] = {}
+    constants: list[Item] = []
+    for to, source in moves:
+        if to in HIGH and source in HIGH:
+            pending[LOW[to]], pending[HIGH[to]] = LOW[source], HIGH[source]
+        elif to in HIGH and source in LOW:
+            pending[LOW[to]] = source
+            constants.append(instruction(f"LD {HIGH[to]},n", 0))
+        elif to in HIGH:
+            constants.append(instruction(f"LD {to},nn", source))
+        elif source in LOW:
+            pending[to] = LOW[source]
+        else:
+            constants.append(instruction(f"LD {to},n", source & BYTE_MASK))
+    pending = {to: source for to, source in pending.items() if to != source}
     items: list[Item] = []
     while pending:
         unread = [to for to in pending if to not in pending.values()]
         if unread:
-            items += _copy(unread[0], pending.pop(unread[0]))
+            items.append(instruction(f"LD {unread[0]},{pending.pop(unread[0])}"))
         else:
             items += _rotation(pending)
-    for to, source in moves:
-        if source not in HIGH:
-            items.append(instruction(f"LD {to},nn", source))
-    return items
+    return [*items, *constants]
+
+
+EXCHANGE = (("HL", "DE"), ("DE", "HL"))
+EXCHANGED = ("HL", "DE", "H", "L", "D", "E")
+
+
+def _is_plain_exchange(moves: list[Move]) -> bool:
+    """True when HL and DE swap and no other move reads either of them."""
+    others = [m for m in moves if m not in EXCHANGE]
+    return len(others) == len(moves) - 2 and not any(
+        source in EXCHANGED for _, source in others
+    )
 
 
 def _copy(to: str, source: str) -> list[Item]:
@@ -79,15 +111,12 @@ def _copy(to: str, source: str) -> list[Item]:
 
 def _rotation(pending: dict[str, str]) -> list[Item]:
     start = next(iter(pending))
-    if {start, pending[start]} == {"HL", "DE"} and pending[pending[start]] == start:
-        del pending["HL"], pending["DE"]
-        return [instruction("EX DE,HL")]
-    items = [instruction(f"PUSH {start}")]
+    items = [instruction(f"LD A,{start}")]
     current = start
     while (source := pending.pop(current)) != start:
-        items += _copy(current, source)
+        items.append(instruction(f"LD {current},{source}"))
         current = source
-    items.append(instruction(f"POP {current}"))
+    items.append(instruction(f"LD {current},A"))
     return items
 
 
@@ -154,7 +183,11 @@ class _RegisterCode:
             self._zero_high: set[str] = set()
         match item:
             case Const(result, value):
-                yield instruction(f"LD {self._register(result)},nn", value)
+                register = self._register(result)
+                if register in HIGH:
+                    yield instruction(f"LD {register},nn", value)
+                else:
+                    yield instruction(f"LD {register},n", value & BYTE_MASK)
             case Binary():
                 yield from self._binary(item)
             case Unary("rol8", result, operand):
@@ -206,7 +239,8 @@ class _RegisterCode:
             yield instruction("POP HL")
 
     def _call_keeping_registers(self, call: Call) -> Iterator[Item]:
-        saved = [self._register(value) for value in self._allocation.saved[call]]
+        held = [self._register(value) for value in self._allocation.saved[call]]
+        saved = list(dict.fromkeys(PAIR_OF.get(register, register) for register in held))
         for register in saved:
             yield instruction(f"PUSH {register}")
         yield from parallel_moves(
@@ -235,7 +269,7 @@ class _RegisterCode:
             immediates.get(binary.right) == 0 and binary.left not in immediates
         )
         if self._sign_is_exact:
-            yield instruction(f"LD A,{HIGH[self._register(binary.left)]}")
+            yield self._half_to_a(binary.left, HIGH, 8)
             yield instruction("OR A")
         else:
             for half, shift, operation in ((LOW, 0, "SUB "), (HIGH, 8, "SBC A,")):
@@ -304,18 +338,25 @@ class _RegisterCode:
             yield instruction(f"LD {half[to]},A")
 
     def _half_to_a(self, value: Value, half: dict[str, str], shift: int) -> Item:
+        """Loads one byte of a value; a value in a single register has no high byte."""
         constant = self._allocation.immediates.get(value)
-        if constant is None:
-            return instruction(f"LD A,{half[self._register(value)]}")
-        return instruction("LD A,n", constant >> shift & BYTE_MASK)
+        if constant is not None:
+            return instruction("LD A,n", constant >> shift & BYTE_MASK)
+        register = self._register(value)
+        if register not in half:
+            return instruction("LD A,n", 0)
+        return instruction(f"LD A,{half[register]}")
 
     def _half_applied(
         self, operation: str, value: Value, half: dict[str, str], shift: int
     ) -> Item:
         constant = self._allocation.immediates.get(value)
-        if constant is None:
-            return instruction(f"{operation}{half[self._register(value)]}")
-        return instruction(f"{operation}n", constant >> shift & BYTE_MASK)
+        if constant is not None:
+            return instruction(f"{operation}n", constant >> shift & BYTE_MASK)
+        register = self._register(value)
+        if register not in half:
+            return instruction(f"{operation}n", 0)
+        return instruction(f"{operation}{half[register]}")
 
     def _sign_fixed_for_overflow(self) -> Iterator[Item]:
         if self._sign_is_exact:
@@ -443,7 +484,11 @@ class _RegisterCode:
             return
         register = self._register(result)
         yield instruction(f"LD {LOW[register]},A")
-        if result not in facts.low_only and register not in self._zero_high:
+        if (
+            register in HIGH
+            and result not in facts.low_only
+            and register not in self._zero_high
+        ):
             yield instruction(f"LD {HIGH[register]},n", 0)
 
     def _low_byte_to_a(self, value: Value) -> Iterator[Item]:
@@ -456,30 +501,32 @@ class _RegisterCode:
             yield instruction(f"LD A,{LOW[self._register(value)]}")
 
     def _bitwise(self, binary: Binary) -> Iterator[Item]:
-        left, to = self._register(binary.left), self._register(binary.result)
-        mnemonic = BITWISE[binary.op]
-        constant = self._allocation.immediates.get(binary.right)
+        to = self._register(binary.result)
+        operation = f"{BITWISE[binary.op]} "
         for half, shift in ((LOW, 0), (HIGH, 8)):
-            yield instruction(f"LD A,{half[left]}")
-            if constant is None:
-                yield instruction(f"{mnemonic} {half[self._register(binary.right)]}")
-            else:
-                yield instruction(f"{mnemonic} n", constant >> shift & BYTE_MASK)
+            yield self._half_to_a(binary.left, half, shift)
+            yield self._half_applied(operation, binary.right, half, shift)
             yield instruction(f"LD {half[to]},A")
 
     def _step(self, binary: Binary) -> Iterator[Item]:
         to, source = self._register(binary.result), self._register(binary.left)
         amount = self._allocation.immediates[binary.right]
+        step = STEP[binary.op]
         if self._steps_as_a_byte(binary):
             yield instruction(f"DEC {LOW[to]}")
-        elif binary.result in self._facts.low_only:
-            if to != source:
+        elif to not in HIGH or binary.result in self._facts.low_only:
+            if LOW[to] != LOW[source]:
                 yield instruction(f"LD {LOW[to]},{LOW[source]}")
-            yield from [instruction(f"{STEP[binary.op]} {LOW[to]}")] * amount
+            yield from [instruction(f"{step} {LOW[to]}")] * amount
+        elif source not in HIGH:
+            if LOW[to] != source:
+                yield instruction(f"LD {LOW[to]},{source}")
+            yield instruction(f"LD {HIGH[to]},n", 0)
+            yield from [instruction(f"{step} {to}")] * amount
         else:
             if to != source:
                 yield from _copy(to, source)
-            yield from [instruction(f"{STEP[binary.op]} {to}")] * amount
+            yield from [instruction(f"{step} {to}")] * amount
 
     def _steps_as_a_byte(self, binary: Binary) -> bool:
         return binary.result in self._allocation.byte_steps and self._register(
@@ -608,9 +655,12 @@ class _RegisterCode:
     ) -> Iterator[Item]:
         register = self._register(branch.value)
         if_zero, otherwise = self._label(branch.if_zero), self._label(branch.otherwise)
-        if not flags_set:
+        if not flags_set and register in HIGH:
             yield instruction(f"LD A,{HIGH[register]}")
             yield instruction(f"OR {LOW[register]}")
+        elif not flags_set:
+            yield instruction(f"LD A,{register}")
+            yield instruction("OR A")
         if following == branch.otherwise:
             yield instruction("JP Z,nn", if_zero)
         else:

@@ -24,11 +24,26 @@ def after_moves(moves):
     return {"HL": registers.hl, "DE": registers.de, "BC": registers.bc}
 
 
+HALVES = {"H": ("HL", 8), "L": ("HL", 0), "D": ("DE", 8), "E": ("DE", 0), "B": ("BC", 8), "C": ("BC", 0)}
+
+
+def read(state, register):
+    if register in state:
+        return state[register]
+    pair, shift = HALVES[register]
+    return state[pair] >> shift & 0xFF
+
+
 def expected_after(moves):
-    return BEFORE | {
-        to: BEFORE[source] if isinstance(source, str) else source
-        for to, source in moves
-    }
+    state = dict(BEFORE)
+    for to, source in moves:
+        value = read(BEFORE, source) if isinstance(source, str) else source
+        if to in state:
+            state[to] = value
+        else:
+            pair, shift = HALVES[to]
+            state[pair] = state[pair] & ~(0xFF << shift) | (value & 0xFF) << shift
+    return state
 
 
 PERMUTATIONS = [
@@ -48,6 +63,11 @@ OTHER_MOVE_SETS = [
     ),
     pytest.param([("HL", "DE"), ("DE", "HL"), ("BC", 9)], id="swap-and-immediate"),
     pytest.param([("DE", "BC"), ("BC", "DE")], id="swap-without-hl"),
+    pytest.param([("E", "L")], id="single-from-a-pair-takes-its-low-byte"),
+    pytest.param([("B", "C"), ("C", "B")], id="swap-two-singles"),
+    pytest.param([("H", "L"), ("L", "D"), ("D", "H")], id="rotate-three-singles"),
+    pytest.param([("B", 7)], id="constant-into-a-single"),
+    pytest.param([("HL", "DE"), ("DE", "HL"), ("BC", "HL")], id="exchange-with-a-third-reader"),
 ]
 
 
