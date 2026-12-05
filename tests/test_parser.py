@@ -1,0 +1,146 @@
+import re
+
+import pytest
+
+from zf80.errors import CompileError
+from zf80.parser import parse
+from zf80.syntax import Definition, Number, Signature, Times, WordRef
+
+
+def only_definition(source):
+    (definition,) = parse(source).definitions
+    return definition
+
+
+@pytest.mark.parametrize(
+    ("literal", "expected"),
+    [
+        pytest.param("0", 0, id="zero"),
+        pytest.param("200", 200, id="decimal"),
+        pytest.param("65535", 0xFFFF, id="largest-cell"),
+        pytest.param("-1", 0xFFFF, id="negative-wraps-to-a-cell"),
+        pytest.param("-32768", 0x8000, id="most-negative"),
+        pytest.param("$ff", 0xFF, id="hex-lower"),
+        pytest.param("$BEEF", 0xBEEF, id="hex-upper"),
+        pytest.param("%1010", 0b1010, id="binary"),
+        pytest.param("'A'", 65, id="character"),
+        pytest.param("'''", 39, id="quote-character"),
+    ],
+)
+def test_parse_reads_number_literals(literal, expected):
+    definition = only_definition(f": w {literal} ;")
+
+    assert definition.body == (Number(expected),), (
+        f"parse should read {literal} as the cell {expected}"
+    )
+
+
+@pytest.mark.parametrize(
+    ("source", "expected"),
+    [
+        pytest.param(
+            ": nothing ;",
+            Definition("nothing", None, ()),
+            id="empty-body",
+        ),
+        pytest.param(
+            ": Double DUP + ;",
+            Definition("double", None, (WordRef("dup"), WordRef("+"))),
+            id="names-fold-to-lower-case",
+        ),
+        pytest.param(
+            ": nip ( a b -- b ) swap drop ;",
+            Definition(
+                "nip",
+                Signature(("a", "b"), ("b",)),
+                (WordRef("swap"), WordRef("drop")),
+            ),
+            id="signature",
+        ),
+        pytest.param(
+            ": main ( -- ) ;",
+            Definition("main", Signature((), ()), ()),
+            id="empty-signature",
+        ),
+        pytest.param(
+            ": w 1 ( not a signature ) 2 ;",
+            Definition("w", None, (Number(1), Number(2))),
+            id="parentheses-in-a-body-are-comments",
+        ),
+        pytest.param(
+            ": w ( -- n ) 0 3 times i + next ;",
+            Definition(
+                "w",
+                Signature((), ("n",)),
+                (
+                    Number(0),
+                    Number(3),
+                    Times((WordRef("i"), WordRef("+"))),
+                ),
+            ),
+            id="times-loop",
+        ),
+        pytest.param(
+            ": w 2 times 3 times next next ;",
+            Definition(
+                "w",
+                None,
+                (Number(2), Times((Number(3), Times(())))),
+            ),
+            id="nested-times-loops",
+        ),
+    ],
+)
+def test_parse_builds_definitions(source, expected):
+    assert only_definition(source) == expected, (
+        "parse should turn a colon definition into a Definition tree"
+    )
+
+
+def test_parse_keeps_definitions_in_source_order():
+    program = parse(": a ;\n: b ;\n: c ;")
+
+    assert [d.name for d in program.definitions] == ["a", "b", "c"], (
+        "parse should keep definitions in the order they are written"
+    )
+
+
+@pytest.mark.parametrize(
+    ("source", "message", "position"),
+    [
+        pytest.param("dup", "expected ':'", (1, 1), id="stray-top-level-word"),
+        pytest.param(": w 1", "not closed with ';'", (1, 1), id="missing-semicolon"),
+        pytest.param(":", "needs a name", (1, 1), id="missing-name"),
+        pytest.param(": 12 ;", "cannot be a number", (1, 3), id="numeric-name"),
+        pytest.param(": ; ;", "cannot be named", (1, 3), id="reserved-name"),
+        pytest.param(
+            ": a 1\n: b ;",
+            "is a ';' missing",
+            (2, 1),
+            id="definition-inside-definition",
+        ),
+        pytest.param(": w next ;", "without a matching 'TIMES'", (1, 5), id="stray-next"),
+        pytest.param(": w 3 times ;", "not closed with 'NEXT'", (1, 7), id="open-times"),
+        pytest.param(": w ( a b ) ;", "needs '--'", (1, 5), id="signature-without-dashes"),
+        pytest.param(": w ( a -- b", "not closed with ')'", (1, 5), id="open-signature"),
+        pytest.param(": w 1 ( oops ;", "not closed with ')'", (1, 7), id="open-comment"),
+        pytest.param(": w 70000 ;", "does not fit in 16 bits", (1, 5), id="number-too-large"),
+        pytest.param(": w -40000 ;", "does not fit in 16 bits", (1, 5), id="number-too-small"),
+    ],
+)
+def test_parse_reports_errors_with_their_position(source, message, position):
+    with pytest.raises(CompileError, match=re.escape(message)) as raised:
+        parse(source)
+
+    assert (raised.value.line, raised.value.column) == position, (
+        "CompileError should point at the token that caused it"
+    )
+
+
+def test_compile_error_text_starts_with_the_position():
+    with pytest.raises(CompileError) as raised:
+        parse("\n  dup")
+
+    assert str(raised.value).startswith("2:3: "), (
+        "CompileError should print as line:column: message"
+    )

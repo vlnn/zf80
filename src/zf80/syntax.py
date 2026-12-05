@@ -1,0 +1,49 @@
+from dataclasses import dataclass, field
+
+from zf80.lexer import Token
+
+NO_TOKEN = Token("", 0, 0)
+
+
+def _position() -> Token:
+    return field(default=NO_TOKEN, compare=False, repr=False)
+
+
+@dataclass(frozen=True)
+class Signature:
+    inputs: tuple[str, ...]
+    outputs: tuple[str, ...]
+
+
+@dataclass(frozen=True)
+class Number:
+    value: int
+    token: Token = _position()
+
+
+@dataclass(frozen=True)
+class WordRef:
+    name: str
+    token: Token = _position()
+
+
+@dataclass(frozen=True)
+class Times:
+    body: tuple["Node", ...]
+    token: Token = _position()
+
+
+Node = Number | WordRef | Times
+
+
+@dataclass(frozen=True)
+class Definition:
+    name: str
+    signature: Signature | None
+    body: tuple[Node, ...]
+    token: Token = _position()
+
+
+@dataclass(frozen=True)
+class Program:
+    definitions: tuple[Definition, ...]
