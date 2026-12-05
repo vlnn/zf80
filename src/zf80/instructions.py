@@ -55,6 +55,7 @@ def _fixed_rows() -> list[Row]:
         ("CALL nn", "cd", Operand.WORD, 17),
         ("RET", "c9", Operand.NONE, 10),
         ("RLCA", "07", Operand.NONE, 4),
+        ("RLA", "17", Operand.NONE, 4),
         ("LD A,(BC)", "0a", Operand.NONE, 7),
         ("LD A,(DE)", "1a", Operand.NONE, 7),
         ("LD (BC),A", "02", Operand.NONE, 7),
@@ -112,7 +113,7 @@ def _register_rows() -> list[Row]:
 def _shift_rows() -> list[Row]:
     return [
         (f"{name} {register}", bytes([0xCB, base | code]), Operand.NONE, 8)
-        for name, base in (("RR", 0x18), ("SRL", 0x38))
+        for name, base in (("RL", 0x10), ("RR", 0x18), ("SLA", 0x20), ("SRL", 0x38))
         for register, code in REGISTER_CODES.items()
     ]
 
@@ -139,6 +140,7 @@ def _pair_rows() -> list[Row]:
             (f"DEC {pair}", bytes([0x0B | shifted]), Operand.NONE, 6),
             (f"ADD HL,{pair}", bytes([0x09 | shifted]), Operand.NONE, 11),
             (f"SBC HL,{pair}", bytes([0xED, 0x42 | shifted]), Operand.NONE, 15),
+            (f"ADC HL,{pair}", bytes([0xED, 0x4A | shifted]), Operand.NONE, 15),
             (f"PUSH {pair}", bytes([0xC5 | shifted]), Operand.NONE, 11),
             (f"POP {pair}", bytes([0xC1 | shifted]), Operand.NONE, 10),
         ]

@@ -504,4 +504,232 @@ PROGRAMS = [
         (5,),
         id="byte-compared-with-constants-in-turn",
     ),
+    pytest.param(": main 6 7 * ;", (42,), id="multiply-constants"),
+    pytest.param(": main 0 20 times i i * + next ;", (2470,), id="multiply-bytes"),
+    pytest.param(
+        ": main 0 5 times i 300 + i 1000 + * + next ;",
+        (5702,),
+        id="multiply-cells",
+    ),
+    pytest.param(
+        ": scale ( n k -- m ) * ; : main 0 4 times i 7 scale + next ;",
+        (42,),
+        id="multiply-by-a-literal-met-after-inlining",
+    ),
+    pytest.param(
+        ": main 0 10 times i 100 * 7 + i 3 + u/mod + + next ;",
+        (559,),
+        id="divide-with-remainder",
+    ),
+    pytest.param(
+        ": main 0 30 times i 1000 * 50000 + i 1+ u/ + next ;",
+        (54417,),
+        id="quotient-alone",
+    ),
+    pytest.param(
+        ": main 0 30 times i 1000 * 50000 + i 1+ umod + next ;",
+        (177,),
+        id="remainder-alone",
+    ),
+    pytest.param(
+        "create b 2 allot : main 200 b c! 7 b 1+ c! b c@ b 1+ c@ u/mod ;",
+        (4, 28),
+        id="divide-bytes",
+    ),
+    pytest.param(
+        ": main 0 3 times 60000 i + 40000 i + u/mod + + next ;",
+        (60003,),
+        id="divide-by-a-large-divisor",
+    ),
+    pytest.param(
+        ": main 0 20 times i 2500 * 9 + 300 i + u/mod + + next ;",
+        (4449,),
+        id="divide-cells",
+    ),
+    pytest.param(
+        ": main 0 10 times i 1000 * 8 u/ + next ;",
+        (5625,),
+        id="divide-by-a-power-of-two",
+    ),
+    pytest.param(
+        ": main 0 10 times i 7 * 8 umod + next ;",
+        (35,),
+        id="remainder-of-a-power-of-two",
+    ),
+    pytest.param(
+        "create b 2 allot : main 1234 b ! b @ 1 u/mod ;",
+        (0, 1234),
+        id="divide-by-one",
+    ),
+    pytest.param(
+        "create w 4 allot : main 50000 w ! 3000 w 2 + ! w @ w 2 + @ um* ;",
+        (53632, 2288),
+        id="multiply-to-a-double",
+    ),
+    pytest.param(
+        "create b 1 allot : main 49 b c! b c@ 1000 um* ;",
+        (49000, 0),
+        id="multiply-to-a-double-that-fits-a-cell",
+    ),
+    pytest.param(
+        "create b 1 allot : main 177 b c! b c@ 63 and 1000 um* ;",
+        (49000, 0),
+        id="multiply-to-a-double-proven-to-fit-a-cell",
+    ),
+    pytest.param(": main 1 2 3 4 2swap ;", (3, 4, 1, 2), id="2swap"),
+    pytest.param(": main 1 2 3 4 2over ;", (1, 2, 3, 4, 1, 2), id="2over"),
+    pytest.param(": main $ffff 1 1 0 d+ ;", (0, 2), id="double-add-of-constants"),
+    pytest.param(
+        "create v 8 allot : set ( a b c d -- ) v 6 + ! v 4 + ! v 2 + ! v ! ; : get ( -- a b c d ) v @ v 2 + @ v 4 + @ v 6 + @ ; : main $ffff 1 1 0 set get d+ ;",
+        (0, 2),
+        id="double-add-carries-into-the-high-cell",
+    ),
+    pytest.param(
+        "create v 8 allot : set ( a b c d -- ) v 6 + ! v 4 + ! v 2 + ! v ! ; : get ( -- a b c d ) v @ v 2 + @ v 4 + @ v 6 + @ ; : main $1234 5 $0100 7 set get d+ ;",
+        (0x1334, 12),
+        id="double-add-without-a-carry",
+    ),
+    pytest.param(
+        "create v 8 allot : set ( a b c d -- ) v 6 + ! v 4 + ! v 2 + ! v ! ; : get ( -- a b c d ) v @ v 2 + @ v 4 + @ v 6 + @ ; : main $ffff $ffff 2 0 set get d+ ;",
+        (1, 0),
+        id="double-add-wraps",
+    ),
+    pytest.param(
+        "create v 8 allot : set ( a b c d -- ) v 6 + ! v 4 + ! v 2 + ! v ! ; : get ( -- a b c d ) v @ v 2 + @ v 4 + @ v 6 + @ ; : main 0 2 1 0 set get d- ;",
+        (0xFFFF, 1),
+        id="double-subtract-borrows-from-the-high-cell",
+    ),
+    pytest.param(
+        "create v 8 allot : set ( a b c d -- ) v 6 + ! v 4 + ! v 2 + ! v ! ; : get ( -- a b c d ) v @ v 2 + @ v 4 + @ v 6 + @ ; : main 5 5 3 2 set get d- ;",
+        (2, 3),
+        id="double-subtract-without-a-borrow",
+    ),
+    pytest.param(
+        "create v 8 allot : set ( a b c d -- ) v 6 + ! v 4 + ! v 2 + ! v ! ; : get ( -- a b c d ) v @ v 2 + @ v 4 + @ v 6 + @ ; : main 0 0 1 0 set get d- ;",
+        (0xFFFF, 0xFFFF),
+        id="double-subtract-wraps",
+    ),
+    pytest.param(
+        ": main 1 0 1 0 40 times 2swap 2over d+ next 2swap 2drop ;",
+        (3128, 4088),
+        id="double-fibonacci",
+    ),
+    pytest.param(
+        ": main 0 0 50 times i 1000 um* d+ next ;",
+        (45352, 18),
+        id="double-total-of-products-that-fit-a-cell",
+    ),
+    pytest.param(
+        ": main 0 0 4 times 50000 i + 3000 um* d+ next ;",
+        (35920, 9155),
+        id="double-total-of-double-products",
+    ),
+    pytest.param(
+        ": main $ffff $ffff 30 times 40000 0 d- next ;",
+        (45183, 65517),
+        id="double-countdown",
+    ),
+    pytest.param(
+        ": main 0 0 300 times 255 0 d+ next ;",
+        (10964, 1),
+        id="double-total-of-bytes",
+    ),
+    pytest.param("10 constant ten : main ten ten + ;", (20,), id="constant"),
+    pytest.param("-1 constant true : main true ;", (0xFFFF,), id="negative-constant"),
+    pytest.param("variable v : main 7 v ! v @ 1+ ;", (8,), id="variable"),
+    pytest.param(
+        "4 constant n create buf n allot 9 c, : main buf n + c@ ;",
+        (9,),
+        id="constant-sizes-data",
+    ),
+    pytest.param("create b 2 allot : main 5 b ! b @ negate ;", (65531,), id="negate"),
+    pytest.param(
+        "create w 4 allot : pair ( a b -- a b ) w 2 + ! w ! w @ w 2 + @ ; : main -9 9 pair abs swap abs ;",
+        (9, 9),
+        id="abs",
+    ),
+    pytest.param("create w 4 allot : pair ( a b -- a b ) w 2 + ! w ! w @ w 2 + @ ; : main 7 2 pair /mod ;", (1, 3), id="signed-divide"),
+    pytest.param(
+        "create w 4 allot : pair ( a b -- a b ) w 2 + ! w ! w @ w 2 + @ ; : main -7 2 pair /mod ;",
+        (65535, 65533),
+        id="signed-divide-negative-dividend",
+    ),
+    pytest.param(
+        "create w 4 allot : pair ( a b -- a b ) w 2 + ! w ! w @ w 2 + @ ; : main 7 -2 pair /mod ;",
+        (1, 65533),
+        id="signed-divide-negative-divisor",
+    ),
+    pytest.param(
+        "create w 4 allot : pair ( a b -- a b ) w 2 + ! w ! w @ w 2 + @ ; : main -7 -2 pair /mod ;",
+        (65535, 3),
+        id="signed-divide-both-negative",
+    ),
+    pytest.param("create w 4 allot : pair ( a b -- a b ) w 2 + ! w ! w @ w 2 + @ ; : main -100 7 pair / ;", (65522,), id="signed-quotient"),
+    pytest.param("create w 4 allot : pair ( a b -- a b ) w 2 + ! w ! w @ w 2 + @ ; : main -100 7 pair mod ;", (65534,), id="signed-remainder"),
+    pytest.param("create w 4 allot : pair ( a b -- a b ) w 2 + ! w ! w @ w 2 + @ ; : main $8001 1 pair d2* ;", (2, 3), id="double-twice"),
+    pytest.param(
+        "create v 8 allot : set ( a b c d -- ) v 6 + ! v 4 + ! v 2 + ! v ! ; : get ( -- a b c d ) v @ v 2 + @ v 4 + @ v 6 + @ ; : main 1 2 1 2 set get d= ;",
+        (0xFFFF,),
+        id="doubles-equal",
+    ),
+    pytest.param(
+        "create v 8 allot : set ( a b c d -- ) v 6 + ! v 4 + ! v 2 + ! v ! ; : get ( -- a b c d ) v @ v 2 + @ v 4 + @ v 6 + @ ; : main 1 2 1 3 set get d= 1 2 0 2 set get d= ;",
+        (0, 0),
+        id="doubles-differ-in-either-cell",
+    ),
+    pytest.param(
+        "create w 4 allot : pair ( a b -- a b ) w 2 + ! w ! w @ w 2 + @ ; : main 100 7 pair 2dup u/ rot rot 2dup u/ rot rot umod ;",
+        (14, 14, 2),
+        id="same-division-written-twice",
+    ),
+    pytest.param(
+        "create w 4 allot : pair ( a b -- a b ) w 2 + ! w ! w @ w 2 + @ ; : main 100 7 pair 2dup umod rot rot 2dup u/ rot rot umod ;",
+        (2, 14, 2),
+        id="same-remainder-written-twice",
+    ),
+    pytest.param(
+        "create w 4 allot : pair ( a b -- a b ) w 2 + ! w ! w @ w 2 + @ ; : main 50000 3000 pair 2dup um* 2swap um* d+ ;",
+        (41728, 4577),
+        id="same-double-product-written-twice",
+    ),
+    pytest.param(
+        "create w 4 allot : pair ( a b -- a b ) w 2 + ! w ! w @ w 2 + @ ; "
+        ": main 50000 3000 pair 2dup * rot rot um* + + ;",
+        (44016,),
+        id="product-beside-its-double",
+    ),
+    pytest.param(
+        "create w 4 allot create b 1 allot "
+        ": main $ffff w ! $ffff w 2 + ! 7 b c! b c@ 3 + w ! b c@ w 2 + ! w @ w 2 + @ ;",
+        (10, 7),
+        id="byte-stored-as-a-cell-clears-the-high-byte",
+    ),
+    pytest.param(
+        "create t 40 allot "
+        ": main t 8 times i 3 * over ! 5 + next drop  0 t 8 times dup @ rot + swap 5 + next drop ;",
+        (84,),
+        id="bytes-stored-as-cells-through-a-stepped-pointer",
+    ),
+    pytest.param(
+        "create t 40 allot "
+        ": main t 8 times i 300 + over !  i 7 * over 2 + !  5 + next drop "
+        "0 t 8 times dup @ over 2 + @ + rot + swap 5 + next drop ;",
+        (2624,),
+        id="two-cells-a-record-through-a-stepped-pointer",
+    ),
+    pytest.param(
+        "create t 16 allot "
+        ": main t 8 times i over ! 2 + next drop "
+        "t 8 times dup @ 1+ over ! 2 + next drop "
+        "0 t 8 times dup @ rot + swap 2 + next drop ;",
+        (36,),
+        id="cells-fetched-and-stored-back-through-one-pointer",
+    ),
+    pytest.param(
+        "create t 12 allot "
+        ": main 500 t ! 20 t 2 + ! 3 t 4 + ! "
+        "t dup @ over 2 + @ + over 4 + @ + swap 6 + ! t 6 + @ ;",
+        (523,),
+        id="several-cells-of-one-record-added-and-stored",
+    ),
 ]

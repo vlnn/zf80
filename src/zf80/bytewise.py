@@ -38,6 +38,8 @@ THROUGH_HL = "through-hl"
 CELL_LOGIC = "cell-logic"
 COMPARE = "compare"
 COMPARISONS = ("lt", "eq")
+CARRY = "carry"
+CARRIES = ("carry", "borrow")
 WIDE_WITH_CONSTANT = "wide-with-constant"
 
 Immediates = dict[Value, int | str]
@@ -66,6 +68,8 @@ def steps_in_place(binary: Binary, immediates: Immediates) -> bool:
 def path(binary: Binary, facts: ByteFacts, immediates: Immediates) -> str:
     if binary.op in COMPARISONS:
         return COMPARE
+    if binary.op in CARRIES:
+        return CARRY
     computable = facts.computable_in_a(binary.result)
     if facts.in_a & {binary.result, binary.left, binary.right}:
         return BYTE if computable else WIDE_WITH_BYTE
@@ -105,11 +109,11 @@ def _low_only(function: Function, immediates: Immediates) -> frozenset[Value]:
         match item:
             case Load8(_, address) | Store8(_, address) | Load16(_, address):
                 return (address,)
-            case Store16() | Unary("shr1"):
+            case Store16() | Unary("shr1" | "copy"):
                 return operands(item)
             case Binary("and", _, left, right) if _is_small(right, immediates):
                 return ()
-            case Binary(op, _, left, right) if op in COMPARISONS:
+            case Binary(op, _, left, right) if op in COMPARISONS + CARRIES:
                 return (left, right)
             case Binary(_, result, left, right):
                 return () if result in low else (left, right)
@@ -148,7 +152,7 @@ def _byte(
 
     def holds(item: Instruction) -> bool:
         match item:
-            case Load8() | Unary("rol8" | "widen"):
+            case Load8() | Unary("rol8" | "widen") | Binary("carry" | "borrow"):
                 return True
             case Const(_, value):
                 return isinstance(value, int) and value <= BYTE_MAX
@@ -223,7 +227,7 @@ def _in_a(
                 return stored == value and address != value
             case Unary("rol8"):
                 return True
-            case Binary(op) if op in COMPARISONS:
+            case Binary(op) if op in COMPARISONS + CARRIES:
                 return False
             case Binary(op, result, left, right) if computable(result):
                 return op != "sub" or left == value

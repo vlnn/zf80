@@ -50,6 +50,8 @@ STACK_WORDS = {
     "swap": (2, lambda a, b: (b, a)),
     "over": (2, lambda a, b: (a, b, a)),
     "rot": (3, lambda a, b, c: (b, c, a)),
+    "2swap": (4, lambda a, b, c, d: (c, d, a, b)),
+    "2over": (4, lambda a, b, c, d: (a, b, c, d, a, b)),
 }
 BINARY_WORDS = {
     "+": "add",
@@ -59,7 +61,10 @@ BINARY_WORDS = {
     "xor": "xor",
     "<": "lt",
     "=": "eq",
+    "*": "mul",
 }
+PAIRED_WORDS = {"u/mod": ("umod", "udiv"), "um*": ("mul", "mulhi")}
+DOUBLE_WORDS = {"d+": ("add", "carry"), "d-": ("sub", "borrow")}
 UNARY_WORDS = {"rol8": "rol8", "u2/": "shr1"}
 FETCHES = {"c@": Load8, "@": Load16}
 STORES = {"c!": Store8, "!": Store16}
@@ -214,7 +219,6 @@ class _WordLowering:
         self._exited = False
         self._exit_counts: list[int] = []
         self._aliases: dict[Value, Value] = {}
-        self._literals: dict[Value, int] = {}
         self._blocks: list[Block] = []
         self._open("entry", ())
 
@@ -310,8 +314,11 @@ class _WordLowering:
             self._push(result)
         elif name in STORES:
             self._emit(STORES[name](*self._pop(2, token)))
-        elif name == "*":
-            self._push(self._product(*self._pop(2, token), token))
+        elif name in DOUBLE_WORDS:
+            self._push(*self._double(*DOUBLE_WORDS[name], *self._pop(4, token)))
+        elif name in PAIRED_WORDS:
+            left, right = self._pop(2, token)
+            self._push(*(self._binary(op, left, right) for op in PAIRED_WORDS[name]))
         elif self._lowering.has_data(name):
             self._push(self._const(data_label(name)))
         elif self._lowering.defines(name):
@@ -480,26 +487,7 @@ class _WordLowering:
     def _const(self, value: int | str) -> Value:
         result = self._value()
         self._emit(Const(result, value))
-        if isinstance(value, int):
-            self._literals[result] = value
         return result
-
-    def _product(self, left: Value, right: Value, token: Token) -> Value:
-        """Multiplies by a literal with shifts and adds, high bit first."""
-        if left in self._literals:
-            left, right = right, left
-        if right not in self._literals:
-            raise CompileError(
-                "'*' needs a literal on one side until the runtime library exists",
-                token,
-            )
-        product = None
-        for bit in f"{self._literals[right]:b}":
-            if product is not None:
-                product = self._binary("add", product, product)
-            if bit == "1":
-                product = left if product is None else self._binary("add", product, left)
-        return self._const(0) if product is None else product
 
     def _begin(self, node: Begin) -> None:
         """Lowers BEGIN loops; slots the loop leaves alone keep their value."""
@@ -556,6 +544,15 @@ class _WordLowering:
         self._aliases.update(aliases)
         self._open(after, ())
         self._stack = [aliases.get(value, value) for value in leaving]
+
+    def _double(
+        self, op: str, carry: str, low: Value, high: Value, other_low: Value, other_high: Value
+    ) -> tuple[Value, Value]:
+        """Adds or subtracts two cells apiece; what the low cells carry or
+        borrow goes into the high ones."""
+        carried = self._binary(carry, low, other_low)
+        highs = self._binary(op, high, other_high)
+        return self._binary(op, low, other_low), self._binary(op, highs, carried)
 
     def _binary(self, op: str, left: Value, right: Value) -> Value:
         result = self._value()

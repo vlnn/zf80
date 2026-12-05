@@ -8,7 +8,8 @@ NONE: frozenset[str] = frozenset()
 ACCUMULATOR = frozenset("A")
 REGISTER_NAMES = ("A", "B", "C", "D", "E", "H", "L", "BC", "DE", "HL")
 ARITHMETIC = ("ADD", "ADC", "SUB", "SBC", "AND", "OR", "XOR")
-IN_PLACE = ("INC", "DEC", "RR", "SRL")
+IN_PLACE = ("INC", "DEC", "RL", "RR", "SLA", "SRL")
+ROTATE_A = ("RLCA", "RLA")
 LEAVE_A_AS_IT_IS = ("OR A", "AND A")
 TOUCH_NOTHING = ("NOP", "DI", "JP")
 
@@ -36,7 +37,7 @@ def effect(mnemonic: str) -> Effect:
         return Effect(ACCUMULATOR | _named(operands[0]), NONE)
     if name in IN_PLACE:
         return Effect(_named(operands[0]), _named(operands[0]))
-    if name == "RLCA":
+    if name in ROTATE_A:
         return Effect(ACCUMULATOR, ACCUMULATOR)
     if name == "PUSH":
         return Effect(_named(operands[0]), NONE)

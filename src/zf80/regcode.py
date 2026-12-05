@@ -48,6 +48,7 @@ WIDE_OPERATIONS = {
     "add": ((LOW, 0, "ADD A,"), (HIGH, 8, "ADC A,")),
     "sub": ((LOW, 0, "SUB "), (HIGH, 8, "SBC A,")),
 }
+CARRY_FROM = {"carry": "add", "borrow": "sub"}
 BYTE_OPERATIONS = {
     "add": "ADD A,",
     "sub": "SUB ",
@@ -227,7 +228,7 @@ class _RegisterCode:
                 yield from self._low_byte_to_a(operand)
                 yield instruction("RLCA")
                 yield from self._byte_from_a(result, (operand,))
-            case Unary("widen", result, operand):
+            case Unary("widen" | "copy", result, operand):
                 to, source = self._register(result), self._register(operand)
                 if source in HIGH:
                     if to != source:
@@ -463,12 +464,24 @@ class _RegisterCode:
                 yield from self._bitwise(binary)
             case bytewise.COMPARE:
                 yield from self._compare(binary)
+            case bytewise.CARRY:
+                yield from self._carry(binary)
             case bytewise.WIDE_WITH_CONSTANT:
                 yield from self._wide_with_constant(binary)
             case _ if binary.op == "add":
                 yield from self._add(binary)
             case _:
                 yield from self._subtract(binary)
+
+    def _carry(self, binary: Binary) -> Iterator[Item]:
+        """Adds or subtracts both cells for the carry alone, which ends up in A
+        as 0 or 1."""
+        for half, shift, operation in WIDE_OPERATIONS[CARRY_FROM[binary.op]]:
+            yield self._half_to_a(binary.left, half, shift)
+            yield self._half_applied(operation, binary.right, half, shift)
+        yield instruction("LD A,n", 0)
+        yield instruction("RLA")
+        yield from self._byte_from_a(binary.result, ())
 
     def _at(self, address: Value, template: str) -> Item:
         """An instruction addressing memory through a pair or at a known address."""
@@ -490,6 +503,12 @@ class _RegisterCode:
         yield from map(instruction, mnemonics)
 
     def _store_cell(self, source: str, address: Value) -> Iterator[Item]:
+        if source not in HIGH:
+            yield instruction(f"LD (HL),{source}")
+            yield instruction("INC HL")
+            yield instruction("LD (HL),n", 0)
+            yield from map(instruction, self._back_to(address))
+            return
         if source == ACCUMULATOR:
             mnemonics = ("LD A,L", "LD (HL),A", "LD A,H", "INC HL", "LD (HL),A", "DEC HL")
         else:
@@ -502,8 +521,14 @@ class _RegisterCode:
         yield from map(instruction, mnemonics)
 
     def _back_to(self, address: Value) -> tuple[str, ...]:
-        """Steps HL back to the cell's address, unless nobody reads it again."""
-        return ("DEC HL",) if address in self._live_after[self._position] else ()
+        """Steps HL back to the cell's address if HL holds anything still wanted:
+        the address itself, or the value it was copied from."""
+        registers = self._allocation.registers
+        kept = any(
+            registers.get(value) == ACCUMULATOR
+            for value in self._live_after[self._position]
+        )
+        return ("DEC HL",) if kept else ()
 
     def _store(self, store: Store8) -> Iterator[Item]:
         immediates = self._allocation.immediates

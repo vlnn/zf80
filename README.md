@@ -3,9 +3,10 @@
 A minimal Forth-like language and an optimising whole-program cross-compiler
 for the Z80. The design is in [DESIGN.md](DESIGN.md).
 
-The compiler is a walking skeleton: it compiles a small subset of the
-language end to end, correctly but slowly. Section 11 of the design tracks
-progress.
+The language as the compiler accepts it today is described in
+[LANGUAGE.md](LANGUAGE.md). Section 11 of the design tracks progress: all
+fifteen benchmark kernels are ported, and together they cost 0.997 times
+what x80cc's builds cost.
 
 ## Usage
 

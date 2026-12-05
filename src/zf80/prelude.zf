@@ -7,3 +7,15 @@
 : tuck  ( a b -- b a b )     swap over ;
 : 2dup  ( a b -- a b a b )   over over ;
 : 2drop ( a b -- )           drop drop ;
+: u/    ( a b -- quotient )  u/mod nip ;
+: umod  ( a b -- remainder ) u/mod drop ;
+: negate ( n -- n )          0 swap - ;
+: abs   ( n -- u )           dup 0 < if negate then ;
+: /mod  ( a b -- remainder quotient )
+  a abs  b abs  u/mod
+  a b xor 0 < if negate then
+  swap  a 0 < if negate then  swap ;
+: /     ( a b -- quotient )  /mod nip ;
+: mod   ( a b -- remainder ) /mod drop ;
+: d2*   ( lo hi -- lo hi )   2dup d+ ;
+: d=    ( alo ahi blo bhi -- flag )  ahi bhi =  alo blo =  and ;

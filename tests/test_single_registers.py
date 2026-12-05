@@ -2,6 +2,7 @@ from pathlib import Path
 
 import pytest
 
+from zf80.ir import Store16
 from zf80.lower import lower
 from zf80.optimize import optimize
 from zf80.parser import parse
@@ -43,4 +44,26 @@ def test_byte_values_in_the_crc_kernel_share_a_pair():
 def test_single_registers_are_used_only_where_a_byte_suffices(source, expects_singles):
     assert bool(singles_in(registers_of(source))) == expects_singles, (
         "a value should take a single register only if every use reads one byte"
+    )
+
+
+BYTE_STORED_AS_A_CELL = "create t 40 allot : main t 8 times i 3 * over ! 5 + next drop ;"
+
+
+def test_byte_stored_as_a_cell_takes_a_single_register():
+    main = optimize(lower(parse(BYTE_STORED_AS_A_CELL))).functions["main"]
+    allocation = allocate(main)
+    stored = [
+        allocation.registers[item.value]
+        for block in allocation.function.blocks
+        for item in block.instructions
+        if isinstance(item, Store16)
+    ]
+
+    assert ([register in PAIR_OF for register in stored], allocation.spill_slots) == (
+        [True],
+        (),
+    ), (
+        "a value known to fit a byte should be stored as a cell from one register, "
+        "its high byte written as zero, leaving a pair free for the pointer"
     )

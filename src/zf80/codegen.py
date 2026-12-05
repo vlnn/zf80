@@ -32,17 +32,30 @@ from zf80.labels import (
 )
 from zf80.lower import ENTRY
 from zf80.errors import CompileError
-from zf80.regalloc import ABI_REGISTERS, allocate
+from zf80.placement import placed
+from zf80.regalloc import ABI_REGISTERS
 from zf80.regcode import register_code
+from zf80.runtime import ROUTINES, is_routine
 
 SLOT_SIZE = 2
 
+CARRY_FLAG_AS_A_CELL = (
+    "SBC A,A",
+    "LD E,A",
+    "LD D,A",
+    "XOR A",
+    "LD H,A",
+    "LD L,A",
+    "SBC HL,DE",
+)
 COMPUTE_HL_OP_DE = {
     "add": ("ADD HL,DE",),
     "sub": ("OR A", "SBC HL,DE"),
     "and": ("LD A,L", "AND E", "LD L,A", "LD A,H", "AND D", "LD H,A"),
     "or": ("LD A,L", "OR E", "LD L,A", "LD A,H", "OR D", "LD H,A"),
     "xor": ("LD A,L", "XOR E", "LD L,A", "LD A,H", "XOR D", "LD H,A"),
+    "carry": ("ADD HL,DE", *CARRY_FLAG_AS_A_CELL),
+    "borrow": ("OR A", "SBC HL,DE", *CARRY_FLAG_AS_A_CELL),
 }
 
 
@@ -50,7 +63,7 @@ def generate(module: Module) -> list[Item]:
     code: list[Item] = []
     slots: list[Item] = []
     for function in module.functions.values():
-        allocation = allocate(function, is_entry=function.name == ENTRY)
+        allocation = placed(function, is_entry=function.name == ENTRY)
         if allocation is None and function.name != ENTRY:
             raise CompileError(
                 f"'{function.name}' is recursive and needs more than three "
@@ -64,7 +77,25 @@ def generate(module: Module) -> list[Item]:
             slots += _result_slots(function)
             for slot in allocation.spill_slots:
                 slots += [Label(slot), Space(SLOT_SIZE)]
-    return [*_startup(module.functions[ENTRY]), *code, *slots, *_data(module)]
+    return [
+        *_startup(module.functions[ENTRY]),
+        *code,
+        *_routines_called(module),
+        *slots,
+        *_data(module),
+    ]
+
+
+def _routines_called(module: Module) -> Iterator[Item]:
+    called = {
+        item.callee
+        for function in module.functions.values()
+        for block in function.blocks
+        for item in block.instructions
+        if isinstance(item, Call) and is_routine(item.callee)
+    }
+    for name in sorted(called):
+        yield from ROUTINES[name].items
 
 
 def _data(module: Module) -> Iterator[Item]:

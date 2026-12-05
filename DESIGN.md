@@ -752,48 +752,137 @@ x80cc's. What is left is the outer loop: both sums and the 16-bit pass
 counter live in memory, and the counter is loaded again right after it
 is stored (cheaper spills, below).
 
+**Milestone 5, done.** All fifteen kernels are ported and return the x80cc
+checksums. The suite costs 1 300 911 T-states against x80cc's 1 304 861,
+which is 0.997×, inside the 10% of section 2.2; the worst single kernel is
+k_bytes at 1.26×, inside the 1.5× ceiling.
+
+| Kernel | zf80 T-states | zf80 bytes | x80cc T-states | x80cc bytes | Ratio |
+|---|---:|---:|---:|---:|---:|
+| k_muldiv | 134 921 | 307 | 180 277 | 47 | 0.75 |
+| k_long | 25 610 | 187 | 53 777 | 155 | 0.48 |
+| k_struct | 8 451 | 171 | 8 937 | 135 | 0.95 |
+| The twelve earlier kernels | 1 131 929 | | 1 061 870 | | 1.07 |
+| All fifteen | 1 300 911 | | 1 304 861 | | 0.997 |
+
+zf80's byte counts include the runtime routines a kernel calls.
+
+What was added:
+
+- **Runtime routines** (`runtime.py`): multiplication and division in
+  machine code, each taking HL and DE and returning in HL then DE, and
+  each stating how large its arguments may be. Bytes multiply and divide
+  in 8 unrolled steps, a divisor up to 128 skips the overflow test, and
+  the general 16-bit forms take anything. Only routines that are called
+  are part of the image. Each is checked against the emulator over the
+  edges of its range.
+- **`*`, `U/MOD`, `UM*`, `D+` and `D-` lower to pure operations**
+  (`mul`, `mulhi`, `udiv`, `umod`, `carry`, `borrow`), so constants fold
+  and range analysis bounds products, quotients, remainders and carries.
+- **Expansion** (`expansion.py`), after inlining: a result whose range is
+  a single number becomes that number; a constant multiplier becomes
+  shifts and adds; a power of two as divisor becomes a shift or a mask;
+  the rest becomes a call to the fastest routine that takes arguments
+  this large. One call returns both cells of a double product, or
+  quotient and remainder together.
+- **Language:** `CONSTANT`, `VARIABLE`, `2SWAP`, `2OVER`; in the prelude
+  `U/`, `UMOD`, `NEGATE`, `ABS`, signed `/MOD`, `/` and `MOD` (truncating,
+  on top of `U/MOD`), `D2*` and `D=`.
+- **`LANGUAGE.md`** describes the language as built. Tests run every
+  example in it, check that it mentions every word the compiler knows,
+  and check each listed error against the compiler's text. The word
+  reference is written by hand, not generated as section 10 planned.
+
+How the three kernels come out:
+
+- **k_muldiv.** Ranges show `i` and `i 7 UMOD 1+` to be small, so the
+  kernel calls the byte multiply, the byte-by-small divide and the
+  cell-by-small divide. Of the 1 360 T-states a pass, about 1 010 are
+  inside the three routines and 350 round them: the calls, and the pushes,
+  pops and spills that keep values alive across them.
+- **k_long.** `UM*` of a count below 50 and 1000 is shown to fit a cell,
+  so it is shifts and adds and its high cell is 0. Only the low cell of
+  the second total is returned, so its high cell is never computed. The
+  first loop holds two doubles and a counter, five cells for three
+  pairs, and costs about 390 T-states a pass, most of it spills.
+- **k_struct.** The port steps a pointer by the record size. It first
+  cost 10 403 (1.16×), because a pointer through which cells are read or
+  written was tied to HL for its whole life and so ended up in memory;
+  "Cells through a pointer" below is the fix. Written with an index,
+  `i 5 * points +` at each access, the kernel costs 10 872 (1.22×): the
+  product is rebuilt for every field, because induction variables are
+  only recognised as a counter plus or minus something fixed.
+
+**Cells through a pointer.** Two changes to how cells are reached, which
+took k_struct from 10 403 to 8 451 and k_sort from 161 077 to 156 622:
+
+- **An address no longer has to live in HL.** A cell is read or written
+  through HL, and a value used as such an address used to be confined to
+  HL from its definition to its last use. Two addresses alive together,
+  `p` and `p 2 +`, then could not both be placed and one went to memory.
+  Each access now gets a copy of its address for HL, and the address
+  lives in any pair. That also leaves HL to arithmetic, which is what
+  k_sort's fill loop gains from.
+- **Staying in HL remains possible** where it is cheaper. A copy holds
+  what its source holds, so the two may share HL, and the access then
+  steps HL back as before. `placement.py` allocates with addresses kept
+  out of HL first; if values end up in memory it also tries letting them
+  stay, and keeps whichever code is estimated cheaper.
+- **A value known to fit a byte is stored as a cell from one register,**
+  its high byte written as zero. Two such values share a pair, which is
+  what frees a pair for the pointer in k_struct's fill loop.
+
+Decisions taken here that the design left open:
+
+- Signed division truncates toward zero, as C does.
+- The unsigned forms are the primitives (`U/MOD`), and the signed words
+  are prelude definitions on top of them.
+- A carry between the cells of a double is a value, 0 or 1, not a CPU
+  flag handed from one instruction to the next. It costs about 30
+  T-states more per `D+` than `ADC` would, and it lets every existing
+  pass treat it like any other value.
+
+Not done in this milestone:
+
+- `D2/`, `D<` and `U<`.
+- Routines do not declare which registers they destroy; every value live
+  across a call is pushed and popped.
+- The slot-only generator still takes over for a word with more than
+  three inputs or results that is not inlined, and for a `main` that
+  leaves more than three computed values.
+
 ### What comes next
 
-**Where the par gate stands.** The gate is the whole suite within 10% of
-x80cc's 1 304 861 T-states, which is 1 435 347. The twelve ported kernels
-cost 1 136 384. That leaves 298 963 for k_muldiv, k_long and k_struct,
-against x80cc's 242 991 for the three: they have to land within 1.23×.
-The twelve are 74 514 T-states over x80cc; the steps below are ordered by
-how much of that each can remove and how many kernels it touches.
+**Where the par gate stands.** The suite is at 0.997× of x80cc and no
+kernel is over 1.26×, so both conditions of section 2.2 hold. Nothing
+enforces them yet.
 
-1. **Milestone 5: runtime library and the last three kernels.** This is the
-   largest unknown, 19% of the suite, and k_muldiv alone is 180 277.
-   - Language: general `*`, `/`, `MOD` and `/MOD`; `CONSTANT` and
-     `VARIABLE`; 32-bit add, subtract and shift for k_long; field offsets
-     for k_struct (already base plus constant, which folds).
-   - Runtime words are hand-written assembly, included only when used and
-     kept out of line, each declaring which registers it takes, returns
-     and destroys, so the allocator keeps values alive across the call
-     without saving everything.
-   - Multiply and divide by a constant stay inline where shifts and adds
-     are cheaper; ranges pick an 8-bit routine when both sides fit a byte.
-   - `LANGUAGE.md` is written in this milestone, since this is where the
-     word list settles.
-2. **Cheaper spills.** A spill slot becomes the operand of the instruction
+1. **Milestone 6: the gate as a test.** One test fails when the suite
+   total passes 1.10× or any kernel passes 1.5×; code size is reported
+   next to it. `-Os` and `-O3` are defined as limits on copying, inlining
+   and unrolling rather than as separate pipelines.
+2. **Scaled induction variables.** A value that is linear in a loop
+   counter, such as `i 5 * base +`, becomes a stepped pointer. This takes
+   the indexed k_struct from 1.22× to about where the stepped port is,
+   and applies to every array of cells or records.
+3. **Cheaper spills.** A spill slot becomes the operand of the instruction
    that reads it (`LD HL,nn` patched in place, 10 T-states against 16 or
    20), which the design allows everywhere. Byte values get byte slots
    read through A. A value stored at the bottom of a loop is not loaded
    again by the test copied there. Touches every kernel that spills:
-   k_sort, k_sieve, k_string, k_bits, k_calls.
-3. **Reading memory once.** Value numbering for sums, and reuse of a
+   k_long, k_sort, k_sieve, k_string, k_bits, k_calls.
+4. **Calls that say what they destroy.** Runtime routines declare the
+   registers they use, so values in the others stay where they are
+   (k_muldiv).
+5. **Reading memory once.** Value numbering for sums, and reuse of a
    fetched cell or byte while no store can have changed it (k_sort's swap,
    k_columns' double `C@`).
-4. **Branches on known values.** Done; see "Flags and compares" above.
-5. **A better estimate, then unrolling.** The estimate learns trip counts
+6. **A better estimate, then unrolling.** The estimate learns trip counts
    that are constants or bounded by ranges and treats the arms of an `IF`
    as taken half the time; that fixes the k_sieve choice recorded above.
    With that in place, small loops with a constant count are unrolled when
    the estimate says so (k_bytes, k_crc's 8-bit inner loop, k_memset,
    k_sieve's fill), bounded by a size limit that `-Os` and `-O3` move.
-6. **Milestone 6: the gate as a test.** One test fails when the suite total
-   passes 1.10× or any kernel passes 1.5×; code size is reported next to
-   it. `-Os` and `-O3` are defined as limits on copying, inlining and
-   unrolling rather than as separate pipelines.
 7. **Milestone 7** as planned: banking for 128K and 256K, `.sna`, vectors,
    the profiler report, and a tuning mode that measures candidates in the
    emulator for programs that terminate.
@@ -804,6 +893,8 @@ Debts to clear along the way, none of them tied to a kernel:
   cost-driven choice does not allocate the same function repeatedly.
 - A word with more than three inputs or results still falls back to the
   slot-only generator.
+- The carry between the cells of a double could ride the CPU flag where
+  the two additions end up next to each other.
 - The snapshot has not been loaded in a full Spectrum emulator.
 - Operands for the low and high byte of a label, so an exit test against
   an address needs no register.

@@ -2,6 +2,7 @@ import pytest
 from ir_interpreter import run_function
 from programs import PROGRAMS
 
+from zf80 import runtime
 from zf80.ir import Binary, BranchIfZero, Call, Const, Jump
 from zf80.lower import lower
 from zf80.optimize import optimize
@@ -182,4 +183,82 @@ def test_optimize_sends_branches_past_blocks_that_only_jump(source):
 
     assert not list(filter(only_passes_control_on, blocks)), (
         "a branch into a block that only jumps on should go straight to its target"
+    )
+
+
+def callees_of(source):
+    return [i.callee for i in instructions_of(optimized_main(source)) if isinstance(i, Call)]
+
+
+@pytest.mark.parametrize(
+    ("source", "expected"),
+    [
+        pytest.param(
+            "create b 2 allot : main b c@ b 1+ c@ * ;",
+            [runtime.MULTIPLY_BYTES],
+            id="bytes-multiply-in-eight-steps",
+        ),
+        pytest.param(
+            "create b 4 allot : main b @ b 2 + @ * ;",
+            [runtime.MULTIPLY],
+            id="cells-multiply-in-full",
+        ),
+        pytest.param(
+            "create b 4 allot : main b @ b 2 + @ um* ;",
+            [runtime.MULTIPLY_TO_DOUBLE],
+            id="one-call-gives-both-cells-of-a-double",
+        ),
+        pytest.param(
+            "create b 4 allot : main b @ b 2 + @ u/mod ;",
+            [runtime.DIVIDE],
+            id="one-call-gives-quotient-and-remainder",
+        ),
+        pytest.param(
+            "create b 4 allot : main b @ b 2 + @ u/ ;",
+            [runtime.DIVIDE],
+            id="quotient-alone",
+        ),
+        pytest.param(
+            "create b 4 allot : main b @ b 2 + c@ umod ;",
+            [runtime.DIVIDE_BY_BYTE],
+            id="byte-divisor",
+        ),
+        pytest.param(
+            "create b 4 allot : main b @ 7 u/mod ;",
+            [runtime.DIVIDE_BY_SMALL],
+            id="small-divisor",
+        ),
+        pytest.param(
+            "create b 4 allot : main b c@ b 1+ c@ u/mod ;",
+            [runtime.DIVIDE_BYTES],
+            id="byte-by-byte",
+        ),
+        pytest.param(
+            "create b 4 allot : main b c@ b 1+ c@ 7 and 1+ u/mod ;",
+            [runtime.DIVIDE_BYTE_BY_SMALL],
+            id="byte-by-small",
+        ),
+        pytest.param("create b 2 allot : main b @ 10 * ;", [], id="literal-multiplier"),
+        pytest.param("create b 2 allot : main b @ 16 u/ ;", [], id="power-of-two-divisor"),
+        pytest.param("create b 2 allot : main b @ 16 umod ;", [], id="power-of-two-modulus"),
+        pytest.param(
+            "create b 1 allot : main b c@ 63 and 1000 um* ;",
+            [],
+            id="double-product-known-to-fit-a-cell",
+        ),
+    ],
+)
+def test_optimize_calls_the_fastest_routine_the_ranges_allow(source, expected):
+    assert callees_of(source) == expected, (
+        "optimize should call a runtime routine only where shifts and adds will "
+        "not do, and the fastest one that takes arguments this large"
+    )
+
+
+def test_optimize_leaves_no_multiplication_or_division_for_code_generation():
+    source = "create b 4 allot : main b @ b 2 + @ 2dup * rot rot 2dup u/mod 2swap um* ;"
+    ops = {i.op for i in instructions_of(optimized_main(source)) if isinstance(i, Binary)}
+
+    assert not ops & {"mul", "mulhi", "udiv", "umod"}, (
+        "every multiplication and division should become shifts, adds or a call"
     )

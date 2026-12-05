@@ -11,6 +11,7 @@ from zf80.ir import (
     Binary,
     Block,
     BranchIfZero,
+    Call,
     Const,
     Function,
     Instruction,
@@ -21,11 +22,13 @@ from zf80.ir import (
     results,
 )
 from zf80.loops import dominators, loop_order, predecessors
+from zf80.runtime import ROUTINES
 
 Range = tuple[int, int]
 Narrowing = tuple[str, Value, Value | None]
 
 CELL_MAX = 0xFFFF
+CELL_COUNT = 0x10000
 BYTE_MAX = 0xFF
 LARGEST_POSITIVE = 0x7FFF
 FULL: Range = (0, CELL_MAX)
@@ -102,7 +105,17 @@ class _Ranges:
             for index, param in enumerate(block.params):
                 yield param, self._joined(block, index)
             for instruction in block.instructions:
-                bounds = self._computed(instruction, block.name)
+                yield from self._results_of(instruction, block.name)
+
+    def _results_of(
+        self, instruction: Instruction, block: str
+    ) -> Iterator[tuple[Value, Range | None]]:
+        match instruction:
+            case Call(callee, returned, (left, right)) if callee in ROUTINES:
+                for op, result in zip(ROUTINES[callee].returns, returned):
+                    yield result, self._computed(Binary(op, result, left, right), block)
+            case _:
+                bounds = self._computed(instruction, block)
                 for result in results(instruction):
                     yield result, bounds
 
@@ -239,10 +252,24 @@ def _combined(op: str, left: Range, right: Range) -> Range:
         return 0, min(left[1], right[1])
     if op in ("or", "xor"):
         return 0, (1 << max(left[1], right[1]).bit_length()) - 1
+    if op == "mul" and left[1] * right[1] <= CELL_MAX:
+        return left[0] * right[0], left[1] * right[1]
+    if op == "mulhi":
+        return left[0] * right[0] // CELL_COUNT, left[1] * right[1] // CELL_COUNT
+    if op == "udiv" and right[0]:
+        return left[0] // right[1], left[1] // right[0]
+    if op == "umod" and right[0]:
+        return 0, min(left[1], right[1] - 1)
+    if op == "carry":
+        return (left[0] + right[0]) // CELL_COUNT, (left[1] + right[1]) // CELL_COUNT
+    if op == "borrow":
+        return int(left[1] < right[0]), int(left[0] < right[1])
     return FULL
 
 
 def _applied(op: str, bounds: Range) -> Range:
+    if op == "copy":
+        return bounds
     if op == "shr1":
         return bounds[0] >> 1, bounds[1] >> 1
     if op == "widen":

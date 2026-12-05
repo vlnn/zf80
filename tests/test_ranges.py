@@ -48,6 +48,25 @@ def returned_range(source):
             (0, 254),
             id="a-tested-value-is-not-zero-inside",
         ),
+        pytest.param("create b 1 allot : main b c@ b c@ * ;", (0, 65025), id="product"),
+        pytest.param("create b 2 allot : main b @ 3 * ;", FULL, id="product-may-wrap"),
+        pytest.param("create b 1 allot : main b c@ 7 + 3 u/ ;", (2, 87), id="quotient"),
+        pytest.param("create b 2 allot : main b @ 7 umod ;", (0, 6), id="remainder"),
+        pytest.param(
+            "create b 1 allot : main b c@ 900 umod ;",
+            (0, 255),
+            id="remainder-of-something-smaller-than-the-divisor",
+        ),
+        pytest.param(
+            "create b 1 allot : main 100 b c@ u/ ;",
+            FULL,
+            id="quotient-by-what-may-be-zero",
+        ),
+        pytest.param(
+            "create b 1 allot : main b c@ 1000 um* nip ;",
+            (0, 3),
+            id="high-cell-of-a-product",
+        ),
         pytest.param(": main 0 100 times 3 + next ;", FULL, id="unbounded-total"),
         pytest.param(
             ": main 0 begin 5 + dup 999 > until ;",
