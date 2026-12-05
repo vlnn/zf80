@@ -130,10 +130,15 @@ class Block:
 
 @dataclass(frozen=True)
 class Function:
+    """`passes` estimates how often each block runs for one run of the word.
+    It is worked out once, before rewrites hide how often a loop turns, and
+    is empty until then."""
+
     name: str
     params: tuple[Value, ...]
     blocks: tuple[Block, ...]
     result_count: int
+    passes: dict[str, int] = field(default_factory=dict, compare=False)
 
 
 @dataclass(frozen=True)

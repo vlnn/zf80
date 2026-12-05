@@ -127,63 +127,93 @@ def _divide(name: str) -> Iterator[Item]:
     yield from _code("EX DE,HL", "LD H,A", "LD L,C")
 
 
-def _divide_by_byte(name: str, bits: int, may_overflow: bool) -> Iterator[Item]:
+def _counted(name: str, passes: int, step: Iterable[Item]) -> Iterator[Item]:
+    """One step repeated with B as the count."""
+    again = _local(name, "again")
+    yield instruction("LD B,n", passes)
+    yield Label(again)
+    yield from step
+    yield from _code("DEC B", ("JP NZ,nn", again))
+
+
+def _multiply_bytes_compactly(name: str) -> Iterator[Item]:
+    yield from _code("LD H,L", ("LD L,n", 0))
+    step = [instruction("ADD HL,HL"), *_add_if_carry(name, 0)]
+    yield from _counted(name, BYTE_BITS, step)
+
+
+def _multiply_compactly(name: str) -> Iterator[Item]:
+    """HL times DE, low cell. The multiplier leaves A:C a bit at a time."""
+    yield from _code("LD A,H", "LD C,L", ("LD HL,nn", 0))
+    step = [*_code("ADD HL,HL", "RL C", "RLA"), *_add_if_carry(name, 0)]
+    yield from _counted(name, CELL_BITS, step)
+
+
+def _divide_step(name: str, step: int, may_overflow: bool) -> Iterator[Item]:
+    subtract, skip = _local(name, f"subtract{step}"), _local(name, f"skip{step}")
+    yield from _code("ADD HL,HL", "RLA")
+    if may_overflow:
+        yield instruction("JP C,nn", subtract)
+    yield from _code("CP E", ("JP C,nn", skip))
+    yield Label(subtract)
+    yield from _code("SUB E", "INC L")
+    yield Label(skip)
+
+
+def _divide_by_byte(
+    name: str, bits: int, may_overflow: bool, spelled_out: bool = True
+) -> Iterator[Item]:
     """HL, or L alone, by E. The dividend leaves HL into the remainder in A,
     and the quotient enters HL behind it. A divisor above 128 can push the
     remainder past A; it is then certainly large enough to subtract from."""
     if bits == BYTE_BITS:
         yield from _code("LD H,L", ("LD L,n", 0))
     yield instruction("XOR A")
-    for step in range(bits):
-        subtract, skip = _local(name, f"subtract{step}"), _local(name, f"skip{step}")
-        yield from _code("ADD HL,HL", "RLA")
-        if may_overflow:
-            yield instruction("JP C,nn", subtract)
-        yield from _code("CP E", ("JP C,nn", skip))
-        yield Label(subtract)
-        yield from _code("SUB E", "INC L")
-        yield Label(skip)
+    if spelled_out:
+        for step in range(bits):
+            yield from _divide_step(name, step, may_overflow)
+    else:
+        yield from _counted(name, bits, list(_divide_step(name, 0, may_overflow)))
     yield instruction("LD E,A")
 
 
-ROUTINES = {
-    routine.name: routine
-    for routine in (
-        _routine(MULTIPLY_BYTES, PRODUCT, (BYTE_MAX, BYTE_MAX), _multiply_bytes(MULTIPLY_BYTES)),
-        _routine(MULTIPLY, PRODUCT, (CELL_MAX, CELL_MAX), _multiply(MULTIPLY)),
+BYTE_DIVISIONS = (
+    (DIVIDE_BYTE_BY_SMALL, (BYTE_MAX, SMALL_MAX), BYTE_BITS, False),
+    (DIVIDE_BYTES, (BYTE_MAX, BYTE_MAX), BYTE_BITS, True),
+    (DIVIDE_BY_SMALL, (CELL_MAX, SMALL_MAX), CELL_BITS, False),
+    (DIVIDE_BY_BYTE, (CELL_MAX, BYTE_MAX), CELL_BITS, True),
+)
+
+
+def _table(spelled_out: bool) -> dict[str, Routine]:
+    """Every routine, with each step of the short ones spelled out or looped."""
+    multiply_bytes = _multiply_bytes if spelled_out else _multiply_bytes_compactly
+    multiply = _multiply if spelled_out else _multiply_compactly
+    routines = [
+        _routine(MULTIPLY_BYTES, PRODUCT, (BYTE_MAX, BYTE_MAX), multiply_bytes(MULTIPLY_BYTES)),
+        _routine(MULTIPLY, PRODUCT, (CELL_MAX, CELL_MAX), multiply(MULTIPLY)),
         _routine(
             MULTIPLY_TO_DOUBLE,
             DOUBLE_PRODUCT,
             (CELL_MAX, CELL_MAX),
             _multiply_to_double(MULTIPLY_TO_DOUBLE),
         ),
-        _routine(
-            DIVIDE_BYTE_BY_SMALL,
-            QUOTIENT_AND_REMAINDER,
-            (BYTE_MAX, SMALL_MAX),
-            _divide_by_byte(DIVIDE_BYTE_BY_SMALL, BYTE_BITS, may_overflow=False),
-        ),
-        _routine(
-            DIVIDE_BYTES,
-            QUOTIENT_AND_REMAINDER,
-            (BYTE_MAX, BYTE_MAX),
-            _divide_by_byte(DIVIDE_BYTES, BYTE_BITS, may_overflow=True),
-        ),
-        _routine(
-            DIVIDE_BY_SMALL,
-            QUOTIENT_AND_REMAINDER,
-            (CELL_MAX, SMALL_MAX),
-            _divide_by_byte(DIVIDE_BY_SMALL, CELL_BITS, may_overflow=False),
-        ),
-        _routine(
-            DIVIDE_BY_BYTE,
-            QUOTIENT_AND_REMAINDER,
-            (CELL_MAX, BYTE_MAX),
-            _divide_by_byte(DIVIDE_BY_BYTE, CELL_BITS, may_overflow=True),
+        *(
+            _routine(
+                name,
+                QUOTIENT_AND_REMAINDER,
+                limits,
+                _divide_by_byte(name, bits, may_overflow, spelled_out),
+            )
+            for name, limits, bits, may_overflow in BYTE_DIVISIONS
         ),
         _routine(DIVIDE, QUOTIENT_AND_REMAINDER, (CELL_MAX, CELL_MAX), _divide(DIVIDE)),
-    )
-}
+    ]
+    return {routine.name: routine for routine in routines}
+
+
+ROUTINES = _table(spelled_out=True)
+COMPACT = _table(spelled_out=False)
 MULTIPLIERS = (MULTIPLY_BYTES, MULTIPLY)
 DIVIDERS = (DIVIDE_BYTE_BY_SMALL, DIVIDE_BYTES, DIVIDE_BY_SMALL, DIVIDE_BY_BYTE, DIVIDE)
 

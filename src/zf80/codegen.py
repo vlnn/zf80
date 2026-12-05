@@ -36,7 +36,7 @@ from zf80.errors import CompileError
 from zf80.placement import placed
 from zf80.regalloc import ABI_REGISTERS
 from zf80.regcode import register_code
-from zf80.runtime import ROUTINES, is_routine
+from zf80.runtime import COMPACT, ROUTINES, Routine, is_routine
 
 SLOT_SIZE = 2
 
@@ -81,13 +81,13 @@ def generate(module: Module, level: Level = DEFAULT) -> list[Item]:
     return [
         *_startup(module.functions[ENTRY]),
         *code,
-        *_routines_called(module),
+        *_routines_called(module, COMPACT if level.compact_routines else ROUTINES),
         *slots,
         *_data(module),
     ]
 
 
-def _routines_called(module: Module) -> Iterator[Item]:
+def _routines_called(module: Module, routines: dict[str, Routine]) -> Iterator[Item]:
     called = {
         item.callee
         for function in module.functions.values()
@@ -96,7 +96,7 @@ def _routines_called(module: Module) -> Iterator[Item]:
         if isinstance(item, Call) and is_routine(item.callee)
     }
     for name in sorted(called):
-        yield from ROUTINES[name].items
+        yield from routines[name].items
 
 
 def _data(module: Module) -> Iterator[Item]:

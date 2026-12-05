@@ -1,0 +1,263 @@
+"""Writing out the passes of a loop that runs a known number of times.
+
+A loop qualifies when its header only tests a counter that starts at a
+constant and loses one a pass, and when that test is the only way out. Its
+blocks are then copied once per pass, each copy handing its values to the
+next, and the counter is a different constant in each.
+"""
+
+from collections.abc import Iterator
+from dataclasses import dataclass, replace
+
+from zf80.ir import (
+    Binary,
+    Block,
+    BranchIfZero,
+    Call,
+    Const,
+    Function,
+    Jump,
+    Load8,
+    Load16,
+    LoadSlot,
+    Pop,
+    Terminator,
+    Value,
+    fresh_ids,
+    operands,
+    results,
+    substituted,
+    successors,
+    with_operands,
+    with_results,
+)
+from zf80.loops import Loop, natural_loops
+
+
+RUNTIME_INPUTS = Load8 | Load16 | LoadSlot | Pop | Call
+
+
+@dataclass(frozen=True)
+class Counted:
+    loop: Loop
+    passes: int
+
+
+def unrollable(function: Function, limit: int) -> Iterator[Counted]:
+    """Every counted loop without a loop inside it whose passes, written out,
+    fit `limit` instructions.
+
+    A loop that reads no memory and takes only constants from outside is left
+    alone: written out it would fold to its result, and computing a loop when
+    compiling is ruled out (DESIGN.md, section 2.3).
+    """
+    loops = natural_loops(function)
+    for loop in loops:
+        passes = known_passes(function, loop)
+        if (
+            passes
+            and passes * _size(function, loop) <= limit
+            and not _holds_another_loop(loop, loops)
+            and not _computable_when_compiling(function, loop)
+        ):
+            yield Counted(loop, passes)
+
+
+def _holds_another_loop(loop: Loop, loops: list[Loop]) -> bool:
+    return any(other.header in loop.blocks for other in loops if other is not loop)
+
+
+def _computable_when_compiling(function: Function, loop: Loop) -> bool:
+    inside = [block for block in function.blocks if block.name in loop.blocks]
+    items = [item for block in inside for item in block.instructions]
+    if any(isinstance(item, RUNTIME_INPUTS) for item in items):
+        return False
+    defined = {v for block in inside for v in block.params}
+    defined.update(result for item in items for result in results(item))
+    constants = {
+        item.result
+        for block in function.blocks
+        for item in block.instructions
+        if isinstance(item, Const)
+    }
+    entering = [function_block.terminator for function_block in function.blocks if function_block.name in loop.entries]
+    read = {
+        value
+        for item in (*items, *(block.terminator for block in inside), *entering)
+        for value in operands(item)
+    }
+    return read - defined <= constants
+
+
+def _size(function: Function, loop: Loop) -> int:
+    return max(
+        1,
+        sum(
+            len(block.instructions)
+            for block in function.blocks
+            if block.name in loop.blocks
+        ),
+    )
+
+
+def known_passes(function: Function, loop: Loop) -> int | None:
+    """How often the loop runs, when that is a constant and the header's test
+    of its counter is the only way out."""
+    blocks = {block.name: block for block in function.blocks}
+    header = blocks[loop.header]
+    counter = _tested_parameter(header, loop)
+    if counter is None or len(loop.entries) != 1 or _leaves_elsewhere(blocks, loop):
+        return None
+    definitions = {
+        result: item
+        for block in function.blocks
+        for item in block.instructions
+        for result in results(item)
+    }
+    param = header.params[counter]
+    stepped = [blocks[latch].terminator.arguments[counter] for latch in loop.latches]
+    if not all(_is_one_less(definitions.get(step), param, definitions) for step in stepped):
+        return None
+    start = definitions.get(blocks[loop.entries[0]].terminator.arguments[counter])
+    return start.value if _is_number(start) and start.value > 0 else None
+
+
+def _tested_parameter(header: Block, loop: Loop) -> int | None:
+    match header:
+        case Block(_, params, (), BranchIfZero(value, if_zero, otherwise)) if (
+            value in params and if_zero not in loop.blocks and otherwise in loop.blocks
+        ):
+            return params.index(value)
+        case _:
+            return None
+
+
+def _leaves_elsewhere(blocks: dict[str, Block], loop: Loop) -> bool:
+    return any(
+        target not in loop.blocks
+        for name in loop.blocks - {loop.header}
+        for target in successors(blocks[name].terminator)
+    )
+
+
+def _is_number(item: object) -> bool:
+    return isinstance(item, Const) and isinstance(item.value, int)
+
+
+def _is_one_less(step: object, param: Value, definitions: dict) -> bool:
+    match step:
+        case Binary("sub", _, left, right):
+            amount = definitions.get(right)
+            return left == param and _is_number(amount) and amount.value == 1
+        case _:
+            return False
+
+
+def unrolled(function: Function, counted: Counted) -> Function:
+    loop = counted.loop
+    blocks = [block for block in function.blocks if block.name in loop.blocks]
+    header = next(block for block in blocks if block.name == loop.header)
+    ids = fresh_ids(function)
+    prefixes = [f"{header.name}.pass{number}." for number in range(counted.passes)]
+    done = f"{header.name}.done."
+    headers = [prefix + header.name for prefix in (*prefixes, done)]
+    copies = [
+        copy
+        for prefix, following in zip(prefixes, headers[1:])
+        for copy in _pass(blocks, header, prefix, following, ids)
+    ]
+    leaving = replace(header, terminator=Jump(header.terminator.if_zero, ()))
+    last = _renamed([leaving], done, {}, ids)
+    before, after = _around(function, loop)
+    entering = [_entering(block, header, headers[0]) for block in before]
+    rebuilt = (*entering, *copies, *last, *after)
+    carried_out = dict(zip(header.params, last[0].params))
+    passes = _passes_of_copies(function, blocks, (*prefixes, done), counted.passes)
+    return substituted(replace(function, blocks=rebuilt, passes=passes), carried_out)
+
+
+def _passes_of_copies(
+    function: Function, blocks: list[Block], prefixes: tuple[str, ...], passes: int
+) -> dict[str, int]:
+    """Each copy runs as often as the loop used to be entered."""
+    if not function.passes:
+        return {}
+    copied = {
+        prefix + block.name: max(1, function.passes.get(block.name, passes) // passes)
+        for prefix in prefixes
+        for block in blocks
+    }
+    return function.passes | copied
+
+
+def _around(function: Function, loop: Loop) -> tuple[list[Block], list[Block]]:
+    """The blocks outside the loop, split at where the loop begins."""
+    start = next(
+        index for index, block in enumerate(function.blocks) if block.name in loop.blocks
+    )
+    outside = [
+        (index < start, block)
+        for index, block in enumerate(function.blocks)
+        if block.name not in loop.blocks
+    ]
+    return (
+        [block for is_before, block in outside if is_before],
+        [block for is_before, block in outside if not is_before],
+    )
+
+
+def _pass(
+    blocks: list[Block], header: Block, prefix: str, following: str, ids: Iterator[int]
+) -> list[Block]:
+    """One copy of the loop. Its header goes straight on, since the counter is
+    known not to be zero yet, and its way back leads to the next copy."""
+    onward = replace(header, terminator=Jump(header.terminator.otherwise, ()))
+    this_pass = [onward if block is header else block for block in blocks]
+    return _renamed(this_pass, prefix, {header.name: following}, ids)
+
+
+def _renamed(
+    blocks: list[Block], prefix: str, elsewhere: dict[str, str], ids: Iterator[int]
+) -> list[Block]:
+    """Copies of `blocks` with fresh values and prefixed names. A jump to a
+    block named in `elsewhere` goes where that says."""
+    inside = {block.name for block in blocks}
+    fresh: dict[Value, Value] = {}
+    for block in blocks:
+        defined = (*block.params, *(r for item in block.instructions for r in results(item)))
+        fresh.update((value, Value(next(ids))) for value in defined)
+
+    def rename(value: Value) -> Value:
+        return fresh.get(value, value)
+
+    def target(name: str) -> str:
+        if name in elsewhere:
+            return elsewhere[name]
+        return prefix + name if name in inside else name
+
+    def retargeted(terminator: Terminator) -> Terminator:
+        match with_operands(terminator, rename):
+            case Jump(name, arguments):
+                return Jump(target(name), arguments)
+            case BranchIfZero(value, if_zero, otherwise):
+                return BranchIfZero(value, target(if_zero), target(otherwise))
+            case other:
+                return other
+
+    return [
+        Block(
+            prefix + block.name,
+            tuple(map(rename, block.params)),
+            tuple(with_results(with_operands(i, rename), rename) for i in block.instructions),
+            retargeted(block.terminator),
+        )
+        for block in blocks
+    ]
+
+
+def _entering(block: Block, header: Block, first: str) -> Block:
+    match block.terminator:
+        case Jump(target, arguments) if target == header.name:
+            return replace(block, terminator=Jump(first, arguments))
+        case _:
+            return block

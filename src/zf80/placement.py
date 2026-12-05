@@ -1,12 +1,17 @@
 """Chooses how a word's values are placed by what its code is estimated to cost."""
 
+from functools import lru_cache
+
 from zf80.instructions import Instruction, Label
 from zf80.ir import Function, Load16, Store16
 from zf80.labels import block_label
 from zf80.levels import DEFAULT, Level
-from zf80.loops import loop_depths
+from zf80.loops import natural_loops
 from zf80.regalloc import LOOP_WEIGHT, Allocation, allocate
 from zf80.regcode import register_code
+from zf80.unrolling import known_passes
+
+REMEMBERED = 4096
 
 
 def placed(
@@ -16,8 +21,18 @@ def placed(
 
     Addresses of cells are first kept out of HL. Only if that leaves values
     in memory is letting them stay there tried as well, and the cheaper code
-    of the two wins.
+    of the two wins. The answer for a word is remembered, since tuning asks
+    about the same one again and again.
     """
+    return _placed(function, tuple(sorted(function.passes.items())), is_entry, level)
+
+
+@lru_cache(maxsize=REMEMBERED)
+def _placed(
+    function: Function, passes: tuple[tuple[str, int], ...], is_entry: bool, level: Level
+) -> Allocation | None:
+    """`passes` is part of what is remembered: two words alike in everything
+    else can still weigh their blocks differently."""
     apart = allocate(function, is_entry)
     if not _reaches_cells(function) or (apart is not None and not apart.spill_slots):
         return apart
@@ -35,16 +50,28 @@ def _reaches_cells(function: Function) -> bool:
 
 
 def weighted_ticks(allocation: Allocation, level: Level = DEFAULT) -> int:
-    """T-states of the generated code, each loop level counted eight times over."""
-    name = allocation.function.name
-    depths = {
-        block_label(name, block): depth
-        for block, depth in loop_depths(allocation.function).items()
+    """T-states of the generated code, each block counted as often as its
+    loops are estimated to run it."""
+    function = allocation.function
+    weights = {
+        block_label(function.name, block): weight
+        for block, weight in (function.passes or block_weights(function)).items()
     }
-    depth, total = 0, 0
+    weight, total = 1, 0
     for item in register_code(allocation, level):
         if isinstance(item, Label):
-            depth = depths.get(item.name, depth)
+            weight = weights.get(item.name, weight)
         elif isinstance(item, Instruction):
-            total += item.opcode.ticks * LOOP_WEIGHT**depth
+            total += item.opcode.ticks * weight
     return total
+
+
+def block_weights(function: Function) -> dict[str, int]:
+    """How often each block runs for one run of the word: the product of its
+    loops' pass counts, where a count that is not known is taken to be eight."""
+    weights = {block.name: 1 for block in function.blocks}
+    for loop in natural_loops(function):
+        passes = known_passes(function, loop) or LOOP_WEIGHT
+        for block in loop.blocks:
+            weights[block] *= passes
+    return weights

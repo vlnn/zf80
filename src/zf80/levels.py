@@ -13,8 +13,6 @@ class Level:
     several call sites; None inlines everything.
     `copied_test_limit`: instructions in a block ending in a test that is
     still repeated wherever something jumps to it.
-    `multiplier_additions`: additions spent on a constant multiplier before
-    the multiply routine is called instead; None never calls it.
     `unroll_limit`: instructions a loop with a known count may grow to when
     its passes are written out one after another.
     `compact_routines`: runtime routines loop over their bits instead of
@@ -24,7 +22,6 @@ class Level:
     name: str
     inline_limit: int | None
     copied_test_limit: int
-    multiplier_additions: int | None
     unroll_limit: int
     compact_routines: bool
 
@@ -33,7 +30,6 @@ SMALL = Level(
     "s",
     inline_limit=8,
     copied_test_limit=0,
-    multiplier_additions=4,
     unroll_limit=0,
     compact_routines=True,
 )
@@ -41,16 +37,14 @@ DEFAULT = Level(
     "2",
     inline_limit=None,
     copied_test_limit=4,
-    multiplier_additions=None,
-    unroll_limit=0,
+    unroll_limit=128,
     compact_routines=False,
 )
 FAST = Level(
     "3",
     inline_limit=None,
     copied_test_limit=4,
-    multiplier_additions=None,
-    unroll_limit=0,
+    unroll_limit=256,
     compact_routines=False,
 )
 LEVELS = {level.name: level for level in (SMALL, DEFAULT, FAST)}

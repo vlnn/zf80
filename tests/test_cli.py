@@ -2,9 +2,11 @@ import pytest
 
 from zf80.cli import main
 from zf80.compiler import compile_source
+from zf80.levels import DEFAULT, FAST, LEVELS, SMALL
 from zf80.snapshot import z80_snapshot
 
 SOURCE = ": main 0 200 times i 1+ + next ;"
+PRODUCT = "create b 2 allot : main b c@ b 1+ c@ * ;"
 
 
 def expected_snapshot(source, org=0x8000):
@@ -110,3 +112,49 @@ def test_cli_reports_errors_without_a_position(
     assert (status, capsys.readouterr().err.strip()) == (1, f"{path}: {message}"), (
         "errors without a source position should print as file: message"
     )
+
+
+@pytest.mark.parametrize(
+    ("flag", "level"),
+    [
+        pytest.param("-Os", SMALL, id="small"),
+        pytest.param("-O2", DEFAULT, id="default"),
+        pytest.param("-O3", FAST, id="fast"),
+    ],
+)
+def test_cli_compiles_at_the_level_its_flag_names(tmp_path, flag, level):
+    path = tmp_path / "product.zf"
+    path.write_text(PRODUCT)
+    assembly = compile_source(PRODUCT, level=level)
+    expected = z80_snapshot(
+        assembly.image, org=assembly.org, start=assembly.symbols["start"], stack_top=0
+    )
+
+    main([str(path), flag])
+
+    assert path.with_suffix(".z80").read_bytes() == expected, (
+        f"zf80 {flag} should compile with the limits of that level"
+    )
+
+
+def test_cli_compiles_at_the_default_level_without_a_flag(tmp_path):
+    path = tmp_path / "product.zf"
+    path.write_text(PRODUCT)
+    main([str(path)])
+    plain = path.with_suffix(".z80").read_bytes()
+    main([str(path), "-O2"])
+
+    assert plain == path.with_suffix(".z80").read_bytes(), (
+        "zf80 without a level flag should compile as -O2 does"
+    )
+
+
+def test_cli_levels_differ_where_a_limit_bites(tmp_path):
+    path = tmp_path / "product.zf"
+    path.write_text(PRODUCT)
+    sizes = []
+    for flag in ("-Os", "-O2"):
+        main([str(path), flag, "-o", str(tmp_path / f"{flag}.z80")])
+        sizes.append(len(compile_source(PRODUCT, level=LEVELS[flag[2:]]).image))
+
+    assert sizes[0] < sizes[1], "-Os should produce a shorter image than -O2 for a multiplication"
