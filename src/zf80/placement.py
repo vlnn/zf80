@@ -3,12 +3,15 @@
 from zf80.instructions import Instruction, Label
 from zf80.ir import Function, Load16, Store16
 from zf80.labels import block_label
+from zf80.levels import DEFAULT, Level
 from zf80.loops import loop_depths
 from zf80.regalloc import LOOP_WEIGHT, Allocation, allocate
 from zf80.regcode import register_code
 
 
-def placed(function: Function, is_entry: bool = True) -> Allocation | None:
+def placed(
+    function: Function, is_entry: bool = True, level: Level = DEFAULT
+) -> Allocation | None:
     """Registers for a word's values, or None when three pairs are not enough.
 
     Addresses of cells are first kept out of HL. Only if that leaves values
@@ -20,7 +23,7 @@ def placed(function: Function, is_entry: bool = True) -> Allocation | None:
         return apart
     staying = allocate(function, is_entry, addresses_may_stay_in_hl=True)
     candidates = [allocation for allocation in (apart, staying) if allocation is not None]
-    return min(candidates, key=weighted_ticks, default=None)
+    return min(candidates, key=lambda a: weighted_ticks(a, level), default=None)
 
 
 def _reaches_cells(function: Function) -> bool:
@@ -31,7 +34,7 @@ def _reaches_cells(function: Function) -> bool:
     )
 
 
-def weighted_ticks(allocation: Allocation) -> int:
+def weighted_ticks(allocation: Allocation, level: Level = DEFAULT) -> int:
     """T-states of the generated code, each loop level counted eight times over."""
     name = allocation.function.name
     depths = {
@@ -39,7 +42,7 @@ def weighted_ticks(allocation: Allocation) -> int:
         for block, depth in loop_depths(allocation.function).items()
     }
     depth, total = 0, 0
-    for item in register_code(allocation):
+    for item in register_code(allocation, level):
         if isinstance(item, Label):
             depth = depths.get(item.name, depth)
         elif isinstance(item, Instruction):

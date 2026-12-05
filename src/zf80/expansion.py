@@ -20,6 +20,7 @@ from zf80.ir import (
     fresh_ids,
     substituted,
 )
+from zf80.levels import DEFAULT, Level
 from zf80.ranges import FULL, value_ranges
 from zf80.runtime import DIVIDERS, MULTIPLIERS, MULTIPLY_TO_DOUBLE, fastest
 
@@ -36,8 +37,8 @@ KNOWN_BY_RANGE = (*FAMILIES, "carry", "borrow")
 Partners = dict[tuple[str, Value, Value], dict[str, Value]]
 
 
-def expanded(function: Function) -> Function:
-    expansion = _Expansion(function)
+def expanded(function: Function, level: Level = DEFAULT) -> Function:
+    expansion = _Expansion(function, level)
     blocks = tuple(expansion.block(block) for block in function.blocks)
     return substituted(replace(function, blocks=blocks), expansion.same)
 
@@ -47,7 +48,8 @@ def _is_power_of_two(number: int | str | None) -> bool:
 
 
 class _Expansion:
-    def __init__(self, function: Function) -> None:
+    def __init__(self, function: Function, level: Level) -> None:
+        self._level = level
         self._ranges = value_ranges(function)
         self._constants = {
             i.result: i.value

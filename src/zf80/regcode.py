@@ -28,6 +28,7 @@ from zf80.ir import (
     results,
 )
 from zf80.labels import block_label, result_slot, word_label
+from zf80.levels import DEFAULT, Level
 from zf80.liveness import backwards, live_out
 from zf80.peephole import tidy
 from zf80.regalloc import ABI_REGISTERS, ACCUMULATOR, OVERLAPS, Allocation
@@ -42,7 +43,6 @@ SWAPS_WITH_ACCUMULATOR = "DE"
 AFTER_EXCHANGE = {"HL": "DE", "DE": "HL", "BC": "BC"}
 BITWISE = {"and": "AND", "or": "OR", "xor": "XOR"}
 BYTE_MASK = 0xFF
-COPIED_TEST_LIMIT = 4
 SIGN_BIT = 0x80
 WIDE_OPERATIONS = {
     "add": ((LOW, 0, "ADD A,"), (HIGH, 8, "ADC A,")),
@@ -60,8 +60,9 @@ BYTE_OPERATIONS = {
 Move = tuple[str, str | int]
 
 
-def register_code(allocation: Allocation) -> list[Item]:
-    return tidy(list(_RegisterCode(allocation).items()), _returned_in(allocation))
+def register_code(allocation: Allocation, level: Level = DEFAULT) -> list[Item]:
+    code = _RegisterCode(allocation, level.copied_test_limit)
+    return tidy(list(code.items()), _returned_in(allocation))
 
 
 def _returned_in(allocation: Allocation) -> frozenset[str]:
@@ -150,18 +151,10 @@ def _only_tests(block: Block) -> bool:
     return not block.instructions and isinstance(block.terminator, BranchIfZero)
 
 
-def _tests_shortly(block: Block) -> bool:
-    """True for a block cheap enough to repeat wherever something jumps to it,
-    which turns a loop tested at the top into one tested at the bottom."""
-    return (
-        isinstance(block.terminator, BranchIfZero)
-        and len(block.instructions) <= COPIED_TEST_LIMIT
-    )
-
-
 class _RegisterCode:
-    def __init__(self, allocation: Allocation) -> None:
+    def __init__(self, allocation: Allocation, copied_test_limit: int) -> None:
         self._allocation = allocation
+        self._copied_test_limit = copied_test_limit
         self._facts = allocation.facts
         self._zero_high: set[str] = set()
         self._flags_from: Instruction | None = None
@@ -208,8 +201,16 @@ class _RegisterCode:
         }
         return (
             block is function.blocks[0]
-            or not _tests_shortly(block)
+            or not self._tests_shortly(block)
             or block.name in branch_targets
+        )
+
+    def _tests_shortly(self, block: Block) -> bool:
+        """True for a block cheap enough to repeat wherever something jumps to
+        it, which turns a loop tested at the top into one tested at the bottom."""
+        return (
+            isinstance(block.terminator, BranchIfZero)
+            and len(block.instructions) <= self._copied_test_limit
         )
 
     def _instruction(self, item: Instruction) -> Iterator[Item]:
@@ -795,7 +796,7 @@ class _RegisterCode:
                 for param, argument in zip(block.params, arguments, strict=True)
             ]
         )
-        if not _tests_shortly(block):
+        if not self._tests_shortly(block):
             yield from self._goto(target, following)
             return
         if not _only_tests(block):

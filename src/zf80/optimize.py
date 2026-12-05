@@ -32,6 +32,7 @@ from zf80.ir import (
 from zf80.expansion import expanded
 from zf80.labels import data_label
 from zf80.loops import loop_order
+from zf80.levels import DEFAULT, Level
 from zf80.lower import ENTRY
 from zf80.runtime import is_routine
 
@@ -66,14 +67,14 @@ Rename = Callable[[Value], Value]
 Affine = tuple[Value | None, int]
 
 
-def optimize(module: Module) -> Module:
+def optimize(module: Module, level: Level = DEFAULT) -> Module:
     inliner = _Inliner(module, _recursive(module))
     functions: dict[str, Function] = {}
     pending = [ENTRY]
     while pending:
         name = pending.pop()
         if name not in functions:
-            functions[name] = tidied(expanded(tidied(inliner.inlined(name))))
+            functions[name] = tidied(expanded(tidied(inliner.inlined(name)), level))
             pending += filterfalse(is_routine, _callees(functions[name]))
     return Module(functions, _data_used(functions.values(), module.data))
 
