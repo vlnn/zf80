@@ -1094,3 +1094,129 @@ Debts to clear along the way, none of them tied to a kernel:
   cross-compiler for the Jupiter Ace with a machine-code mode.
 - [.z80 snapshot format](https://worldofspectrum.org/faq/reference/z80format.htm):
   the output format specification.
+
+## 14. Proposals
+
+Nothing in this section is agreed. Each proposal comes from writing a whole
+program, which the kernels are not, and lists what that program needs and
+the design does not yet settle. A proposal moves into the sections above
+once it is decided.
+
+### 14.1 `hello`: ports, time, and a `main` that does not end
+
+Proposed 2026-12-05. The program is a line of text over colour stripes in
+the border. It is the first candidate for the examples of section 10.
+
+**What exists.** This version compiles today, to 139 bytes at `-O2`. It
+reads the glyphs from the ROM font and paints its stripes into the
+attribute area, because the border cannot be reached yet.
+
+```forth
+$4000 constant screen
+$5800 constant attributes
+$3D00 constant font
+11 constant length
+
+create message z" HELLO, ZF80"
+
+: glyph ( char -- addr )      32 - 8 * font + ;
+: colours ( n -- attr )       7 and  dup 8 *  swap 7 xor + ;
+: row ( n -- addr )           32 * attributes + ;
+
+: emit ( char column -- )
+  column screen +  char glyph
+  8 times  2dup c@ swap c!  1+  swap 256 + swap  next  2drop ;
+
+: type ( addr len -- )        0  addr len walk  c@ over emit  1+  next  drop ;
+
+: stripe ( n -- )             dup colours  swap row 32 walk  over swap c!  next  drop ;
+: stripes ( -- )              24 times  i stripe  next ;
+
+: main ( -- )                 stripes  message length type ;
+```
+
+Its snapshot was loaded by hand in a full Spectrum emulator and showed the
+text and the 24 stripes. That is the first run of a zf80 snapshot outside
+the test harness. The debt in section 11 can be struck once the emulator
+and its version are written down here.
+
+The border stayed as it was. Only a write to port #FE changes it, and the
+colour has to be changed while the beam moves down the frame, so the
+program must keep running and must keep time.
+
+**What the border needs.** None of this compiles today.
+
+```forth
+8 constant bands
+38 constant band-height
+
+: border ( colour -- )    $FE p! ;
+: band ( colour -- )      border  band-height lines pause ;
+: stripes ( -- )          sync  bands times  i band  next ;
+
+: main ( -- )             begin  stripes  again ;
+```
+
+Eight bands of 38 lines cover 304 of a frame's 312 lines. The rest is slack
+for the loop itself, so `sync` always finds the frame it expects.
+
+**Proposed.**
+
+1. **`P!` is `( value port -- )` and `P@` is `( port -- value )`,** the
+   order of `!` and `@`. Both words are in the core list (4.5) with no
+   stated effect.
+2. **A port is a cell, and all sixteen bits reach the bus.** The Spectrum
+   decodes the upper half of the address: keyboard rows are selected by
+   it, and #7FFD, #BFFD and #FFFD differ only there. The general form is
+   `OUT (C),r` and `IN r,(C)` with the port in BC. `OUT (n),A` and
+   `IN A,(n)` put A on the upper half and save the load of BC; they are
+   correct only where the machine ignores those bits. Whether
+   the platform table of section 3 may say so for #FE is open.
+3. **Port access is an effect the optimiser leaves alone.** A write is
+   never dropped, merged with another or moved across another effect. A
+   read is never reused or folded. The reference interpreter of section 9
+   gets the same port model the harness has.
+4. **`main` may loop for ever.** The compiler already accepts
+   `BEGIN … AGAIN` with no `EXIT` in `main`. The harness does not: it
+   stops only at the exit trap and raises when the budget runs out. It
+   needs a way to run for a given number of T-states and hand back the
+   port writes and memory as they stand.
+5. **`SYNC ( -- )` waits for the next frame.** It is `HALT`, and depends
+   on the handler of section 6, which is not built.
+6. **`n PAUSE` takes exactly n T-states when n is a constant.** The
+   instruction table knows the cost of everything the compiler emits, so
+   it can build a counted loop and pad the remainder. An empty
+   `TIMES … NEXT` is then free to be removed as dead code, and delays do
+   not need `CODE` words. Exact means uncontended T-states with no
+   interrupt inside the pause, the measure of section 2.3.
+7. **`lines ( n -- t )` comes from the platform layer.** A line is 224
+   T-states on a 48K and 228 on a 128K.
+8. **Memory the interrupt handler writes is read afresh every time.** A
+   loop that waits on the frame counter reads it twice with no store in
+   between; "Reading memory once" (section 11, what comes next) would
+   merge the two reads and the loop would never end. The whole program is
+   known, so the handler's stores are known. An address the handler may
+   write is never reused, and a handler that stores through a computed
+   address makes every reuse unsafe.
+
+**Open.**
+
+- The name of the frame counter and its width. A cell wraps after about
+  22 minutes at 50 frames a second.
+- `PAUSE` with a count that is not a constant: a loop with a stated cost
+  per pass, or a compile error.
+- The order of `AT`: row then column as in BASIC's `PRINT AT`, or column
+  then row as in standard Forth's `AT-XY`.
+- `emit` and `type` above take the names the library of 4.10 will want.
+  The example is rewritten on the library once text output exists.
+
+**Order of work,** test-first as in section 9.
+
+1. `OUT` and `IN` in the instruction table, each checked against the
+   emulator like every other entry.
+2. `P!`, tested on the port writes the harness records.
+3. `P@`, tested with the harness's port input.
+4. Running for a number of T-states; an endless `main` whose border writes
+   are the test's evidence.
+5. `SYNC`, `PAUSE` and `lines`, together with the interrupt handler in
+   milestone 7.
