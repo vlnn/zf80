@@ -17,6 +17,7 @@ from zf80.ir import (
     Function,
     Instruction,
     Jump,
+    Return,
     Load8,
     Store8,
     Terminator,
@@ -38,6 +39,8 @@ from zf80.liveness import backwards, live_before_instructions, live_out
 REGISTERS = ("HL", "DE", "BC")
 DEFAULT_ORDER = ("BC", "DE", "HL")
 ACCUMULATOR = "HL"
+ABI_REGISTERS = ("HL", "DE", "BC")
+COMMUTATIVE = ("add", "and", "or", "xor")
 BITWISE = ("and", "or", "xor")
 
 
@@ -48,23 +51,54 @@ class Allocation:
     immediates: dict[Value, int | str]
     byte_steps: frozenset[Value]
     facts: ByteFacts
+    fused: frozenset[Value]
+    saved: dict[Call, tuple[Value, ...]]
+    is_entry: bool
 
     def path(self, binary: Binary) -> str:
         return path(binary, self.facts, self.immediates)
 
 
-def allocate(function: Function) -> Allocation | None:
-    if any(isinstance(i, Call) for b in function.blocks for i in b.instructions):
+def allocate(function: Function, is_entry: bool = True) -> Allocation | None:
+    """Assigns registers, or returns None when three pairs are not enough.
+
+    A word other than the entry passes its inputs and results in HL, DE and BC.
+    """
+    widest = max(len(function.params), 0 if is_entry else function.result_count)
+    if widest > len(ABI_REGISTERS):
         return None
     legal, immediates = _legalised(function)
     byte_steps = byte_counter_steps(legal, immediates)
     legal = _with_steps_last(legal, byte_steps)
     facts = byte_facts(legal, immediates)
-    constraints = _Constraints(legal, immediates, facts)
+    fused = _fused_comparisons(legal)
+    constraints = _Constraints(legal, immediates, facts, fused, is_entry)
     registers = _coloured(constraints)
     if registers is None:
         return None
-    return Allocation(legal, registers, immediates, byte_steps, facts)
+    return Allocation(
+        legal, registers, immediates, byte_steps, facts, fused, constraints.saved, is_entry
+    )
+
+
+def _fused_comparisons(function: Function) -> frozenset[Value]:
+    """Comparisons whose only reader is the branch right after them."""
+    uses = Counter(
+        value
+        for block in function.blocks
+        for item in (*block.instructions, block.terminator)
+        for value in operands(item)
+    )
+    return frozenset(
+        block.instructions[-1].result
+        for block in function.blocks
+        if block.instructions
+        and isinstance(block.terminator, BranchIfZero)
+        and isinstance(block.instructions[-1], Binary)
+        and block.instructions[-1].op == "lt"
+        and block.instructions[-1].result == block.terminator.value
+        and uses[block.terminator.value] == 1
+    )
 
 
 def byte_counter_steps(
@@ -170,7 +204,7 @@ def _legal_block(block: Block, immediates: dict[Value, int], ids) -> Block:
                 binary = _constant_on_the_right(instruction, immediates)
                 if steps_in_place(binary, immediates):
                     instructions.append(binary)
-                elif binary.op in BITWISE:
+                elif binary.op in BITWISE or binary.op == "lt":
                     instructions.append(
                         replace(
                             binary,
@@ -198,6 +232,8 @@ def _legal_block(block: Block, immediates: dict[Value, int], ids) -> Block:
                         address=in_register(address),
                     )
                 )
+            case Call():
+                instructions.append(instruction)
     terminator = block.terminator
     if isinstance(terminator, BranchIfZero):
         terminator = replace(terminator, value=in_register(terminator.value))
@@ -209,7 +245,7 @@ def _legal_block(block: Block, immediates: dict[Value, int], ids) -> Block:
 
 
 def _constant_on_the_right(binary: Binary, immediates: dict[Value, int]) -> Binary:
-    if binary.op != "sub" and binary.left in immediates:
+    if binary.op in COMMUTATIVE and binary.left in immediates:
         return replace(binary, left=binary.right, right=binary.left)
     return binary
 
@@ -238,10 +274,17 @@ def _first_use(instructions: list[Instruction], value: Value) -> int:
 
 class _Constraints:
     def __init__(
-        self, function: Function, immediates: dict[Value, int | str], facts: ByteFacts
+        self,
+        function: Function,
+        immediates: dict[Value, int | str],
+        facts: ByteFacts,
+        fused: frozenset[Value],
+        is_entry: bool,
     ) -> None:
         self._facts = facts
-        self._unregistered = set(immediates) | facts.in_a
+        self._is_entry = is_entry
+        self._unregistered = set(immediates) | facts.in_a | fused
+        self.saved: dict[Call, tuple[Value, ...]] = {}
         self.values = [
             v for v in defined_values(function) if v not in self._unregistered
         ]
@@ -253,16 +296,19 @@ class _Constraints:
         after_block = live_out(function, self._unregistered)
         for block in function.blocks:
             self._block(block, after_block[block.name])
+        self._inputs(function, after_block)
 
     def _block(self, block: Block, live_after_block: frozenset[Value]) -> None:
         for item, live_after in backwards(block, live_after_block, self._unregistered):
             if isinstance(item, Jump):
                 self._jump(item)
                 continue
+            if isinstance(item, Return) and not self._is_entry:
+                self._wish_abi(item.values)
             if isinstance(item, Terminator):
                 continue
             for result in results(item):
-                if result not in self._facts.in_a:
+                if result not in self._unregistered:
                     self._definition(result, live_after)
             match item:
                 case Binary():
@@ -271,9 +317,30 @@ class _Constraints:
                     self._prefer_same(result, operand)
                 case Load8(_, address) | Store8(_, address):
                     self.preferred[address].append(ACCUMULATOR)
+                case Call(_, returned, passed):
+                    self._wish_abi(passed)
+                    self._wish_abi(returned)
+                    self.saved[item] = tuple(
+                        sorted(live_after - set(returned), key=lambda v: v.id)
+                    )
         entering = live_before_instructions(block, live_after_block, self._unregistered)
         for param in block.params:
             self._definition(param, entering | set(block.params))
+
+    def _inputs(
+        self, function: Function, after_block: dict[str, frozenset[Value]]
+    ) -> None:
+        entry = function.blocks[0]
+        entering = live_before_instructions(
+            entry, after_block[entry.name], self._unregistered
+        )
+        for param in function.params:
+            self._definition(param, entering | set(function.params))
+        self._wish_abi(function.params)
+
+    def _wish_abi(self, values: tuple[Value, ...]) -> None:
+        for value, register in zip(values, ABI_REGISTERS):
+            self.preferred[value].insert(0, register)
 
     def _definition(self, value: Value, live: frozenset[Value]) -> None:
         for other in live - {value}:

@@ -1,6 +1,7 @@
 : 1+    ( n -- n )           1 + ;
 : 1-    ( n -- n )           1 - ;
 : 2*    ( n -- n )           dup + ;
+: >     ( a b -- flag )      swap < ;
 : nip   ( a b -- b )         swap drop ;
 : tuck  ( a b -- b a b )     swap over ;
 : 2dup  ( a b -- a b a b )   over over ;

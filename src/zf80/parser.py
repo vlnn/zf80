@@ -5,6 +5,7 @@ from zf80.lexer import Token, tokenize
 from zf80.syntax import (
     Data,
     Definition,
+    If,
     Node,
     Number,
     Program,
@@ -15,10 +16,13 @@ from zf80.syntax import (
 )
 
 RESERVED = frozenset(
-    {":", ";", "(", ")", "--", "times", "walk", "next", "create", "allot"}
+    {
+        ":", ";", "(", ")", "--",
+        "times", "walk", "next", "if", "else", "then", "create", "allot",
+    }
 )
 LOOPS = {"times": Times, "walk": Walk}
-BLOCK_CLOSERS = frozenset({";", "next"})
+BLOCK_CLOSERS = frozenset({";", "next", "else", "then"})
 
 DECIMAL = re.compile(r"-?[0-9]+")
 PREFIXED = {"$": (re.compile(r"\$[0-9a-fA-F]+"), 16), "%": (re.compile(r"%[01]+"), 2)}
@@ -127,20 +131,28 @@ def _names_until(
 
 
 def _body(tokens: _Tokens, closer: str, unclosed: CompileError) -> tuple[Node, ...]:
+    return _body_until(tokens, (closer,), unclosed)[0]
+
+
+def _body_until(
+    tokens: _Tokens, closers: tuple[str, ...], unclosed: CompileError
+) -> tuple[tuple[Node, ...], str]:
     nodes = []
-    while (token := tokens.take_or_raise(unclosed)).word != closer:
+    while (token := tokens.take_or_raise(unclosed)).word not in closers:
         if token.word in BLOCK_CLOSERS:
             raise _misplaced_closer(token, unclosed)
         if token.word == "(":
             _skip_comment(tokens, token)
         else:
             nodes.append(_node(token, tokens))
-    return tuple(nodes)
+    return tuple(nodes), token.word
 
 
 def _misplaced_closer(token: Token, unclosed: CompileError) -> CompileError:
     if token.word == "next":
         return CompileError("'NEXT' without a matching 'TIMES' or 'WALK'", token)
+    if token.word in ("else", "then"):
+        return CompileError(f"'{token.word.upper()}' without a matching 'IF'", token)
     return unclosed
 
 
@@ -158,6 +170,11 @@ def _node(token: Token, tokens: _Tokens) -> Node:
             f"'{token.word.upper()}' is not closed with 'NEXT'", token
         )
         return LOOPS[token.word](_body(tokens, "next", unclosed), token)
+    if token.word == "if":
+        unclosed = CompileError("'IF' is not closed with 'THEN'", token)
+        then_body, closer = _body_until(tokens, ("else", "then"), unclosed)
+        else_body = _body(tokens, "then", unclosed) if closer == "else" else ()
+        return If(then_body, else_body, token)
     value = _literal_value(token.text)
     if value is None:
         return WordRef(token.word, token)

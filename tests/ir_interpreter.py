@@ -24,6 +24,7 @@ BINARY = {
     "and": lambda left, right: left & right,
     "or": lambda left, right: left | right,
     "xor": lambda left, right: left ^ right,
+    "lt": lambda left, right: -((left ^ 0x8000) < (right ^ 0x8000)),
 }
 UNARY = {"rol8": lambda value: ((value << 1) | ((value & 0xFF) >> 7)) & 0xFF}
 

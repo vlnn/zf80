@@ -248,10 +248,10 @@ def test_lower_keeps_only_words_reachable_from_main(source, expected_words):
         ),
         pytest.param(": a ; : a ; : main ;", "'a' is already defined", id="duplicate-word"),
         pytest.param(": nip ; : main ;", "'nip' is already defined", id="redefined-prelude-word"),
-        pytest.param(": f f ; : main f ;", "recursion is not supported yet", id="recursion"),
+        pytest.param(": f f ; : main f ;", "recursive word 'f' needs a signature", id="recursion"),
         pytest.param(
             ": f g ; : g f ; : main f ;",
-            "recursion is not supported yet",
+            "recursive word 'f' needs a signature",
             id="mutual-recursion",
         ),
         pytest.param(": a ;", "program has no 'main' word", id="no-main"),

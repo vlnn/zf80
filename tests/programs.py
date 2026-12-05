@@ -43,6 +43,106 @@ PROGRAMS = [
     ),
     pytest.param(": main 0 300 times 1+ next ;", (300,), id="more-than-255-iterations"),
     pytest.param(": main 21 2* ;", (42,), id="double"),
+    pytest.param(
+        ": scale ( a n -- s ) 0 n times a + next ; : main 7 5 scale ;",
+        (35,),
+        id="named-inputs-survive-a-loop",
+    ),
+    pytest.param(
+        ": pick ( a b f -- x ) f if a else b then ; "
+        ": main 0 4 times 10 20 i 2 < pick + next ;",
+        (60,),
+        id="named-inputs-survive-an-if",
+    ),
+    pytest.param(
+        ": main 5 9 3 times swap next 2 times 1+ next ;",
+        (9, 7),
+        id="loop-leaves-untouched-slots-alone",
+    ),
+    pytest.param(": main 0 10 times i 5 < if 1+ then next ;", (5,), id="less-than-constant"),
+    pytest.param(
+        ": main 0 10 times i 5 - -2 < if 1+ then next ;",
+        (3,),
+        id="less-than-negative-constant",
+    ),
+    pytest.param(
+        ": main 0 4 times i $7ffe + 1 < if 1+ then next ;",
+        (2,),
+        id="less-than-is-signed",
+    ),
+    pytest.param(
+        ": main 0 4 times i $7ffc + -2 < if 1+ then next ;",
+        (0,),
+        id="less-than-survives-positive-overflow",
+    ),
+    pytest.param(
+        ": main 0 4 times i $8000 + 2 < if 1+ then next ;",
+        (4,),
+        id="less-than-survives-negative-overflow",
+    ),
+    pytest.param(": main 0 4 times i 2 < + next ;", (0xFFFE,), id="flag-used-as-a-value"),
+    pytest.param(
+        ": main 0 3 6 times dup i < if swap 1+ swap then next drop ;",
+        (2,),
+        id="less-than-between-two-registers",
+    ),
+    pytest.param(
+        ": main 0 6 times i 3 > if 1+ then next ;",
+        (2,),
+        id="greater-than",
+    ),
+    pytest.param(
+        ": main 0 10 times i 5 < if 1+ else 2 + then next ;",
+        (15,),
+        id="if-else",
+    ),
+    pytest.param(
+        ": main 0 10 times i 5 < if else 2 + then next ;",
+        (10,),
+        id="empty-if-branch",
+    ),
+    pytest.param(
+        ": f ( n -- m ) dup 5 < if exit then 100 + ; : main 0 8 times i f + next ;",
+        (328,),
+        id="exit-from-an-inlined-word",
+    ),
+    pytest.param(
+        ": clamp ( v lo hi -- c ) v lo < if lo exit then v hi > if hi exit then v ; "
+        ": main 0 20 times i 5 15 clamp + next ;",
+        (195,),
+        id="two-exits-with-named-inputs",
+    ),
+    pytest.param(
+        ": fib ( n -- f ) dup 2 < if exit then dup 1- fib swap 2 - fib + ; "
+        ": main 10 fib ;",
+        (55,),
+        id="recursion",
+    ),
+    pytest.param(
+        ": tri ( n acc -- t ) n 1 < if acc exit then n 1- n acc + tri ; "
+        ": main 4 0 tri ;",
+        (10,),
+        id="recursion-with-two-inputs",
+    ),
+    pytest.param(
+        ": even ( n -- f ) dup 1 < if drop 1 exit then 1- odd ; "
+        ": odd ( n -- f ) dup 1 < if drop 0 exit then 1- even ; "
+        ": main 6 even 7 even + 10 + ;",
+        (11,),
+        id="mutual-recursion",
+    ),
+    pytest.param(
+        ": fib ( n -- f ) dup 2 < if exit then dup 1- fib swap 2 - fib + ; "
+        ": main 0 6 times i fib + next ;",
+        (12,),
+        id="recursive-call-inside-a-loop",
+    ),
+    pytest.param(
+        ": pair ( n -- a b ) dup 1 < if 7 exit then 1- pair swap 1+ swap ; "
+        ": main 3 pair ;",
+        (3, 7),
+        id="recursion-with-two-results",
+    ),
     pytest.param(": main $f0f0 $ff00 and ;", (0xF000,), id="and"),
     pytest.param(": main $f0f0 $ff00 or ;", (0xFFF0,), id="or"),
     pytest.param(": main $f0f0 $ff00 xor ;", (0x0FF0,), id="xor"),

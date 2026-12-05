@@ -1,5 +1,5 @@
 from collections import Counter
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from dataclasses import replace
 from itertools import count
 
@@ -8,6 +8,8 @@ from zf80.ir import (
     operands,
     results,
     reverse_postorder,
+    substituted,
+    with_operands,
     successors,
     Binary,
     Block,
@@ -31,45 +33,67 @@ from zf80.lower import ENTRY
 
 CELL_MODULUS = 0x10000
 LARGEST_ADDEND = 0x7FFF
-BITWISE = {"and": int.__and__, "or": int.__or__, "xor": int.__xor__}
+SIGN_BIT = 0x8000
+
+
+def _less(left: int, right: int) -> int:
+    return 0xFFFF if (left ^ SIGN_BIT) < (right ^ SIGN_BIT) else 0
+
+
+BITWISE = {"and": int.__and__, "or": int.__or__, "xor": int.__xor__, "lt": _less}
 
 Rename = Callable[[Value], Value]
 Affine = tuple[Value | None, int]
 
 
 def optimize(module: Module) -> Module:
-    main = _to_fixed_point(_Inliner(module).call_free(ENTRY))
-    return Module({ENTRY: main}, _data_used(main, module.data))
+    inliner = _Inliner(module, _recursive(module))
+    functions: dict[str, Function] = {}
+    pending = [ENTRY]
+    while pending:
+        name = pending.pop()
+        if name not in functions:
+            functions[name] = _to_fixed_point(inliner.inlined(name))
+            pending += _callees(functions[name])
+    return Module(functions, _data_used(functions.values(), module.data))
 
 
-def _data_used(function: Function, data: dict[str, int]) -> dict[str, int]:
+def _callees(function: Function) -> list[str]:
+    return [
+        i.callee
+        for block in function.blocks
+        for i in block.instructions
+        if isinstance(i, Call)
+    ]
+
+
+def _recursive(module: Module) -> frozenset[str]:
+    """Words that can reach themselves through calls; these keep their calls."""
+
+    def reaches_itself(name: str) -> bool:
+        seen: set[str] = set()
+        pending = _callees(module.functions[name])
+        while pending:
+            callee = pending.pop()
+            if callee == name:
+                return True
+            if callee not in seen:
+                seen.add(callee)
+                pending += _callees(module.functions[callee])
+        return False
+
+    return frozenset(filter(reaches_itself, module.functions))
+
+
+def _data_used(functions: Iterable[Function], data: dict[str, int]) -> dict[str, int]:
     labels = {
         i.value
+        for function in functions
         for block in function.blocks
         for i in block.instructions
         if isinstance(i, Const)
     }
     return {name: size for name, size in data.items() if data_label(name) in labels}
-
-
-def _with_operands(item, rename: Rename):
-    match item:
-        case Const():
-            return item
-        case Binary(_, _, left, right):
-            return replace(item, left=rename(left), right=rename(right))
-        case Unary(_, _, operand):
-            return replace(item, operand=rename(operand))
-        case Load8(_, address):
-            return replace(item, address=rename(address))
-        case Store8(value, address):
-            return replace(item, value=rename(value), address=rename(address))
-        case Call(_, _, arguments) | Jump(_, arguments):
-            return replace(item, arguments=tuple(map(rename, arguments)))
-        case BranchIfZero(value):
-            return replace(item, value=rename(value))
-        case Return(values):
-            return replace(item, values=tuple(map(rename, values)))
 
 
 def _with_results(instruction: Instruction, rename: Rename) -> Instruction:
@@ -82,49 +106,32 @@ def _with_results(instruction: Instruction, rename: Rename) -> Instruction:
             return replace(instruction, results=tuple(map(rename, results)))
 
 
-def _substituted(function: Function, mapping: dict[Value, Value]) -> Function:
-    def resolve(value: Value) -> Value:
-        while value in mapping:
-            value = mapping[value]
-        return value
-
-    blocks = tuple(
-        replace(
-            block,
-            instructions=tuple(_with_operands(i, resolve) for i in block.instructions),
-            terminator=_with_operands(block.terminator, resolve),
-        )
-        for block in function.blocks
-    )
-    return replace(function, blocks=blocks)
-
-
 def _fresh_ids(function: Function) -> Iterator[int]:
     return count(max((value.id for value in defined_values(function)), default=-1) + 1)
 
 
 class _Inliner:
-    def __init__(self, module: Module) -> None:
+    def __init__(self, module: Module, recursive: frozenset[str]) -> None:
         self._module = module
-        self._call_free: dict[str, Function] = {}
+        self._recursive = recursive
+        self._done: dict[str, Function] = {}
 
-    def call_free(self, name: str) -> Function:
-        if name not in self._call_free:
+    def inlined(self, name: str) -> Function:
+        if name not in self._done:
             function = self._module.functions[name]
-            while (site := _first_call(function)) is not None:
-                callee = self.call_free(site[2].callee)
-                function = _inlined(function, site, callee)
-            self._call_free[name] = function
-        return self._call_free[name]
+            while (site := _first_call(function, self._recursive)) is not None:
+                function = _inlined(function, site, self.inlined(site[2].callee))
+            self._done[name] = function
+        return self._done[name]
 
 
 CallSite = tuple[int, int, Call]
 
 
-def _first_call(function: Function) -> CallSite | None:
+def _first_call(function: Function, kept: frozenset[str]) -> CallSite | None:
     for block_index, block in enumerate(function.blocks):
         for index, instruction in enumerate(block.instructions):
-            if isinstance(instruction, Call):
+            if isinstance(instruction, Call) and instruction.callee not in kept:
                 return block_index, index, instruction
     return None
 
@@ -164,7 +171,7 @@ def _copied_blocks(
         return renamed[value]
 
     def terminator(original: Terminator) -> Terminator:
-        match _with_operands(original, rename):
+        match with_operands(original, rename):
             case Return(values):
                 return Jump(after_call, values)
             case Jump(target, arguments):
@@ -177,7 +184,7 @@ def _copied_blocks(
             prefix + block.name,
             tuple(map(rename, block.params)),
             tuple(
-                _with_results(_with_operands(i, rename), rename)
+                _with_results(with_operands(i, rename), rename)
                 for i in block.instructions
             ),
             terminator(block.terminator),
@@ -215,9 +222,9 @@ class _Simplifier:
         instructions: list[Instruction] = []
         for instruction in block.instructions:
             instructions.extend(
-                self._instruction(_with_operands(instruction, self._resolve))
+                self._instruction(with_operands(instruction, self._resolve))
             )
-        terminator = _with_operands(block.terminator, self._resolve)
+        terminator = with_operands(block.terminator, self._resolve)
         return replace(block, instructions=tuple(instructions), terminator=terminator)
 
     def _resolve(self, value: Value) -> Value:
@@ -313,7 +320,7 @@ def _merged(
         if block is not second
     )
     mapping = dict(zip(second.params, arguments, strict=True))
-    return _substituted(replace(function, blocks=blocks), mapping)
+    return substituted(replace(function, blocks=blocks), mapping)
 
 
 def _without_dead_code(function: Function) -> Function:

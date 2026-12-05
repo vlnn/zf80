@@ -1,4 +1,5 @@
 from collections.abc import Iterator
+from itertools import count
 
 from zf80 import bytewise
 from zf80.instructions import Item, Label, instruction
@@ -6,6 +7,7 @@ from zf80.ir import (
     Binary,
     Block,
     BranchIfZero,
+    Call,
     Const,
     Instruction,
     Jump,
@@ -18,13 +20,14 @@ from zf80.ir import (
     operands,
 )
 from zf80.labels import block_label, result_slot, word_label
-from zf80.regalloc import ACCUMULATOR, Allocation
+from zf80.regalloc import ABI_REGISTERS, ACCUMULATOR, Allocation
 
 HIGH = {"HL": "H", "DE": "D", "BC": "B"}
 LOW = {"HL": "L", "DE": "E", "BC": "C"}
 STEP = {"add": "INC", "sub": "DEC"}
 BITWISE = {"and": "AND", "or": "OR", "xor": "XOR"}
 BYTE_MASK = 0xFF
+SIGN_BIT = 0x80
 BYTE_OPERATIONS = {
     "add": "ADD A,",
     "sub": "SUB ",
@@ -87,12 +90,19 @@ class _RegisterCode:
         self._allocation = allocation
         self._facts = allocation.facts
         self._zero_high: set[str] = set()
+        self._local_labels = count()
         self._name = allocation.function.name
         self._blocks = {block.name: block for block in allocation.function.blocks}
         self._layout = [b for b in allocation.function.blocks if self._is_entered(b)]
 
     def items(self) -> Iterator[Item]:
         yield Label(word_label(self._name))
+        yield from parallel_moves(
+            [
+                (self._register(param), register)
+                for param, register in zip(self._allocation.function.params, ABI_REGISTERS)
+            ]
+        )
         for block, following in zip(self._layout, [*self._layout[1:], None]):
             yield Label(self._label(block.name))
             self._last = block.instructions[-1] if block.instructions else None
@@ -134,6 +144,54 @@ class _RegisterCode:
                 yield from self._byte_from_a(result, ())
             case Store8():
                 yield from self._store(item)
+            case Call():
+                yield from self._call(item)
+
+    def _call(self, call: Call) -> Iterator[Item]:
+        """Calls a word; pairs holding values needed afterwards ride the stack."""
+        saved = [self._register(value) for value in self._allocation.saved[call]]
+        for register in saved:
+            yield instruction(f"PUSH {register}")
+        yield from parallel_moves(
+            [
+                (register, self._source(argument))
+                for argument, register in zip(call.arguments, ABI_REGISTERS)
+            ]
+        )
+        yield instruction("CALL nn", word_label(call.callee))
+        yield from parallel_moves(
+            [
+                (self._register(result), register)
+                for result, register in zip(call.results, ABI_REGISTERS)
+            ]
+        )
+        for register in reversed(saved):
+            yield instruction(f"POP {register}")
+
+    def _compare(self, binary: Binary) -> Iterator[Item]:
+        """Subtracts right from left through A, leaving sign and overflow flags."""
+        left = self._register(binary.left)
+        constant = self._allocation.immediates.get(binary.right)
+        for half, shift, operation in ((LOW, 0, "SUB "), (HIGH, 8, "SBC A,")):
+            yield instruction(f"LD A,{half[left]}")
+            if constant is None:
+                yield instruction(f"{operation}{half[self._register(binary.right)]}")
+            else:
+                yield instruction(f"{operation}n", constant >> shift & BYTE_MASK)
+        if binary.result in self._allocation.fused:
+            return
+        yield from self._sign_fixed_for_overflow()
+        register = self._register(binary.result)
+        yield instruction("RLCA")
+        yield instruction("SBC A,A")
+        yield instruction(f"LD {LOW[register]},A")
+        yield instruction(f"LD {HIGH[register]},A")
+
+    def _sign_fixed_for_overflow(self) -> Iterator[Item]:
+        plain = self._label(f"signed{next(self._local_labels)}")
+        yield instruction("JP PO,nn", plain)
+        yield instruction("XOR n", SIGN_BIT)
+        yield Label(plain)
 
     def _binary(self, binary: Binary) -> Iterator[Item]:
         match self._allocation.path(binary):
@@ -145,6 +203,8 @@ class _RegisterCode:
                 yield from self._wide_with_byte(binary)
             case bytewise.CELL_LOGIC:
                 yield from self._bitwise(binary)
+            case bytewise.COMPARE:
+                yield from self._compare(binary)
             case _ if binary.op == "add":
                 yield from self._add(binary)
             case _:
@@ -296,10 +356,31 @@ class _RegisterCode:
                 yield from self._return(values)
             case Jump(target, arguments):
                 yield from self._jump(target, arguments, following)
+            case BranchIfZero(value) if value in self._allocation.fused:
+                yield from self._branch_on_less(terminator, following)
             case BranchIfZero():
                 yield from self._branch(terminator, following)
 
+    def _branch_on_less(
+        self, branch: BranchIfZero, following: str | None
+    ) -> Iterator[Item]:
+        yield from self._sign_fixed_for_overflow()
+        if following == branch.otherwise:
+            yield instruction("JP P,nn", self._label(branch.if_zero))
+        else:
+            yield instruction("JP M,nn", self._label(branch.otherwise))
+            yield from self._goto(branch.if_zero, following)
+
     def _return(self, values: tuple[Value, ...]) -> Iterator[Item]:
+        if not self._allocation.is_entry:
+            yield from parallel_moves(
+                [
+                    (register, self._source(value))
+                    for value, register in zip(values, ABI_REGISTERS)
+                ]
+            )
+            yield instruction("RET")
+            return
         immediates = self._allocation.immediates
         slots = [result_slot(self._name, index) for index in range(len(values))]
         for value, slot in zip(values, slots):

@@ -3,6 +3,14 @@
     "ticks": 23862,
     "size": 38
   },
+  "k_calls": {
+    "ticks": 214613,
+    "size": 429
+  },
+  "k_fib": {
+    "ticks": 243627,
+    "size": 44
+  },
   "k_fill": {
     "ticks": 20022,
     "size": 34

@@ -1,5 +1,5 @@
-from collections.abc import Iterator
-from dataclasses import dataclass, field
+from collections.abc import Callable, Iterator
+from dataclasses import dataclass, field, replace
 
 
 @dataclass(frozen=True)
@@ -157,3 +157,40 @@ def results(instruction: Instruction) -> tuple[Value, ...]:
             return ()
         case Call(_, results):
             return results
+
+
+def with_operands(item, rename: Callable[[Value], Value]):
+    match item:
+        case Const():
+            return item
+        case Binary(_, _, left, right):
+            return replace(item, left=rename(left), right=rename(right))
+        case Unary(_, _, operand):
+            return replace(item, operand=rename(operand))
+        case Load8(_, address):
+            return replace(item, address=rename(address))
+        case Store8(value, address):
+            return replace(item, value=rename(value), address=rename(address))
+        case Call(_, _, arguments) | Jump(_, arguments):
+            return replace(item, arguments=tuple(map(rename, arguments)))
+        case BranchIfZero(value):
+            return replace(item, value=rename(value))
+        case Return(values):
+            return replace(item, values=tuple(map(rename, values)))
+
+
+def substituted(function: Function, mapping: dict[Value, Value]) -> Function:
+    def resolve(value: Value) -> Value:
+        while value in mapping:
+            value = mapping[value]
+        return value
+
+    blocks = tuple(
+        replace(
+            block,
+            instructions=tuple(with_operands(i, resolve) for i in block.instructions),
+            terminator=with_operands(block.terminator, resolve),
+        )
+        for block in function.blocks
+    )
+    return replace(function, blocks=blocks)

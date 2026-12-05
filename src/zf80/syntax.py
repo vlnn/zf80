@@ -39,7 +39,14 @@ class Walk:
     token: Token = _position()
 
 
-Node = Number | WordRef | Times | Walk
+@dataclass(frozen=True)
+class If:
+    then_body: tuple["Node", ...]
+    else_body: tuple["Node", ...]
+    token: Token = _position()
+
+
+Node = Number | WordRef | Times | Walk | If
 
 
 @dataclass(frozen=True)

@@ -29,7 +29,8 @@ from zf80.labels import (
     word_label,
 )
 from zf80.lower import ENTRY
-from zf80.regalloc import allocate
+from zf80.errors import CompileError
+from zf80.regalloc import ABI_REGISTERS, allocate
 from zf80.regcode import register_code
 
 SLOT_SIZE = 2
@@ -47,7 +48,12 @@ def generate(module: Module) -> list[Item]:
     code: list[Item] = []
     slots: list[Item] = []
     for function in module.functions.values():
-        allocation = allocate(function)
+        allocation = allocate(function, is_entry=function.name == ENTRY)
+        if allocation is None and function.name != ENTRY:
+            raise CompileError(
+                f"'{function.name}' is recursive and needs more than three "
+                "register pairs at once, which is not supported yet"
+            )
         if allocation is None:
             code += _code(function, module)
             slots += _slots(function)
@@ -107,6 +113,8 @@ class _FunctionCode:
                 case Const(result, value):
                     yield instruction("LD HL,nn", value)
                     yield self._store(result)
+                case Binary("lt", result, left, right):
+                    yield from self._less(result, left, right)
                 case Binary(op, result, left, right):
                     yield from self._binary(op, result, left, right)
                 case Unary("rol8", result, operand):
@@ -154,15 +162,27 @@ class _FunctionCode:
             yield instruction(mnemonic)
         yield self._store(result)
 
+    def _less(self, result: Value, left: Value, right: Value) -> Iterator[Item]:
+        plain = f"{self._slot(result)}.signed"
+        yield self._load(left)
+        yield instruction("LD DE,(nn)", self._slot(right))
+        yield instruction("OR A")
+        yield instruction("SBC HL,DE")
+        yield instruction("JP PO,nn", plain)
+        yield instruction("LD A,H")
+        yield instruction("XOR n", 0x80)
+        yield instruction("LD H,A")
+        yield Label(plain)
+        yield instruction("ADD HL,HL")
+        yield instruction("SBC HL,HL")
+        yield self._store(result)
+
     def _call(self, call: Call) -> Iterator[Item]:
-        callee = self._module.functions[call.callee]
-        for argument, param in zip(call.arguments, callee.params, strict=True):
-            yield self._load(argument)
-            yield instruction("LD (nn),HL", value_slot(callee.name, param))
-        yield instruction("CALL nn", word_label(callee.name))
-        for index, result in enumerate(call.results):
-            yield instruction("LD HL,(nn)", result_slot(callee.name, index))
-            yield self._store(result)
+        for argument, register in zip(call.arguments, ABI_REGISTERS):
+            yield instruction(f"LD {register},(nn)", self._slot(argument))
+        yield instruction("CALL nn", word_label(call.callee))
+        for result, register in zip(call.results, ABI_REGISTERS):
+            yield instruction(f"LD (nn),{register}", self._slot(result))
 
     def _return(self, values: tuple[Value, ...]) -> Iterator[Item]:
         for index, value in enumerate(values):

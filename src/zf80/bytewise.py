@@ -31,6 +31,7 @@ BYTE = "byte"
 WIDE_WITH_BYTE = "wide-with-byte"
 THROUGH_HL = "through-hl"
 CELL_LOGIC = "cell-logic"
+COMPARE = "compare"
 
 Immediates = dict[Value, int | str]
 
@@ -56,6 +57,8 @@ def steps_in_place(binary: Binary, immediates: Immediates) -> bool:
 
 
 def path(binary: Binary, facts: ByteFacts, immediates: Immediates) -> str:
+    if binary.op == "lt":
+        return COMPARE
     computable = facts.computable_in_a(binary.result)
     if facts.in_a & {binary.result, binary.left, binary.right}:
         return BYTE if computable else WIDE_WITH_BYTE
@@ -89,6 +92,8 @@ def _low_only(function: Function, immediates: Immediates) -> frozenset[Value]:
                 return (address,)
             case Binary("and", _, left, right) if _is_small(right, immediates):
                 return ()
+            case Binary("lt", _, left, right):
+                return (left, right)
             case Binary(_, result, left, right):
                 return () if result in low else (left, right)
             case Jump(target, arguments):
@@ -183,9 +188,9 @@ def _in_a(
         match item:
             case Load8() | Unary("rol8"):
                 return True
-            case Binary(_, result, left, right):
+            case Binary(op, result, left, right):
                 chained = bool(in_a & {left, right})
-                return computable(result) and (
+                return op != "lt" and computable(result) and (
                     chained or not steps_in_place(item, immediates)
                 )
             case _:
@@ -197,6 +202,8 @@ def _in_a(
                 return stored == value and address != value
             case Unary("rol8"):
                 return True
+            case Binary("lt"):
+                return False
             case Binary(op, result, left, right) if computable(result):
                 return op != "sub" or left == value
             case Binary("add" | "or" | "xor", _, left, right):

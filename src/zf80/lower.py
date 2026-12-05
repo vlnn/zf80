@@ -1,6 +1,7 @@
 from collections.abc import Iterable
 from functools import cache
 from importlib import resources
+from dataclasses import replace
 from itertools import count
 
 from zf80.errors import CompileError
@@ -20,11 +21,22 @@ from zf80.ir import (
     Terminator,
     Unary,
     Value,
+    substituted,
 )
 from zf80.labels import data_label
 from zf80.lexer import Token
 from zf80.parser import parse
-from zf80.syntax import Data, Definition, Node, Number, Program, Times, Walk, WordRef
+from zf80.syntax import (
+    Data,
+    Definition,
+    If,
+    Node,
+    Number,
+    Program,
+    Times,
+    Walk,
+    WordRef,
+)
 
 ENTRY = "main"
 LOOP_INDEX = "i"
@@ -36,7 +48,14 @@ STACK_WORDS = {
     "over": (2, lambda a, b: (a, b, a)),
     "rot": (3, lambda a, b, c: (b, c, a)),
 }
-BINARY_WORDS = {"+": "add", "-": "sub", "and": "and", "or": "or", "xor": "xor"}
+BINARY_WORDS = {
+    "+": "add",
+    "-": "sub",
+    "and": "and",
+    "or": "or",
+    "xor": "xor",
+    "<": "lt",
+}
 UNARY_WORDS = {"rol8": "rol8"}
 
 
@@ -131,9 +150,21 @@ class _Lowering:
             )
         return function
 
+    def effect(self, name: str, caller: Token) -> tuple[int, int]:
+        """How many values a call to `name` takes and leaves.
+
+        A word still being lowered is calling itself, directly or not, so its
+        effect has to come from its signature.
+        """
+        if name not in self._in_progress:
+            function = self.function(name)
+            return len(function.params), function.result_count
+        signature = self._definitions[name].signature
+        if signature is None:
+            raise CompileError(f"recursive word '{name}' needs a signature", caller)
+        return len(signature.inputs), len(signature.outputs)
+
     def _lower(self, name: str, caller: Token | None) -> Function:
-        if name in self._in_progress:
-            raise CompileError("recursion is not supported yet", caller)
         self._in_progress.add(name)
         function = _WordLowering(self, self._definitions[name]).lower()
         self._in_progress.discard(name)
@@ -152,6 +183,9 @@ class _WordLowering:
         self._stack: list[Value] = []
         self._loop_indices: list[Value] = []
         self._loops_open = 0
+        self._exited = False
+        self._exit_counts: list[int] = []
+        self._aliases: dict[Value, Value] = {}
         self._blocks: list[Block] = []
         self._open("entry", ())
 
@@ -160,12 +194,18 @@ class _WordLowering:
         self._lower_nodes(self._definition.body)
         results = self._results()
         self._close(Return(results))
-        return Function(
+        if any(count != len(results) for count in self._exit_counts):
+            raise self._error(
+                f"EXIT in '{self._definition.name}' leaves a different number "
+                "of values than its end"
+            )
+        function = Function(
             self._definition.name,
             tuple(self._params),
             tuple(self._blocks),
             len(results),
         )
+        return substituted(function, self._aliases)
 
     def _bind_inputs(self) -> None:
         signature = self._definition.signature
@@ -208,10 +248,10 @@ class _WordLowering:
             match node:
                 case Number(value):
                     self._push(self._const(value))
-                case Times():
-                    self._times(node)
-                case Walk():
-                    self._walk(node)
+                case Times() | Walk():
+                    self._loop(node)
+                case If():
+                    self._if(node)
                 case WordRef():
                     self._word(node)
 
@@ -227,6 +267,8 @@ class _WordLowering:
             self._push(*shuffle(*self._pop(arity, token)))
         elif name in BINARY_WORDS:
             self._push(self._binary(BINARY_WORDS[name], *self._pop(2, token)))
+        elif name == "exit":
+            self._exit()
         elif name in UNARY_WORDS:
             result = self._value()
             self._emit(Unary(UNARY_WORDS[name], result, *self._pop(1, token)))
@@ -250,57 +292,117 @@ class _WordLowering:
         return self._loop_indices[-1]
 
     def _call(self, node: WordRef) -> None:
-        callee = self._lowering.function(node.name, node.token)
-        arguments = tuple(self._pop(len(callee.params), node.token))
-        results = tuple(self._value() for _ in range(callee.result_count))
-        self._emit(Call(callee.name, results, arguments))
+        taken, left = self._lowering.effect(node.name, node.token)
+        arguments = tuple(self._pop(taken, node.token))
+        results = tuple(self._value() for _ in range(left))
+        self._emit(Call(node.name, results, arguments))
         self._push(*results)
 
-    def _times(self, node: Times) -> None:
-        (iterations,) = self._pop(1, node.token)
+    def _exit(self) -> None:
+        results = self._results()
+        self._exit_counts.append(len(results))
+        self._close(Return(results))
+        self._open(f"after-exit{next(self._loop_numbers)}", ())
+        self._exited = True
+
+    def _if(self, node: If) -> None:
+        (flag,) = self._pop(1, node.token)
+        number = next(self._loop_numbers)
+        then, otherwise, join = (
+            f"if{number}.{part}" for part in ("then", "else", "join")
+        )
+        before = list(self._stack)
+        self._close(BranchIfZero(flag, if_zero=otherwise, otherwise=then))
+        arriving = [
+            arrival
+            for name, body in ((then, node.then_body), (otherwise, node.else_body))
+            if (arrival := self._branch(name, body, before, join)) is not None
+        ]
+        stacks = [stack for _, stack in arriving] or [before]
+        if len({len(stack) for stack in stacks}) > 1:
+            raise CompileError(
+                "IF and ELSE leave different stack depths", node.token
+            )
+        differing = [
+            k
+            for k in range(len(stacks[0]))
+            if len({stack[k] for stack in stacks}) > 1
+        ]
+        merged = {k: self._value() for k in differing}
+        for block, stack in arriving:
+            self._blocks[block] = replace(
+                self._blocks[block],
+                terminator=Jump(join, tuple(stack[k] for k in differing)),
+            )
+        self._open(join, tuple(merged.values()))
+        self._stack = [merged.get(k, value) for k, value in enumerate(stacks[0])]
+
+    def _branch(
+        self, name: str, body: tuple[Node, ...], before: list[Value], join: str
+    ) -> tuple[int, list[Value]] | None:
+        """Lowers one side of an IF; returns its last block and stack, or None if it exits."""
+        self._open(name, ())
+        self._stack = list(before)
+        self._exited = False
+        self._loops_open += 1
+        self._lower_nodes(body)
+        self._loops_open -= 1
+        exited, self._exited = self._exited, False
+        if exited:
+            self._close(Return(()))
+            return None
+        self._close(Jump(join, ()))
+        return len(self._blocks) - 1, list(self._stack)
+
+    def _loop(self, node: Times | Walk) -> None:
+        """Lowers a counted loop; stack slots the body leaves alone stay as they were."""
+        walks = isinstance(node, Walk)
+        *start, iterations = self._pop(2 if walks else 1, node.token)
         number = next(self._loop_numbers)
         head, body, after = (
-            f"times{number}.{part}" for part in ("head", "body", "after")
+            f"{node.token.word}{number}.{part}" for part in ("head", "body", "after")
         )
         counter = self._value()
-        carried = tuple(self._value() for _ in self._stack)
-        self._close(Jump(head, (iterations, *self._stack)))
-        self._open(head, (counter, *carried))
+        pointer = [self._value()] if walks else []
+        before = list(self._stack)
+        carried = [self._value() for _ in before]
+        entry = len(self._blocks)
+        self._close(Jump(head, ()))
+        self._open(head, ())
         self._close(BranchIfZero(counter, if_zero=after, otherwise=body))
         self._open(body, ())
-        self._loop_body(node, head, counter, carried)
-        self._open(after, ())
-        self._stack = list(carried)
+        if walks:
+            self._stack = [*carried, *pointer]
+            self._loop_nodes(node, len(carried))
+            index = self._binary("sub", counter, self._const(1))
+            stepped = [self._binary("add", pointer[0], self._const(1))]
+        else:
+            index = self._binary("sub", counter, self._const(1))
+            self._stack = list(carried)
+            self._loop_indices.append(index)
+            self._loop_nodes(node, len(carried))
+            self._loop_indices.pop()
+            stepped = []
+        changing = [k for k, value in enumerate(self._stack) if value != carried[k]]
 
-    def _loop_body(
-        self, node: Times, head: str, counter: Value, carried: tuple[Value, ...]
-    ) -> None:
-        index = self._binary("sub", counter, self._const(1))
-        self._stack = list(carried)
-        self._loop_indices.append(index)
-        self._loop_nodes(node, len(carried))
-        self._loop_indices.pop()
-        self._close(Jump(head, (index, *self._stack)))
+        def changed(values: list[Value]) -> list[Value]:
+            return [values[k] for k in changing]
 
-    def _walk(self, node: Walk) -> None:
-        start, iterations = self._pop(2, node.token)
-        number = next(self._loop_numbers)
-        head, body, after = (
-            f"walk{number}.{part}" for part in ("head", "body", "after")
+        self._close(Jump(head, (index, *stepped, *changed(self._stack))))
+        self._blocks[entry] = replace(
+            self._blocks[entry],
+            terminator=Jump(head, (iterations, *start, *changed(before))),
         )
-        counter, pointer = self._value(), self._value()
-        carried = tuple(self._value() for _ in self._stack)
-        self._close(Jump(head, (iterations, start, *self._stack)))
-        self._open(head, (counter, pointer, *carried))
-        self._close(BranchIfZero(counter, if_zero=after, otherwise=body))
-        self._open(body, ())
-        self._stack = [*carried, pointer]
-        self._loop_nodes(node, len(carried))
-        index = self._binary("sub", counter, self._const(1))
-        advanced = self._binary("add", pointer, self._const(1))
-        self._close(Jump(head, (index, advanced, *self._stack)))
+        self._blocks[entry + 1] = replace(
+            self._blocks[entry + 1], params=(counter, *pointer, *changed(carried))
+        )
+        self._aliases.update(
+            (carried[k], before[k]) for k in range(len(before)) if k not in changing
+        )
         self._open(after, ())
-        self._stack = list(carried)
+        self._stack = [
+            carried[k] if k in changing else before[k] for k in range(len(before))
+        ]
 
     def _loop_nodes(self, node: Times | Walk, expected_depth: int) -> None:
         self._loops_open += 1
@@ -323,7 +425,7 @@ class _WordLowering:
     def _implicit_input(self, token: Token) -> Value:
         underflow = f"stack underflow at '{token.text}'"
         if self._loops_open:
-            raise CompileError(f"{underflow} inside a loop", token)
+            raise CompileError(f"{underflow} inside a loop or IF", token)
         if self._definition.signature is not None:
             raise CompileError(underflow, token)
         value = self._value()

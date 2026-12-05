@@ -1,0 +1,7 @@
+: clamp ( v lo hi -- c )   v lo < if lo exit then  v hi > if hi exit then  v ;
+: mix ( a b c -- m )       b 2* a + c + 255 and ;
+
+: clamped ( -- sum )   0  200 times  i 50 - 0 100 clamp +  next ;
+: mixed ( -- m )       0  100 times  i 3 mix  next ;
+
+: main ( -- n )        clamped mixed + ;

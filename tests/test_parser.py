@@ -4,7 +4,7 @@ import pytest
 
 from zf80.errors import CompileError
 from zf80.parser import parse
-from zf80.syntax import Data, Definition, Number, Signature, Times, Walk, WordRef
+from zf80.syntax import Data, Definition, If, Number, Signature, Times, Walk, WordRef
 
 
 def only_definition(source):
@@ -116,6 +116,25 @@ def test_parse_reads_data_declarations(source, expected):
     )
 
 
+@pytest.mark.parametrize(
+    ("body", "expected"),
+    [
+        pytest.param("if 1 then", If((Number(1),), ()), id="if-then"),
+        pytest.param("if 1 else 2 then", If((Number(1),), (Number(2),)), id="if-else-then"),
+        pytest.param("if else then", If((), ()), id="empty-branches"),
+        pytest.param(
+            "if if 1 then else 2 then",
+            If((If((Number(1),), ()),), (Number(2),)),
+            id="nested",
+        ),
+    ],
+)
+def test_parse_reads_conditionals(body, expected):
+    assert only_definition(f": w {body} ;").body == (expected,), (
+        "IF … ELSE … THEN should parse into an If node with both bodies"
+    )
+
+
 def test_parse_reads_walk_loops():
     definition = only_definition(": w 3 walk c@ next ;")
 
@@ -143,6 +162,9 @@ def test_parse_keeps_definitions_in_source_order():
         pytest.param("create 5", "cannot be a number", (1, 8), id="numeric-data-name"),
         pytest.param("create b 4 +", "expected ALLOT", (1, 12), id="size-without-allot"),
         pytest.param(": w 3 walk ;", "'WALK' is not closed", (1, 7), id="open-walk"),
+        pytest.param(": w if 1 ;", "'IF' is not closed with 'THEN'", (1, 5), id="open-if"),
+        pytest.param(": w then ;", "'THEN' without a matching 'IF'", (1, 5), id="stray-then"),
+        pytest.param(": w 1 else ;", "'ELSE' without a matching 'IF'", (1, 7), id="stray-else"),
         pytest.param(": ; ;", "cannot be used as a name", (1, 3), id="reserved-name"),
         pytest.param(
             ": a 1\n: b ;",

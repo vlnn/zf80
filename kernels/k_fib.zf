@@ -1,0 +1,3 @@
+: fib ( n -- f )   dup 2 < if exit then  dup 1- fib  swap 2 - fib  + ;
+
+: main ( -- f )   15 fib ;
