@@ -111,3 +111,39 @@ def test_only_the_routines_a_program_calls_are_included(source, included):
     assert routines == included, (
         "a runtime routine should be part of the image only when something calls it"
     )
+
+
+@pytest.mark.parametrize(
+    ("source", "expected"),
+    [
+        pytest.param(
+            "create v 8 allot : main $ffff v ! 1 v 2 + ! v @ 0 v 2 + @ 0 d+ ;",
+            (0, 1),
+            id="carry",
+        ),
+        pytest.param(
+            "create v 8 allot : main 5 v ! 1 v 2 + ! v @ 0 v 2 + @ 0 d+ ;",
+            (6, 0),
+            id="no-carry",
+        ),
+        pytest.param(
+            "create v 8 allot : main 0 v ! 1 v 2 + ! v @ 9 v 2 + @ 0 d- ;",
+            (0xFFFF, 8),
+            id="borrow",
+        ),
+        pytest.param(
+            "create v 8 allot : main 3 v ! 1 v 2 + ! v @ 9 v 2 + @ 0 d- ;",
+            (2, 9),
+            id="no-borrow",
+        ),
+    ],
+)
+def test_slot_only_code_carries_between_the_cells_of_a_double(mocker, source, expected):
+    mocker.patch("zf80.codegen.allocate", return_value=None)
+
+    results, _ = compiled_results(source)
+
+    assert results == expected, (
+        "code that keeps every value in memory should still carry and borrow "
+        "between the two cells of a double"
+    )

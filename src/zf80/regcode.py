@@ -48,6 +48,7 @@ WIDE_OPERATIONS = {
     "add": ((LOW, 0, "ADD A,"), (HIGH, 8, "ADC A,")),
     "sub": ((LOW, 0, "SUB "), (HIGH, 8, "SBC A,")),
 }
+CARRY_FROM = {"carry": "add", "borrow": "sub"}
 BYTE_OPERATIONS = {
     "add": "ADD A,",
     "sub": "SUB ",
@@ -463,12 +464,24 @@ class _RegisterCode:
                 yield from self._bitwise(binary)
             case bytewise.COMPARE:
                 yield from self._compare(binary)
+            case bytewise.CARRY:
+                yield from self._carry(binary)
             case bytewise.WIDE_WITH_CONSTANT:
                 yield from self._wide_with_constant(binary)
             case _ if binary.op == "add":
                 yield from self._add(binary)
             case _:
                 yield from self._subtract(binary)
+
+    def _carry(self, binary: Binary) -> Iterator[Item]:
+        """Adds or subtracts both cells for the carry alone, which ends up in A
+        as 0 or 1."""
+        for half, shift, operation in WIDE_OPERATIONS[CARRY_FROM[binary.op]]:
+            yield self._half_to_a(binary.left, half, shift)
+            yield self._half_applied(operation, binary.right, half, shift)
+        yield instruction("LD A,n", 0)
+        yield instruction("RLA")
+        yield from self._byte_from_a(binary.result, ())
 
     def _at(self, address: Value, template: str) -> Item:
         """An instruction addressing memory through a pair or at a known address."""

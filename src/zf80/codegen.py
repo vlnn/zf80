@@ -38,12 +38,23 @@ from zf80.runtime import ROUTINES, is_routine
 
 SLOT_SIZE = 2
 
+CARRY_FLAG_AS_A_CELL = (
+    "SBC A,A",
+    "LD E,A",
+    "LD D,A",
+    "XOR A",
+    "LD H,A",
+    "LD L,A",
+    "SBC HL,DE",
+)
 COMPUTE_HL_OP_DE = {
     "add": ("ADD HL,DE",),
     "sub": ("OR A", "SBC HL,DE"),
     "and": ("LD A,L", "AND E", "LD L,A", "LD A,H", "AND D", "LD H,A"),
     "or": ("LD A,L", "OR E", "LD L,A", "LD A,H", "OR D", "LD H,A"),
     "xor": ("LD A,L", "XOR E", "LD L,A", "LD A,H", "XOR D", "LD H,A"),
+    "carry": ("ADD HL,DE", *CARRY_FLAG_AS_A_CELL),
+    "borrow": ("OR A", "SBC HL,DE", *CARRY_FLAG_AS_A_CELL),
 }
 
 

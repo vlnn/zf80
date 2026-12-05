@@ -64,6 +64,7 @@ BINARY_WORDS = {
     "*": "mul",
 }
 PAIRED_WORDS = {"u/mod": ("umod", "udiv"), "um*": ("mul", "mulhi")}
+DOUBLE_WORDS = {"d+": ("add", "carry"), "d-": ("sub", "borrow")}
 UNARY_WORDS = {"rol8": "rol8", "u2/": "shr1"}
 FETCHES = {"c@": Load8, "@": Load16}
 STORES = {"c!": Store8, "!": Store16}
@@ -313,6 +314,8 @@ class _WordLowering:
             self._push(result)
         elif name in STORES:
             self._emit(STORES[name](*self._pop(2, token)))
+        elif name in DOUBLE_WORDS:
+            self._push(*self._double(*DOUBLE_WORDS[name], *self._pop(4, token)))
         elif name in PAIRED_WORDS:
             left, right = self._pop(2, token)
             self._push(*(self._binary(op, left, right) for op in PAIRED_WORDS[name]))
@@ -541,6 +544,15 @@ class _WordLowering:
         self._aliases.update(aliases)
         self._open(after, ())
         self._stack = [aliases.get(value, value) for value in leaving]
+
+    def _double(
+        self, op: str, carry: str, low: Value, high: Value, other_low: Value, other_high: Value
+    ) -> tuple[Value, Value]:
+        """Adds or subtracts two cells apiece; what the low cells carry or
+        borrow goes into the high ones."""
+        carried = self._binary(carry, low, other_low)
+        highs = self._binary(op, high, other_high)
+        return self._binary(op, low, other_low), self._binary(op, highs, carried)
 
     def _binary(self, op: str, left: Value, right: Value) -> Value:
         result = self._value()

@@ -120,6 +120,12 @@ def test_parse_builds_definitions(source, expected):
             (Data("a", bytes(1)), Data("b", bytes(16))),
             id="mixed-with-definitions",
         ),
+        pytest.param("variable Count", (Data("count", bytes(2)),), id="variable-is-one-cell"),
+        pytest.param(
+            "6 constant size create buf size allot size c,",
+            (Data("buf", bytes(6) + b"\x06"),),
+            id="constant-as-a-size-and-a-value",
+        ),
     ],
 )
 def test_parse_reads_data_declarations(source, expected):
@@ -165,6 +171,20 @@ def test_parse_reads_begin_loops(body, expected):
     )
 
 
+@pytest.mark.parametrize(
+    ("source", "expected"),
+    [
+        pytest.param("256 constant Size", Definition("size", Signature((), ("size",)), (Number(256),)), id="decimal"),
+        pytest.param("$ff constant mask", Definition("mask", Signature((), ("mask",)), (Number(255),)), id="hex"),
+        pytest.param("-1 constant true", Definition("true", Signature((), ("true",)), (Number(0xFFFF),)), id="negative"),
+    ],
+)
+def test_parse_reads_a_constant_as_a_word_that_leaves_its_value(source, expected):
+    assert only_definition(source) == expected, (
+        "n CONSTANT name should define a word with no inputs that leaves n"
+    )
+
+
 def test_parse_reads_walk_loops():
     definition = only_definition(": w 3 walk c@ next ;")
 
@@ -191,6 +211,12 @@ def test_parse_keeps_definitions_in_source_order():
         pytest.param("create", "CREATE needs a name", (1, 1), id="create-without-name"),
         pytest.param("create 5", "cannot be a number", (1, 8), id="numeric-data-name"),
         pytest.param("create b 4 +", "expected ALLOT", (1, 12), id="size-without-allot"),
+        pytest.param("5 dup", "expected CONSTANT", (1, 3), id="number-without-constant"),
+        pytest.param("5", "expected CONSTANT", (1, 1), id="number-alone"),
+        pytest.param("5 constant", "CONSTANT needs a name", (1, 3), id="constant-without-name"),
+        pytest.param("5 constant 6", "cannot be a number", (1, 12), id="numeric-constant-name"),
+        pytest.param("variable", "VARIABLE needs a name", (1, 1), id="variable-without-name"),
+        pytest.param(": constant ;", "cannot be used as a name", (1, 3), id="constant-is-reserved"),
         pytest.param(": w begin 1 ;", "'BEGIN' is not closed", (1, 5), id="open-begin"),
         pytest.param(": w 1 until ;", "'UNTIL' without a matching 'BEGIN'", (1, 7), id="stray-until"),
         pytest.param(": w 3 walk ;", "'WALK' is not closed", (1, 7), id="open-walk"),

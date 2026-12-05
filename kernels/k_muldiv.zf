@@ -1,0 +1,5 @@
+: term ( n -- t )        dup dup *  swap 7 umod 1+  u/ ;
+
+: k_muldiv ( -- sum )    0  99 times  i 1+ term +  next ;
+
+: main ( -- sum )        k_muldiv ;

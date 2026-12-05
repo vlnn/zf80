@@ -31,6 +31,10 @@
     "ticks": 42158,
     "size": 62
   },
+  "k_muldiv": {
+    "ticks": 134921,
+    "size": 307
+  },
   "k_sieve": {
     "ticks": 261794,
     "size": 106

@@ -40,6 +40,8 @@ from zf80.ir import (
 )
 from zf80.bytewise import (
     BYTE,
+    CARRIES,
+    CARRY,
     CELL_LOGIC,
     COMPARE,
     COMPARISONS,
@@ -436,7 +438,7 @@ class _ByteUses:
                 return True
             case Binary(_, result):
                 kind = path(item, self._facts, self._immediates)
-                return kind == BYTE or (
+                return kind in (BYTE, CARRY) or (
                     kind == STEP
                     and (result in self._facts.low_only or result in self._counters)
                 )
@@ -450,7 +452,7 @@ class _ByteUses:
                 return (
                     kind == BYTE
                     or (kind == STEP and value == left)
-                    or (kind in (COMPARE, CELL_LOGIC) and value in self.bytes)
+                    or (kind in (COMPARE, CELL_LOGIC, CARRY) and value in self.bytes)
                 )
             case Unary("rol8" | "widen") | Jump():
                 return True
@@ -748,7 +750,7 @@ def _legal_block(block: Block, immediates: dict[Value, int], ids) -> Block:
                 binary = _constant_on_the_right(instruction, immediates)
                 if steps_in_place(binary, immediates):
                     instructions.append(binary)
-                elif binary.op in COMPARISONS:
+                elif binary.op in COMPARISONS + CARRIES:
                     instructions.append(
                         replace(
                             binary,
