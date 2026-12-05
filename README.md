@@ -32,7 +32,8 @@ writes `kernels/k_sum.z80`, a 48K ZX Spectrum snapshot.
 On the 128K and the Scorpion a program whose resident part does not fit
 below #C000 gets its least often called words moved to RAM pages; zf80
 names them on stderr. `; BANK n` and `; RESIDENT` after a definition
-decide for a word by hand.
+decide for a word by hand, and `BANK n` after data puts the data in a
+page, for the words of that page to use.
 
 ```sh
 uv run python -m zf80.bench kernels --report
