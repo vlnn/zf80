@@ -87,9 +87,67 @@ def test_compact_routine_is_less_than_half_the_size_of_the_spelled_out_one(name)
     )
 
 
-def test_every_routine_has_an_expected_result():
-    assert set(runtime.ROUTINES) == set(EXPECTED), (
-        "every runtime routine should be checked against a model of what it computes"
+def test_every_routine_that_computes_has_an_expected_result():
+    computing = {name for name, routine in runtime.ROUTINES.items() if not routine.acts}
+
+    assert computing == set(EXPECTED), (
+        "every runtime routine that only computes should be checked against "
+        "a model of what it computes"
+    )
+
+
+@pytest.mark.parametrize("table", TABLES)
+@pytest.mark.parametrize(
+    ("value", "port", "written"),
+    [
+        pytest.param(5, 0x00FE, (0x00FE, 5), id="border"),
+        pytest.param(0x1234, 0x7FFD, (0x7FFD, 0x34), id="low-byte-to-a-sixteen-bit-port"),
+        pytest.param(0, 0xBFFD, (0xBFFD, 0), id="zero"),
+    ],
+)
+def test_port_out_routine_writes_the_low_byte_of_hl_to_the_port_in_de(table, value, port, written):
+    caller = [
+        instruction("LD HL,nn", value),
+        instruction("LD DE,nn", port),
+        instruction("CALL nn", word_label(runtime.PORT_OUT)),
+        instruction("RET"),
+    ]
+    run = run_image(assemble([*caller, *table[runtime.PORT_OUT].items], ORG).image, ORG)
+
+    assert [(w.port, w.value) for w in run.port_writes] == [written], (
+        "the routine should make one write, with the whole port number on the bus"
+    )
+
+
+@pytest.mark.parametrize("table", TABLES)
+@pytest.mark.parametrize("port", [0xFEFE, 0x7FFE, 0x00FE])
+def test_port_in_routine_returns_the_answer_of_the_port_in_hl_as_a_byte(table, port):
+    caller = [
+        instruction("LD HL,nn", port),
+        instruction("CALL nn", word_label(runtime.PORT_IN)),
+        instruction("RET"),
+    ]
+    image = assemble([*caller, *table[runtime.PORT_IN].items], ORG).image
+    asked = []
+
+    def answer(port):
+        asked.append(port)
+        return port >> 8
+
+    run = run_image(image, ORG, port_input=answer)
+
+    assert (asked, run.registers.hl) == ([port], port >> 8), (
+        "the routine should ask the port once, with all sixteen bits, and "
+        "return its answer with a zero high byte"
+    )
+
+
+def test_port_routines_are_marked_as_acting():
+    acting = {name for name, routine in runtime.ROUTINES.items() if routine.acts}
+
+    assert acting == {runtime.PORT_OUT, runtime.PORT_IN}, (
+        "the port routines do something besides computing, so a call to one "
+        "must never be dropped or worked out when compiling"
     )
 
 

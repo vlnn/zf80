@@ -148,11 +148,12 @@ def _instruction_count(function: Function) -> int:
 
 
 def _callees(function: Function) -> list[str]:
+    """The words a word calls. A routine of the runtime is not a word."""
     return [
         i.callee
         for block in function.blocks
         for i in block.instructions
-        if isinstance(i, Call)
+        if isinstance(i, Call) and not is_routine(i.callee)
     ]
 
 
@@ -227,7 +228,9 @@ CallSite = tuple[int, int, Call]
 def _first_call(function: Function, kept: frozenset[str]) -> CallSite | None:
     for block_index, block in enumerate(function.blocks):
         for index, instruction in enumerate(block.instructions):
-            if isinstance(instruction, Call) and instruction.callee not in kept:
+            if not isinstance(instruction, Call) or is_routine(instruction.callee):
+                continue
+            if instruction.callee not in kept:
                 return block_index, index, instruction
     return None
 
@@ -344,7 +347,7 @@ class _Simplifier:
             case Binary():
                 return self._binary(instruction)
             case Call(callee, returned, (left, right)) if is_routine(callee):
-                return self._routine_call(instruction)
+                return [instruction] if ROUTINES[callee].acts else self._routine_call(instruction)
             case _:
                 return [instruction]
 

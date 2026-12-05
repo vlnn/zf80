@@ -18,6 +18,7 @@ from zf80.ir import (
 from runtime_models import EXPECTED as ROUTINES
 
 from zf80.addresses import Offset
+from zf80.runtime import PORT_IN, PORT_OUT
 from zf80.labels import data_label, vector_label, word_named_by
 
 CELL_MASK = 0xFFFF
@@ -51,9 +52,15 @@ def _vector_operands(machine):
     return {vector_label(name) for name in machine.module.vectors}
 
 
+def _nothing_connected(port: int) -> int:
+    return 0xFF
+
+
 class _Machine:
-    def __init__(self, module: Module) -> None:
+    def __init__(self, module: Module, port_input=_nothing_connected) -> None:
         self.module = module
+        self.port_input = port_input
+        self.port_writes: list[tuple[int, int]] = []
         self.memory: dict[int, int] = {}
         self.addresses: dict[str, int] = {}
         self.targets: dict[str, str] = {}
@@ -66,6 +73,13 @@ class _Machine:
 
 def run_function(module: Module, name: str, *arguments: int) -> tuple[int, ...]:
     return _run(_Machine(module), name, arguments)
+
+
+def run_with_ports(module: Module, port_input) -> tuple[list[tuple[int, int]], tuple[int, ...]]:
+    """The port writes `main` makes, as (port, value), and what it leaves."""
+    machine = _Machine(module, port_input)
+    results = _run(machine, "main", ())
+    return machine.port_writes, results
 
 
 def data_addresses(module: Module) -> dict[str, int]:
@@ -123,6 +137,10 @@ def _execute(machine: _Machine, block: Block, environment: Environment) -> None:
                     else _run(machine, target, tuple(environment[a] for a in passed))
                 )
                 environment.update(zip(results, values, strict=True))
+            case Call(callee, (), (value, port)) if callee == PORT_OUT:
+                machine.port_writes.append((environment[port], environment[value] & 0xFF))
+            case Call(callee, (result,), (port,)) if callee == PORT_IN:
+                environment[result] = machine.port_input(environment[port]) & 0xFF
             case Call(callee, results, passed) if callee in ROUTINES:
                 values = ROUTINES[callee](*(environment[a] for a in passed))
                 environment.update(zip(results, values))

@@ -9,6 +9,7 @@ from zf80.ir import Call, Function, Module
 from zf80.labels import word_label
 from zf80.lower import ENTRY, MOST_VALUES_IN_A_CALL, prelude_words, words_referred_to
 from zf80.placement import block_weights
+from zf80.runtime import is_routine
 
 STACK_ROOM = 256
 WORTH_A_PAGE = 24
@@ -170,7 +171,7 @@ def _call_sites(function: Function) -> Iterator[tuple[str, int]]:
     weights = block_weights(function)
     for block in function.blocks:
         for item in block.instructions:
-            if isinstance(item, Call):
+            if isinstance(item, Call) and not is_routine(item.callee):
                 yield item.callee, weights[block.name]
 
 

@@ -1,6 +1,6 @@
-"""Multiplication and division routines, written in machine code.
+"""Multiplication, division and port routines, written in machine code.
 
-A routine takes its two arguments in HL and DE and returns its results in HL,
+A routine takes its arguments in HL and DE and returns its results in HL,
 then DE, like any called word. Its name contains a space, so no word in a
 program can share it. Each routine says how large its arguments may be; the
 smaller the promise, the faster the routine.
@@ -26,10 +26,13 @@ DIVIDE_BY_BYTE = "runtime divide by byte"
 DIVIDE_BY_SMALL = "runtime divide by small"
 DIVIDE_BYTES = "runtime divide bytes"
 DIVIDE_BYTE_BY_SMALL = "runtime divide byte by small"
+PORT_OUT = "runtime port out"
+PORT_IN = "runtime port in"
 
 Line = str | tuple[str, int | str]
 
 
+PORT_ANSWER = "port answer"
 PRODUCT = ("mul",)
 DOUBLE_PRODUCT = ("mul", "mulhi")
 QUOTIENT_AND_REMAINDER = ("udiv", "umod")
@@ -37,22 +40,40 @@ QUOTIENT_AND_REMAINDER = ("udiv", "umod")
 
 @dataclass(frozen=True)
 class Routine:
-    """`returns` names the operation each result is, in the order returned."""
+    """`returns` names the operation each result is, in the order returned.
+    A routine that `acts` does something besides working out its results,
+    so a call to it is never dropped, repeated or worked out when compiling."""
 
     name: str
     returns: tuple[str, ...]
     limits: tuple[int, int]
     items: tuple[Item, ...]
+    acts: bool = False
 
     def accepts(self, largest: tuple[int, int]) -> bool:
         return all(value <= limit for value, limit in zip(largest, self.limits))
 
 
 def _routine(
-    name: str, returns: tuple[str, ...], limits: tuple[int, int], body: Iterable[Item]
+    name: str,
+    returns: tuple[str, ...],
+    limits: tuple[int, int],
+    body: Iterable[Item],
+    acts: bool = False,
 ) -> Routine:
     items = (Label(word_label(name)), *body, instruction("RET"))
-    return Routine(name, returns, limits, items)
+    return Routine(name, returns, limits, items, acts)
+
+
+def _port_out() -> Iterator[Item]:
+    """The low byte of HL to the port in DE. The port goes through BC, so
+    all sixteen bits of it reach the address bus."""
+    yield from _code("LD B,D", "LD C,E", "LD A,L", "OUT (C),A")
+
+
+def _port_in() -> Iterator[Item]:
+    """What the port in HL answers, as a byte in HL."""
+    yield from _code("LD B,H", "LD C,L", "IN A,(C)", "LD L,A", ("LD H,n", 0))
 
 
 def _code(*lines: Line) -> Iterator[Item]:
@@ -208,6 +229,8 @@ def _table(spelled_out: bool) -> dict[str, Routine]:
             for name, limits, bits, may_overflow in BYTE_DIVISIONS
         ),
         _routine(DIVIDE, QUOTIENT_AND_REMAINDER, (CELL_MAX, CELL_MAX), _divide(DIVIDE)),
+        _routine(PORT_OUT, (), (CELL_MAX, CELL_MAX), _port_out(), acts=True),
+        _routine(PORT_IN, (PORT_ANSWER,), (CELL_MAX, CELL_MAX), _port_in(), acts=True),
     ]
     return {routine.name: routine for routine in routines}
 
