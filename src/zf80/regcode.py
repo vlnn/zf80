@@ -1,5 +1,6 @@
 from collections.abc import Iterator
 
+from zf80 import bytewise
 from zf80.instructions import Item, Label, instruction
 from zf80.ir import (
     Binary,
@@ -14,6 +15,7 @@ from zf80.ir import (
     Terminator,
     Unary,
     Value,
+    operands,
 )
 from zf80.labels import block_label, result_slot, word_label
 from zf80.regalloc import ACCUMULATOR, Allocation
@@ -23,6 +25,13 @@ LOW = {"HL": "L", "DE": "E", "BC": "C"}
 STEP = {"add": "INC", "sub": "DEC"}
 BITWISE = {"and": "AND", "or": "OR", "xor": "XOR"}
 BYTE_MASK = 0xFF
+BYTE_OPERATIONS = {
+    "add": "ADD A,",
+    "sub": "SUB ",
+    "and": "AND ",
+    "or": "OR ",
+    "xor": "XOR ",
+}
 
 Move = tuple[str, str | int]
 
@@ -76,6 +85,8 @@ def _only_tests(block: Block) -> bool:
 class _RegisterCode:
     def __init__(self, allocation: Allocation) -> None:
         self._allocation = allocation
+        self._facts = allocation.facts
+        self._zero_high: set[str] = set()
         self._name = allocation.function.name
         self._blocks = {block.name: block for block in allocation.function.blocks}
         self._layout = [b for b in allocation.function.blocks if self._is_entered(b)]
@@ -107,38 +118,121 @@ class _RegisterCode:
         )
 
     def _instruction(self, item: Instruction) -> Iterator[Item]:
+        if not self._facts.in_a.intersection(operands(item)):
+            self._zero_high: set[str] = set()
         match item:
             case Const(result, value):
                 yield instruction(f"LD {self._register(result)},nn", value)
-            case Binary() if self._allocation.steps_in_place(item):
-                yield from self._step(item)
-            case Binary(op="add"):
-                yield from self._add(item)
-            case Binary(op="sub"):
-                yield from self._subtract(item)
             case Binary():
-                yield from self._bitwise(item)
+                yield from self._binary(item)
             case Unary("rol8", result, operand):
-                yield instruction(f"LD A,{LOW[self._register(operand)]}")
+                yield from self._low_byte_to_a(operand)
                 yield instruction("RLCA")
-                yield from self._byte_from_a(result)
+                yield from self._byte_from_a(result, (operand,))
             case Load8(result, address):
                 yield instruction(f"LD A,({self._register(address)})")
-                yield from self._byte_from_a(result)
-            case Store8(value, address):
-                yield self._low_byte_to_a(value)
-                yield instruction(f"LD ({self._register(address)}),A")
+                yield from self._byte_from_a(result, ())
+            case Store8():
+                yield from self._store(item)
 
-    def _byte_from_a(self, result: Value) -> Iterator[Item]:
+    def _binary(self, binary: Binary) -> Iterator[Item]:
+        match self._allocation.path(binary):
+            case bytewise.STEP:
+                yield from self._step(binary)
+            case bytewise.BYTE:
+                yield from self._byte_binary(binary)
+            case bytewise.WIDE_WITH_BYTE:
+                yield from self._wide_with_byte(binary)
+            case bytewise.CELL_LOGIC:
+                yield from self._bitwise(binary)
+            case _ if binary.op == "add":
+                yield from self._add(binary)
+            case _:
+                yield from self._subtract(binary)
+
+    def _store(self, store: Store8) -> Iterator[Item]:
+        address = self._register(store.address)
+        constant = self._allocation.immediates.get(store.value)
+        if store.value in self._facts.in_a:
+            yield instruction(f"LD ({address}),A")
+        elif address != ACCUMULATOR:
+            yield from self._low_byte_to_a(store.value)
+            yield instruction(f"LD ({address}),A")
+        elif constant is None:
+            yield instruction(f"LD (HL),{LOW[self._register(store.value)]}")
+        else:
+            yield instruction("LD A,n", constant & BYTE_MASK)
+            yield instruction("LD (HL),A")
+
+    def _byte_binary(self, binary: Binary) -> Iterator[Item]:
+        first, second = binary.left, binary.right
+        if second in self._facts.in_a and first not in self._facts.in_a:
+            first, second = second, first
+        yield from self._low_byte_to_a(first)
+        constant = self._allocation.immediates.get(second)
+        keeps_every_bit = binary.op == "and" and (constant or 0) & BYTE_MASK == BYTE_MASK
+        if not keeps_every_bit:
+            yield self._apply_to_a(BYTE_OPERATIONS[binary.op], second)
+        yield from self._byte_from_a(binary.result, (binary.left, binary.right))
+
+    def _apply_to_a(self, operation: str, value: Value) -> Item:
+        constant = self._allocation.immediates.get(value)
+        if constant is not None:
+            return instruction(f"{operation}n", constant & BYTE_MASK)
+        if value in self._facts.in_a:
+            return instruction(f"{operation}A")
+        return instruction(f"{operation}{LOW[self._register(value)]}")
+
+    def _wide_with_byte(self, binary: Binary) -> Iterator[Item]:
+        """Combines the zero-extended byte in A with a cell held in a pair."""
+        cell = binary.right if binary.left in self._facts.in_a else binary.left
+        source, to = self._register(cell), self._register(binary.result)
+        if binary.op == "add":
+            if to != source:
+                yield from _copy(to, source)
+            for mnemonic in (
+                f"ADD A,{LOW[to]}",
+                f"LD {LOW[to]},A",
+                f"ADC A,{HIGH[to]}",
+                f"SUB {LOW[to]}",
+                f"LD {HIGH[to]},A",
+            ):
+                yield instruction(mnemonic)
+        else:
+            yield instruction(f"{BYTE_OPERATIONS[binary.op]}{LOW[source]}")
+            yield instruction(f"LD {LOW[to]},A")
+            if to != source:
+                yield instruction(f"LD {HIGH[to]},{HIGH[source]}")
+
+    def _byte_from_a(self, result: Value, read: tuple[Value, ...]) -> Iterator[Item]:
+        """Stores A as `result`, zeroing the high byte only if someone reads it.
+
+        A pair that held a byte with a zero high byte, read earlier in this
+        chain, still has that zero: nothing in a chain writes a pair.
+        """
+        facts = self._facts
+        self._zero_high |= {
+            self._register(value)
+            for value in read
+            if value in self._allocation.registers
+            and value in facts.byte
+            and value not in facts.low_only
+        }
+        if result in facts.in_a:
+            return
         register = self._register(result)
         yield instruction(f"LD {LOW[register]},A")
-        yield instruction(f"LD {HIGH[register]},n", 0)
+        if result not in facts.low_only and register not in self._zero_high:
+            yield instruction(f"LD {HIGH[register]},n", 0)
 
-    def _low_byte_to_a(self, value: Value) -> Item:
+    def _low_byte_to_a(self, value: Value) -> Iterator[Item]:
         immediates = self._allocation.immediates
+        if value in self._facts.in_a:
+            return
         if value in immediates:
-            return instruction("LD A,n", immediates[value] & BYTE_MASK)
-        return instruction(f"LD A,{LOW[self._register(value)]}")
+            yield instruction("LD A,n", immediates[value] & BYTE_MASK)
+        else:
+            yield instruction(f"LD A,{LOW[self._register(value)]}")
 
     def _bitwise(self, binary: Binary) -> Iterator[Item]:
         left, to = self._register(binary.left), self._register(binary.result)
@@ -154,13 +248,17 @@ class _RegisterCode:
 
     def _step(self, binary: Binary) -> Iterator[Item]:
         to, source = self._register(binary.result), self._register(binary.left)
+        amount = self._allocation.immediates[binary.right]
         if self._steps_as_a_byte(binary):
             yield instruction(f"DEC {LOW[to]}")
-            return
-        if to != source:
-            yield from _copy(to, source)
-        for _ in range(self._allocation.immediates[binary.right]):
-            yield instruction(f"{STEP[binary.op]} {to}")
+        elif binary.result in self._facts.low_only:
+            if to != source:
+                yield instruction(f"LD {LOW[to]},{LOW[source]}")
+            yield from [instruction(f"{STEP[binary.op]} {LOW[to]}")] * amount
+        else:
+            if to != source:
+                yield from _copy(to, source)
+            yield from [instruction(f"{STEP[binary.op]} {to}")] * amount
 
     def _steps_as_a_byte(self, binary: Binary) -> bool:
         return binary.result in self._allocation.byte_steps and self._register(

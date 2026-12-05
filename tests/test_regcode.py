@@ -95,7 +95,7 @@ def test_running_total_keeps_its_total_in_hl_and_steps_its_counter_in_place():
     by_role = {}
     for block in allocation.function.blocks:
         for item in block.instructions:
-            role = "step" if allocation.steps_in_place(item) else "sum"
+            role = "step" if allocation.path(item) == "step" else "sum"
             by_role[role] = item
     registers = allocation.registers
 

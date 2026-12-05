@@ -26,13 +26,18 @@ from zf80.ir import (
     operands,
     results,
 )
+from zf80.bytewise import (
+    THROUGH_HL,
+    ByteFacts,
+    byte_facts,
+    path,
+    steps_in_place,
+)
 from zf80.liveness import backwards, live_before_instructions, live_out
 
 REGISTERS = ("HL", "DE", "BC")
 DEFAULT_ORDER = ("BC", "DE", "HL")
 ACCUMULATOR = "HL"
-IN_PLACE_LIMIT = 3
-ARITHMETIC = ("add", "sub")
 BITWISE = ("and", "or", "xor")
 
 
@@ -41,20 +46,11 @@ class Allocation:
     function: Function
     registers: dict[Value, str]
     immediates: dict[Value, int | str]
-    byte_steps: frozenset[Value] = frozenset()
+    byte_steps: frozenset[Value]
+    facts: ByteFacts
 
-    def steps_in_place(self, binary: Binary) -> bool:
-        return steps_in_place(binary, self.immediates)
-
-
-def steps_in_place(binary: Binary, immediates: dict[Value, int | str]) -> bool:
-    amount = immediates.get(binary.right)
-    return (
-        binary.op in ARITHMETIC
-        and binary.left not in immediates
-        and isinstance(amount, int)
-        and 1 <= amount <= IN_PLACE_LIMIT
-    )
+    def path(self, binary: Binary) -> str:
+        return path(binary, self.facts, self.immediates)
 
 
 def allocate(function: Function) -> Allocation | None:
@@ -63,11 +59,12 @@ def allocate(function: Function) -> Allocation | None:
     legal, immediates = _legalised(function)
     byte_steps = byte_counter_steps(legal, immediates)
     legal = _with_steps_last(legal, byte_steps)
-    constraints = _Constraints(legal, immediates)
+    facts = byte_facts(legal, immediates)
+    constraints = _Constraints(legal, immediates, facts)
     registers = _coloured(constraints)
     if registers is None:
         return None
-    return Allocation(legal, registers, immediates, byte_steps)
+    return Allocation(legal, registers, immediates, byte_steps, facts)
 
 
 def byte_counter_steps(
@@ -240,32 +237,41 @@ def _first_use(instructions: list[Instruction], value: Value) -> int:
 
 
 class _Constraints:
-    def __init__(self, function: Function, immediates: dict[Value, int]) -> None:
-        self.values = [v for v in defined_values(function) if v not in immediates]
+    def __init__(
+        self, function: Function, immediates: dict[Value, int | str], facts: ByteFacts
+    ) -> None:
+        self._facts = facts
+        self._unregistered = set(immediates) | facts.in_a
+        self.values = [
+            v for v in defined_values(function) if v not in self._unregistered
+        ]
         self.interferes: dict[Value, set[Value]] = defaultdict(set)
         self.forbidden: dict[Value, set[str]] = defaultdict(set)
         self.preferred: dict[Value, list[Value | str]] = defaultdict(list)
         self._immediates = immediates
         self._params = {block.name: block.params for block in function.blocks}
-        after_block = live_out(function, immediates)
+        after_block = live_out(function, self._unregistered)
         for block in function.blocks:
             self._block(block, after_block[block.name])
 
     def _block(self, block: Block, live_after_block: frozenset[Value]) -> None:
-        for item, live_after in backwards(block, live_after_block, self._immediates):
+        for item, live_after in backwards(block, live_after_block, self._unregistered):
             if isinstance(item, Jump):
                 self._jump(item)
                 continue
             if isinstance(item, Terminator):
                 continue
             for result in results(item):
-                self._definition(result, live_after)
+                if result not in self._facts.in_a:
+                    self._definition(result, live_after)
             match item:
-                case Binary(op) if op in ARITHMETIC:
+                case Binary():
                     self._binary(item, live_after)
-                case Binary(_, result, left) | Unary(_, result, left):
-                    self._prefer_same(result, left)
-        entering = live_before_instructions(block, live_after_block, self._immediates)
+                case Unary(_, result, operand):
+                    self._prefer_same(result, operand)
+                case Load8(_, address) | Store8(_, address):
+                    self.preferred[address].append(ACCUMULATOR)
+        entering = live_before_instructions(block, live_after_block, self._unregistered)
         for param in block.params:
             self._definition(param, entering | set(block.params))
 
@@ -275,8 +281,9 @@ class _Constraints:
             self.interferes[other].add(value)
 
     def _binary(self, binary: Binary, live_after: frozenset[Value]) -> None:
-        if steps_in_place(binary, self._immediates):
+        if path(binary, self._facts, self._immediates) != THROUGH_HL:
             self._prefer_same(binary.result, binary.left)
+            self._prefer_same(binary.result, binary.right)
             return
         for survivor in live_after - {binary.result}:
             self.forbidden[survivor].add(ACCUMULATOR)
@@ -333,7 +340,16 @@ def _choice(
     constraints: _Constraints,
     registers: dict[Value, str],
 ) -> str:
-    for wish in constraints.preferred[value]:
+    wishes = constraints.preferred[value]
+    partners = [wish for wish in wishes if not isinstance(wish, str)]
+    inherited = [
+        wish
+        for partner in partners
+        if partner not in registers
+        for wish in constraints.preferred[partner]
+        if isinstance(wish, str)
+    ]
+    for wish in (*wishes, *inherited):
         register = wish if isinstance(wish, str) else registers.get(wish)
         if register in free:
             return register

@@ -100,6 +100,62 @@ PROGRAMS = [
         id="walk-longer-than-a-byte-counter",
     ),
     pytest.param(
+        "create b 1 allot : main 255 b c! $01ff b c@ + ;",
+        (0x02FE,),
+        id="adding-a-byte-carries-into-the-high-byte",
+    ),
+    pytest.param(
+        "create buf 3 allot "
+        ": main buf 3 walk 200 swap c! next  0 buf 3 walk c@ + next ;",
+        (600,),
+        id="byte-sum-grows-past-a-byte",
+    ),
+    pytest.param(
+        "create b 1 allot : main $55 b c! $1200 b c@ xor ;",
+        (0x1255,),
+        id="xor-of-a-cell-with-a-byte-keeps-the-high-byte",
+    ),
+    pytest.param(
+        "create b 1 allot : main $55 b c! $1200 b c@ or ;",
+        (0x1255,),
+        id="or-of-a-cell-with-a-byte-keeps-the-high-byte",
+    ),
+    pytest.param(
+        "create b 1 allot : main $ff b c! $1234 b c@ and ;",
+        (0x34,),
+        id="and-with-a-byte-clears-the-high-byte",
+    ),
+    pytest.param(
+        "create b 1 allot : main $f5 b c! b c@ $0f and ;",
+        (5,),
+        id="and-of-a-byte-with-a-constant",
+    ),
+    pytest.param(
+        "create b 2 allot : main 5 b c! 9 b 1+ c! b 1+ c@ b c@ - ;",
+        (4,),
+        id="difference-of-two-bytes",
+    ),
+    pytest.param(
+        "create b 2 allot : main 9 b c! 5 b 1+ c! b 1+ c@ b c@ - ;",
+        (0xFFFC,),
+        id="difference-of-two-bytes-goes-negative",
+    ),
+    pytest.param(
+        "create b 1 allot : main $81 b c! b c@ rol8 b c! b c@ ;",
+        (3,),
+        id="rotate-from-memory-back-to-memory",
+    ),
+    pytest.param(
+        "create b 1 allot : main 250 b c! b c@ 2* 2* 255 and ;",
+        (232,),
+        id="byte-arithmetic-wraps-under-a-mask",
+    ),
+    pytest.param(
+        "create b 1 allot : main 250 b c! b c@ 2* 2* ;",
+        (1000,),
+        id="the-same-arithmetic-without-a-mask-is-a-cell",
+    ),
+    pytest.param(
         "create buf 4 allot "
         ": main 1 2 3 buf 4 walk drop rot next ;",
         (2, 3, 1),
