@@ -1161,22 +1161,51 @@ The fifteen kernels go from 1 291 363 to 1 220 257 T-states at `-O2`
 
 `-O3` is at 0.923× and 5 423 bytes, `-Os` at 1.083× and 1 465.
 
+**After milestone 7: addresses the assembler works out.** The fifteen
+kernels go from 1 220 257 to 1 197 551 T-states at `-O2` (0.935× to
+0.918×), at 2 048 bytes. `-Os` is at 1.059× and 1 419 bytes, `-O3` at
+0.903× and 4 989.
+
+- **A label moved by a number is one constant.** `b 3 +` loaded the
+  label and added 3 at run time. The intermediate form now has a
+  constant for a label with an offset, and the assembler adds.
+- **The bytes of an address are operands.** A less-than test against an
+  address loaded it into a register pair first. Its low and high byte are
+  now the operands of the subtraction, so a loop that ends on an address
+  needs no register for the limit and no load on each pass.
+- **A loop bounded by an index ends on its pointer.** k_sieve's inner
+  loop ran `while index < 1024` and stepped a pointer beside the index.
+  When the pointer starts a constant distance above the index and both
+  take the same step, `index < bound` is `pointer < bound + distance`,
+  and the index can go: one register pair less and 9 T-states off each
+  of 2 008 passes, since the index no longer has to be stepped. k_sieve
+  goes from 1.14× to 1.04×.
+- **What that assumes.** The two tests agree only while neither sum
+  passes the top of memory. With a distance that is a number, the value
+  ranges settle it. With one that is an address, only the layout can:
+  the rewritten word records the label and the bytes that must lie
+  between it and #FFFF (2 046 for `flags` in k_sieve), code generation
+  passes that to the assembler, and the assembler refuses an image that
+  breaks it. The compiler then builds the program again with no rewrite
+  that assumes anything of the layout. An assumption of more than 16K is
+  not made at all.
+- **What k_sieve still pays.** Its outer loop keeps a count, a step and
+  a pointer across an inner loop that needs HL, so the pointer is stored
+  and loaded again on each of 1 022 passes though the inner loop is
+  entered on 172 of them. That is about 33 000 T-states, and it needs a
+  value to live in a register on one path and in memory on another.
+
 ### What comes next
 
-**Where the par gate stands.** The suite is at 0.935× of x80cc at `-O2`
-and no kernel is over 1.14×. The tests enforce both conditions.
+**Where the par gate stands.** The suite is at 0.918× of x80cc at `-O2`
+and no kernel is over 1.04×. The tests enforce both conditions.
 
-0. **Addresses as immediates, and a bound on an address.** k_sieve's
-   inner loop keeps an index beside the pointer it steps, only to test
-   `index < 1024`. That is a third register pair, so the outer loop's
-   pointer and count are spilled: about 55 000 T-states, the largest
-   single item left. Testing the pointer against `flags + 1024` instead
-   needs three things. A constant that is a label plus an offset. The low
-   and high byte of such a constant as operands, so the test needs no
-   register. And a check when assembling that the data lies far enough
-   below the top of memory for the two tests to agree, with a rebuild
-   without the rewrite when it does not.
-
+0. **A value in a register on one path and in memory on another.** The
+   allocator keeps a spilled value in memory for its whole life. k_sieve
+   stores and reloads its outer pointer on every pass for the sake of an
+   inner loop entered on one pass in six (33 000 T-states). The other
+   kernels that spill, k_sort, k_string, k_bits, k_long and k_calls, may
+   gain from the same.
 1. **Scaled induction variables.** A value that is linear in a loop
    counter, such as `i 5 * base +`, becomes a stepped pointer. This takes
    the indexed k_struct from 1.22× to about where the stepped port is,
@@ -1213,8 +1242,8 @@ Debts to clear along the way, none of them tied to a kernel:
   known.
 - Placement probes rebuild the whole program each time. Words whose
   status did not change could keep their code from the last probe.
-- Operands for the low and high byte of a label, so an exit test against
-  an address needs no register.
+- A counted loop that ends on a pointer still compares for equality
+  through a register; the bytes of the limit could be operands there too.
 - IX, IY and the alternate register set, once the cheaper spills show what
   pressure is left.
 - Merging blocks and threading branches still rescan a word once per

@@ -3,6 +3,7 @@ from ir_interpreter import run_function
 from programs import PROGRAMS
 
 from zf80 import runtime
+from zf80.addresses import Offset
 from zf80.ir import Binary, BranchIfZero, Call, Const, Jump
 from zf80.lower import lower
 from zf80.optimize import optimize
@@ -261,4 +262,43 @@ def test_optimize_leaves_no_multiplication_or_division_for_code_generation():
 
     assert not ops & {"mul", "mulhi", "udiv", "umod"}, (
         "every multiplication and division should become shifts, adds or a call"
+    )
+
+
+def constants_and_sums(source):
+    main = optimize(lower(parse(source))).functions["main"]
+    items = [item for block in main.blocks for item in block.instructions]
+    places = [item.value for item in items if isinstance(item, Const) and not isinstance(item.value, int)]
+    sums = [item.op for item in items if isinstance(item, Binary) and item.op in ("add", "sub")]
+    return places, sums
+
+
+@pytest.mark.parametrize(
+    ("source", "places", "sums"),
+    [
+        pytest.param("create b 8 allot : main b 3 + c@ ;", [Offset("data:b", 3)], [], id="label-plus-number"),
+        pytest.param("create b 8 allot : main 3 b + c@ ;", [Offset("data:b", 3)], [], id="number-plus-label"),
+        pytest.param("create b 8 allot : main b 3 + 2 + c@ ;", [Offset("data:b", 5)], [], id="two-steps"),
+        pytest.param("create b 8 allot : main b 5 + 2 - c@ ;", [Offset("data:b", 3)], [], id="a-step-back"),
+        pytest.param("create b 8 allot : main b 5 + 5 - c@ ;", ["data:b"], [], id="back-to-the-label"),
+        pytest.param(
+            "create b 8 allot : main b c@ b + c@ ;",
+            ["data:b", "data:b"],
+            ["add"],
+            id="a-value-read-at-run-time-is-still-added",
+        ),
+    ],
+)
+def test_label_moved_by_a_number_becomes_one_constant(source, places, sums):
+    assert constants_and_sums(source) == (places, sums), (
+        "an address a fixed distance from a label is known when assembling "
+        "and should cost no addition when the program runs"
+    )
+
+
+def test_data_reached_only_at_an_offset_is_still_part_of_the_program():
+    module = optimize(lower(parse("create b 8 allot : main b 3 + c@ ;")))
+
+    assert list(module.data) == ["b"], (
+        "data named only inside a label-plus-offset constant should not be dropped as unused"
     )

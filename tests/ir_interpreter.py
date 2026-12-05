@@ -17,6 +17,7 @@ from zf80.ir import (
 )
 from runtime_models import EXPECTED as ROUTINES
 
+from zf80.addresses import Offset
 from zf80.labels import data_label, vector_label, word_named_by
 
 CELL_MASK = 0xFFFF
@@ -67,6 +68,11 @@ def run_function(module: Module, name: str, *arguments: int) -> tuple[int, ...]:
     return _run(_Machine(module), name, arguments)
 
 
+def data_addresses(module: Module) -> dict[str, int]:
+    """Where the interpreter puts each piece of data, by its label."""
+    return dict(_Machine(module).addresses)
+
+
 def _run(machine: _Machine, name: str, arguments: tuple[int, ...]) -> tuple[int, ...]:
     function = machine.module.functions[name]
     environment = dict(zip(function.params, arguments, strict=True))
@@ -86,6 +92,8 @@ def _run(machine: _Machine, name: str, arguments: tuple[int, ...]) -> tuple[int,
 def _execute(machine: _Machine, block: Block, environment: Environment) -> None:
     for instruction in block.instructions:
         match instruction:
+            case Const(result, Offset(label, by)):
+                environment[result] = (machine.addresses[label] + by) & CELL_MASK
             case Const(result, value):
                 environment[result] = machine.addresses.get(value, value)
             case Binary(op, result, left, right):

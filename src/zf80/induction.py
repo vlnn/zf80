@@ -10,6 +10,7 @@ from collections.abc import Iterator
 from dataclasses import dataclass, replace
 from itertools import groupby
 
+from zf80.addresses import Place, label_of, moved, offset_of
 from zf80.ir import (
     Binary,
     Block,
@@ -24,7 +25,11 @@ from zf80.ir import (
     substituted,
 )
 from zf80.loops import Loop, natural_loops
+from zf80.ranges import CELL_COUNT, CELL_MAX, FULL, unsigned_comparisons, value_ranges
 
+# An assumption that a label lies further than this below the top of memory
+# would fail for most layouts, so a rewrite that needs it is not offered.
+MOST_ROOM_ASSUMED = 0x3FFF
 PLUS = "plus"
 MINUS = "minus"
 FROM = "from"
@@ -274,3 +279,111 @@ def _retested(shape: _Shape, counter: Induction, other: Induction) -> Function:
     }
     blocks = tuple(changed.get(block.name, block) for block in shape.function.blocks)
     return replace(shape.function, blocks=blocks)
+
+
+def bound_replacements(function: Function) -> Iterator[Function]:
+    """Every way of ending a loop that runs while an index is below a
+    constant on a pointer instead, which lets the index go.
+
+    The pointer has to move in step with the index and start a constant
+    distance from it, so it is below the bound moved by that distance
+    exactly when the index is below the bound. That holds as long as
+    neither sum passes the top of memory. For a distance that is a number
+    this is checked here. For one that is an address only the layout can
+    tell, so the rewritten word says what it assumes.
+    """
+    shape = _Shape(function)
+    unsigned = unsigned_comparisons(function)
+    ranges = value_ranges(function)
+    for loop in natural_loops(function):
+        inductions = [found for found in shape.inductions(loop) if found.op == "add"]
+        for index in inductions:
+            test = _bound_test(shape, index, unsigned)
+            if test is None:
+                continue
+            highest = max(ranges.get(index.param, FULL)[1], shape.constant(test.right))
+            for pointer in inductions:
+                moved_bound = _moved_bound(shape, index, pointer, test, highest)
+                if moved_bound is not None:
+                    yield _ending_on(shape, pointer, test, *moved_bound)
+
+
+def _bound_test(shape: _Shape, index: Induction, unsigned: frozenset[Value]) -> Binary | None:
+    """The header's test of the index against a constant, when the header
+    does nothing else, leaves the loop when the test fails, and nothing
+    but the test and the step reads the index."""
+    header = shape.blocks[index.loop.header]
+    tests = [item for item in header.instructions if not isinstance(item, Const)]
+    match tests, header.terminator:
+        case [Binary("lt" | "ult", flag, left, right) as test], BranchIfZero(tested, if_zero):
+            reads_in_order = left == index.param and isinstance(shape.constant(right), int)
+            as_unsigned = test.op == "ult" or flag in unsigned
+            leaves_when_not_below = tested == flag and if_zero not in index.loop.blocks
+            only_counts = (
+                len(index.loop.entries) == 1
+                and shape.uses[index.param] == 2
+                and shape.uses[index.stepped] == len(index.loop.latches)
+            )
+            if reads_in_order and as_unsigned and leaves_when_not_below and only_counts:
+                return test
+    return None
+
+
+def _moved_bound(
+    shape: _Shape, index: Induction, pointer: Induction, test: Binary, highest: int
+) -> tuple[int | Place, tuple[tuple[str, int], ...]] | None:
+    """The bound as the pointer sees it, with what that assumes of the
+    layout; None when the pointer does not shadow the index or a sum could
+    pass the top of memory."""
+    in_step = shape.identity(pointer.amount) == shape.identity(index.amount)
+    if pointer == index or not in_step:
+        return None
+    entering = shape.blocks[index.loop.entries[0]].terminator.arguments
+    distance = _distance(shape, entering[index.index], entering[pointer.index])
+    if distance is None:
+        return None
+    bound = shape.constant(test.right)
+    if isinstance(distance, int):
+        fits = 0 <= distance and distance + highest <= CELL_MAX
+        return (distance + bound, ()) if fits else None
+    room = offset_of(distance) + highest
+    if offset_of(distance) < 0 or room > MOST_ROOM_ASSUMED:
+        return None
+    return moved(distance, bound), ((label_of(distance), room),)
+
+
+def _distance(shape: _Shape, index_start: Value, pointer_start: Value) -> int | Place | None:
+    """How far the pointer starts above the index, when that is a constant."""
+    index, pointer = shape.constant(index_start), shape.constant(pointer_start)
+    if isinstance(index, int) and isinstance(pointer, int):
+        return pointer - index
+    if isinstance(index, int) and pointer is not None:
+        return moved(pointer, -index)
+    match shape.definition.get(pointer_start):
+        case Binary("add", _, left, right) if index_start in (left, right):
+            other = shape.constant(right if left == index_start else left)
+            return other
+    return None
+
+
+def _ending_on(
+    shape: _Shape,
+    pointer: Induction,
+    test: Binary,
+    bound: int | Place,
+    assumed: tuple[tuple[str, int], ...],
+) -> Function:
+    ids = fresh_ids(shape.function)
+    limit = Value(next(ids))
+    header = shape.blocks[pointer.loop.header]
+    retested = (
+        Const(limit, bound % CELL_COUNT if isinstance(bound, int) else bound),
+        Binary("ult", test.result, pointer.param, limit),
+    )
+    kept = tuple(item for item in header.instructions if item is not test)
+    rebuilt = replace(header, instructions=(*kept, *retested))
+    blocks = tuple(
+        rebuilt if block.name == header.name else block for block in shape.function.blocks
+    )
+    function = shape.function
+    return replace(function, blocks=blocks, assumes=(*function.assumes, *assumed))

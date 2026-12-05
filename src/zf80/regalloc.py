@@ -11,6 +11,7 @@ from dataclasses import dataclass, field, replace
 from heapq import heapify, heappop, heappush
 from itertools import count
 
+from zf80.addresses import is_place
 from zf80.ir import (
     Binary,
     Block,
@@ -46,6 +47,7 @@ from zf80.bytewise import (
     CELL_LOGIC,
     COMPARE,
     COMPARISONS,
+    ORDERINGS,
     STEP,
     THROUGH_HL,
     ByteFacts,
@@ -499,7 +501,7 @@ def _single_register_values(
             wide.update(
                 param
                 for argument, param in passed
-                if isinstance(immediates.get(argument), str)
+                if is_place(immediates.get(argument))
             )
         for item in block.instructions:
             if not uses.defined_narrowly(item):
@@ -775,6 +777,8 @@ def _legal_block(block: Block, immediates: dict[Value, int], ids) -> Block:
             case Binary():
                 binary = _constant_on_the_right(instruction, immediates)
                 if steps_in_place(binary, immediates):
+                    instructions.append(binary)
+                elif binary.op in ORDERINGS:
                     instructions.append(binary)
                 elif binary.op in COMPARISONS + CARRIES:
                     instructions.append(

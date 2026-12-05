@@ -2,6 +2,8 @@ from collections.abc import Iterable, Iterator
 from dataclasses import dataclass, field
 from enum import Enum
 
+from zf80.addresses import BYTE_MASK, Half, Offset, is_place
+
 MEMORY_SIZE = 0x10000
 WORD_MASK = 0xFFFF
 
@@ -162,10 +164,13 @@ OPCODES = {
 }
 
 
+OperandValue = int | str | Offset | Half | None
+
+
 @dataclass(frozen=True)
 class Instruction:
     opcode: Opcode
-    operand: int | str | None = None
+    operand: OperandValue = None
 
 
 @dataclass(frozen=True)
@@ -180,6 +185,20 @@ class Label:
 @dataclass(frozen=True)
 class Space:
     size: int
+
+
+@dataclass(frozen=True)
+class Headroom:
+    """Something the code relies on and only the layout can settle: that
+    the label lies at least `room` bytes below the top of memory, so an
+    address that far past it does not wrap round to zero."""
+
+    label: str
+    room: int
+
+
+class LayoutAssumptionBroken(ValueError):
+    """The image came out somewhere the code was written not to expect."""
 
 
 @dataclass(frozen=True)
@@ -206,7 +225,7 @@ ADDRESS_SIZE = 2
 WINDOW = 0xC000
 PAGE_SIZE = MEMORY_SIZE - WINDOW
 ADDRESS_BITS = 16
-Item = Instruction | Label | Space | Bytes | Address | Bank
+Item = Instruction | Label | Space | Bytes | Address | Bank | Headroom
 
 
 @dataclass(frozen=True)
@@ -253,6 +272,7 @@ def assemble(items: Iterable[Item], org: int) -> Assembly:
     _check_fits(image, org, MEMORY_SIZE, "memory")
     for page, content in sections.items():
         _check_fits(content, WINDOW, MEMORY_SIZE, f"RAM page {page}")
+    _check_layout(placed, symbols)
     banks = {page: bytes(content) for page, content in sections.items() if content}
     return Assembly(org, image, symbols, _timing(placed), banks, _label_pages(placed))
 
@@ -300,7 +320,7 @@ def _label_pages(placed: tuple[Placed, ...]) -> dict[str, int]:
     }
 
 
-def _check_operand(opcode: Opcode, operand: int | str | None) -> None:
+def _check_operand(opcode: Opcode, operand: OperandValue) -> None:
     if opcode.operand is Operand.NONE and operand is not None:
         raise ValueError(f"{opcode.mnemonic} takes no operand")
     if opcode.operand is not Operand.NONE and operand is None:
@@ -308,8 +328,10 @@ def _check_operand(opcode: Opcode, operand: int | str | None) -> None:
     bits = 8 * opcode.operand.value
     if isinstance(operand, int) and not 0 <= operand < 1 << bits:
         raise ValueError(f"operand {operand} does not fit in {bits} bits")
-    if isinstance(operand, str) and opcode.operand is Operand.BYTE:
+    if is_place(operand) and opcode.operand is Operand.BYTE:
         raise ValueError(f"{opcode.mnemonic} cannot take a label")
+    if isinstance(operand, Half) and opcode.operand is not Operand.BYTE:
+        raise ValueError(f"{opcode.mnemonic} cannot take half an address")
 
 
 def _symbols(placed: tuple[Placed, ...]) -> dict[str, int]:
@@ -336,7 +358,7 @@ def _size(item: Item) -> int:
             return len(content)
         case Address():
             return ADDRESS_SIZE
-        case Label():
+        case Label() | Headroom():
             return 0
 
 
@@ -350,18 +372,35 @@ def _encoded(item: Item, symbols: dict[str, int]) -> bytes:
             return content
         case Address(label):
             return _resolved(label, symbols).to_bytes(ADDRESS_SIZE, "little")
-        case Label():
+        case Label() | Headroom():
             return b""
 
 
-def _operand_bytes(
-    opcode: Opcode, operand: int | str | None, symbols: dict[str, int]
-) -> bytes:
+def _operand_bytes(opcode: Opcode, operand: OperandValue, symbols: dict[str, int]) -> bytes:
     if operand is None:
         return b""
-    if isinstance(operand, str):
-        operand = _resolved(operand, symbols)
-    return operand.to_bytes(opcode.operand.value, "little")
+    return _number(operand, symbols).to_bytes(opcode.operand.value, "little")
+
+
+def _number(operand: int | str | Offset | Half, symbols: dict[str, int]) -> int:
+    match operand:
+        case int():
+            return operand
+        case str():
+            return _resolved(operand, symbols)
+        case Offset(label, by):
+            return (_resolved(label, symbols) + by) % MEMORY_SIZE
+        case Half(of, shift):
+            return _number(of, symbols) >> shift & BYTE_MASK
+
+
+def _check_layout(placed: tuple[Placed, ...], symbols: dict[str, int]) -> None:
+    for _, _, item in placed:
+        if isinstance(item, Headroom) and _resolved(item.label, symbols) + item.room >= MEMORY_SIZE:
+            raise LayoutAssumptionBroken(
+                f"'{item.label}' is at {symbols[item.label]:#06x}, less than "
+                f"{item.room} bytes below the top of memory"
+            )
 
 
 def _resolved(label: str, symbols: dict[str, int]) -> int:

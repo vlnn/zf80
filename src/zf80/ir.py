@@ -1,5 +1,7 @@
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field, replace
+
+from zf80.addresses import Offset
 from itertools import count
 
 
@@ -10,8 +12,11 @@ class Value:
 
 @dataclass(frozen=True)
 class Const:
+    """A number, or an address the assembler works out: a label, or a
+    label moved by an offset."""
+
     result: Value
-    value: int | str
+    value: int | str | Offset
 
 
 @dataclass(frozen=True)
@@ -132,13 +137,16 @@ class Block:
 class Function:
     """`passes` estimates how often each block runs for one run of the word.
     It is worked out once, before rewrites hide how often a loop turns, and
-    is empty until then."""
+    is empty until then. `assumes` lists what the word's code relies on
+    about the layout: each label with the bytes that have to lie between it
+    and the top of memory."""
 
     name: str
     params: tuple[Value, ...]
     blocks: tuple[Block, ...]
     result_count: int
     passes: dict[str, int] = field(default_factory=dict, compare=False)
+    assumes: tuple[tuple[str, int], ...] = ()
 
 
 @dataclass(frozen=True)

@@ -2,6 +2,7 @@ from collections import Counter
 from collections.abc import Callable, Iterable, Iterator
 from dataclasses import replace
 
+from zf80.addresses import Place, is_place, label_of, moved
 from zf80.ir import (
     fresh_ids,
     operands,
@@ -177,11 +178,11 @@ def _data_used(
     functions: Iterable[Function], data: dict[str, bytes]
 ) -> dict[str, bytes]:
     labels = {
-        i.value
+        label_of(i.value)
         for function in functions
         for block in function.blocks
         for i in block.instructions
-        if isinstance(i, Const)
+        if isinstance(i, Const) and is_place(i.value)
     }
     return {name: content for name, content in data.items() if data_label(name) in labels}
 
@@ -313,6 +314,7 @@ class _Simplifier:
         self._ids = fresh_ids(function)
         self._affine: dict[Value, Affine] = {}
         self._alias: dict[Value, Value] = {}
+        self._places: dict[Value, Place] = {}
         self._uses = _use_counts(function)
 
     def run(self) -> Function:
@@ -336,6 +338,9 @@ class _Simplifier:
             case Const(result, int(value)):
                 self._affine[result] = (None, value)
                 return [instruction]
+            case Const(result, place):
+                self._places[result] = place
+                return [instruction]
             case Binary():
                 return self._binary(instruction)
             case Call(callee, returned, (left, right)) if is_routine(callee):
@@ -345,6 +350,10 @@ class _Simplifier:
 
     def _binary(self, binary: Binary) -> list[Instruction]:
         left, right = self._affine_of(binary.left), self._affine_of(binary.right)
+        place = self._moved_place(binary, left, right)
+        if place is not None:
+            self._places[binary.result] = place
+            return [Const(binary.result, place)]
         folded = self._folded(binary.op, left, right)
         if folded is not None:
             self._affine[binary.result] = (None, folded)
@@ -369,6 +378,15 @@ class _Simplifier:
         """Whether this adds a constant to a link that has another reader."""
         stepped = binary.left if right[0] is None else binary.right
         return self._uses[stepped] > 1
+
+    def _moved_place(self, binary: Binary, left: Affine, right: Affine) -> Place | None:
+        """The address a label and a number add up to, which the assembler
+        can work out: label + n, n + label or label - n."""
+        if binary.op == "add" and binary.right in self._places and left[0] is None:
+            return moved(self._places[binary.right], left[1])
+        if binary.op not in ("add", "sub") or binary.left not in self._places or right[0] is not None:
+            return None
+        return moved(self._places[binary.left], right[1] if binary.op == "add" else -right[1])
 
     def _routine_call(self, call: Call) -> list[Instruction]:
         """A routine called with two constants gives constants, unless it

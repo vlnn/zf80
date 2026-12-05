@@ -2,6 +2,7 @@ from collections.abc import Iterator
 from itertools import count
 
 from zf80 import bytewise
+from zf80.addresses import half_of
 from zf80.instructions import Item, Label, instruction
 from zf80.ir import (
     Binary,
@@ -432,7 +433,7 @@ class _RegisterCode:
         """Loads one byte of a value; a value in a single register has no high byte."""
         constant = self._allocation.immediates.get(value)
         if constant is not None:
-            return instruction("LD A,n", constant >> shift & BYTE_MASK)
+            return instruction("LD A,n", half_of(constant, shift))
         register = self._register(value)
         if register not in half:
             return instruction("LD A,n", 0)
@@ -443,7 +444,7 @@ class _RegisterCode:
     ) -> Item:
         constant = self._allocation.immediates.get(value)
         if constant is not None:
-            return instruction(f"{operation}n", constant >> shift & BYTE_MASK)
+            return instruction(f"{operation}n", half_of(constant, shift))
         register = self._register(value)
         if register not in half:
             return instruction(f"{operation}n", 0)

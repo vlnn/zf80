@@ -9,6 +9,7 @@ from zf80.instructions import (
     PAGE_SIZE,
     Bank,
     Bytes,
+    Headroom,
     Instruction,
     Item,
     Label,
@@ -106,6 +107,7 @@ def generate(
     entered = _entered_from_outside(seen, [*startup, *resident, *in_pages])
     return [
         *startup,
+        *_assumed(module),
         *resident,
         *_routines_called(module, COMPACT if level.compact_routines else ROUTINES),
         *_vectors(module),
@@ -114,6 +116,13 @@ def generate(
         *_data(module),
         *in_pages,
     ]
+
+
+def _assumed(module: Module) -> Iterator[Item]:
+    """What the words' code assumes of the layout, for the assembler to check."""
+    assumed = {found for function in module.functions.values() for found in function.assumes}
+    for label, room in sorted(assumed):
+        yield Headroom(label, room)
 
 
 def _homes(module: Module, codes: dict[str, list[Item]], machine: Machine) -> dict[str, int]:
