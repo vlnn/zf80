@@ -237,6 +237,7 @@ changes are carried round the loop.
 | `VECTOR` name `(` inputs `--` results `)` | a word whose meaning is chosen while the program runs |
 | word `IS` name | inside a definition: from here on the vector means that word |
 | `;` `BANK` n | after a definition: the word lives in RAM page n |
+| `BANK` n | after `CREATE`'s contents or after `VARIABLE` name: the data lives in RAM page n |
 | `;` `RESIDENT` | after a definition: the word lives in memory that is always there |
 
 After `CREATE`, a number can also be a constant defined earlier in the
@@ -305,18 +306,42 @@ Pages 5 and 2 are the memory at #4000 and #8000 that is always there.
 
 What placing a word in a page means:
 
-- The word stays a call and is never inlined, so it passes at most three
-  values each way.
+- The word is a call for every word outside its page, so it passes at
+  most three values each way. Words of the same page have it written into
+  them like any other word, so factoring inside a page costs nothing.
 - A call from the same page goes straight to the word. A call from anywhere
   else goes through an entry in resident memory that changes the page and
   changes it back: 245 T-states more on the 128K, 425 on the Scorpion, and
   16 bytes of resident memory for each word that is reached that way.
-- Data, the stack, vectors and the runtime routines are resident, so a
-  banked word uses them like any other word, and `IS` can point a vector at
-  a banked word.
+- Data without `BANK`, the stack, vectors and the runtime routines are
+  resident, so a banked word uses them like any other word, and `IS` can
+  point a vector at a banked word.
 - `main` is always resident.
 - Everything resident has to end 256 bytes below #C000, which is the
   stack's room, and each page holds 16K.
+
+Data goes in a page the same way, with `BANK` after it. It is only there
+while its page is in the window, so only a word placed in the same page
+may name it. Keep the words that work on the data beside it and call
+those from elsewhere:
+
+```forth
+create tiles  10 c,  20 c,  30 c, bank 1
+variable drawn bank 1
+
+: tile ( n -- b )      tiles + c@ ; bank 1
+: tally ( -- )         drawn @ 1+ drawn ! ; bank 1
+: draw ( n -- b )      tile tally ; bank 1
+: seen ( -- n )        drawn @ ; bank 1
+
+: main ( -- b n )      2 draw  0 draw  +  seen ;
+\ built for the 128k
+\ main leaves 40 2
+```
+
+The compiler checks the name, not the address. An address of banked data
+handed to a word outside the page points at whatever that word has in the
+window. Data shares its page's 16K with the words there.
 
 A program that fits needs none of this, and nothing moves. When the
 resident part is too long, the compiler moves words to pages by itself,
@@ -325,7 +350,8 @@ moved. How often a word is called is estimated from the loops its calls
 sit in, or measured when the program is built with `--tune`. `RESIDENT`
 after a definition keeps that word out of this: it never moves. Neither
 do `main`, words placed with `BANK`, small words, or words that pass more
-than three values. If the program still does not fit, that is an error.
+than three values. Data never moves. If the program still does not fit,
+that is an error.
 
 ## What `main` returns
 
@@ -361,6 +387,7 @@ benchmark kernels report their checksums.
 | `: f ( a -- b ) 1+ ; : main f is ;` | IS needs the name of a vector after it |
 | `vector v ( a -- b ) create d 1 c, : main d is v 1 v ;` | 'd' is not a word a vector can lead to |
 | `: f ( a -- b ) 1+ ; bank : main 1 f ;` | BANK needs a page number |
+| `create t 1 c, bank : main 1 ;` | BANK needs a page number |
 | `: f ( a -- b ) 1+ ; bank 1 resident : main 1 f ;` | a word cannot be placed both in a page and in memory that is always there |
 
 Placing words in pages is checked against the machine:
@@ -372,6 +399,10 @@ Placing words in pages is checked against the machine:
 | 128k | `: f ( a -- b ) 1+ ; bank 8 : main 1 f ;` | the 128k has no RAM page 8 for code; it has 0, 1, 3, 4, 6, 7 |
 | scorpion | `: f ( a -- b ) 1+ ; bank 16 : main 1 f ;` | the scorpion has no RAM page 16 for code; it has 0, 1, 3, 4, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15 |
 | 128k | `: main 1 ; bank 1` | 'main' is where the program starts and cannot be placed in a page |
+| 48k | `create t 1 c, bank 1 : f ( -- b ) t c@ ; bank 1 : main f ;` | 't' is placed in RAM page 1, but the 48k has no paged memory |
+| 128k | `create t 1 c, bank 5 : main 1 ;` | the 128k has no RAM page 5 for data; it has 0, 1, 3, 4, 6, 7 |
+| 128k | `create t 1 c, bank 1 : main t c@ ;` | 't' is in RAM page 1; only a word placed in that page can use it |
+| 128k | `create t 1 c, bank 1 : f ( -- b ) t c@ ; bank 3 : main f ;` | 't' is in RAM page 1; only a word placed in that page can use it |
 | 128k | `: f ( a b c d -- e ) + + + ; bank 1 : main 1 2 3 4 f ;` | 'f' is placed in a page and passes more than three values one way |
 
 Every message comes with the line and column of the word that caused it.
@@ -387,6 +418,6 @@ These are in the design and are not accepted today:
 - Byte tags in signatures, such as `( len:b -- )`.
 - `CODE` words and dispatch tables.
 - `MODULE`, `INCLUDE`, and the `INLINE` attribute.
-- Data in RAM pages.
+- Data in a RAM page used from resident words (DESIGN.md, section 14.2).
 - Text output.
 - Expressions outside definitions, other than a literal before `CONSTANT`.

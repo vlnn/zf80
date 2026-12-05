@@ -144,8 +144,9 @@ class Function:
 @dataclass(frozen=True)
 class Module:
     """`banks` gives the RAM page of each word placed in one by hand,
-    `resident` the words that must not be moved, and `floating` the words
-    the compiler is to place in whichever pages have room."""
+    `resident` the words that must not be moved, `floating` the words the
+    compiler is to place in whichever pages have room, and `data_pages`
+    the RAM page of each piece of data placed in one."""
 
     functions: dict[str, Function]
     data: dict[str, bytes] = field(default_factory=dict)
@@ -153,6 +154,7 @@ class Module:
     banks: dict[str, int] = field(default_factory=dict)
     resident: frozenset[str] = frozenset()
     floating: tuple[str, ...] = ()
+    data_pages: dict[str, int] = field(default_factory=dict)
 
 
 def operands(item: Instruction | Terminator) -> tuple[Value, ...]:

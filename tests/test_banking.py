@@ -96,12 +96,16 @@ def test_a_banked_word_lives_in_its_page_and_is_entered_from_outside_it():
 
 
 def test_a_call_within_a_page_does_not_go_through_the_entry():
-    source = ": a ( n -- n ) 3 + ; bank 1 : b ( n -- n ) a a ; bank 1 : main 1 b ;"
+    source = (
+        ": a ( n -- n ) dup 2 < if exit then 1- a ; bank 1 "
+        ": b ( n -- n ) a a ; bank 1 : main 1 b ;"
+    )
     assembly, _, _ = run(source)
     target = assembly.symbols["word:a"].to_bytes(2, "little")
 
-    assert assembly.banks[1].count(b"\xcd" + target) == 2, (
-        "a word should call another in its own page directly"
+    assert assembly.banks[1].count(b"\xcd" + target) == 3, (
+        "a word that stays a call should be called directly from its own "
+        "page: twice by 'b' and once by itself"
     )
 
 

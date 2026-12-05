@@ -1042,7 +1042,8 @@ Decisions that differ from the plan in sections 7 and 8:
   no measured block counts and is tuned as if nothing in it ran.
 - **Tuning does not race settings.** Section 8 has it try a small set of
   global settings and keep the fastest. It only replaces the weights.
-- **Data is never banked,** and there are no dispatch tables.
+- **Data was not banked** in this milestone; the record after it adds
+  that. There are no dispatch tables.
 - **Contended memory is ignored.** The harness counts no contention, and
   pages are filled in ascending order, though on real 128K hardware the
   odd pages are contended.
@@ -1060,6 +1061,24 @@ checked against the format specification and by running their pages back
 through the harness, but not loaded in a full Spectrum emulator, and the
 Scorpion's paging has not been checked against real hardware or a
 Scorpion emulator.
+
+**After milestone 7: data in RAM pages.** `BANK n` after `CREATE`'s
+contents or after `VARIABLE` places the data in page n, after the page's
+code, and it counts against the page's 16K when words are packed.
+
+- **The rule is on the name.** Section 7 says the compiler cannot track
+  which page a pointer belongs to, and it still cannot. What it can see
+  is where a name is written: data in page n may be named only by a word
+  placed in page n, whose page is in the window whenever it runs.
+  Anything else is an error at the place of use. An address that leaves
+  the page as a value is not followed.
+- **Words of one page are inlined into each other.** A banked word used
+  to be a call everywhere. With data reachable only from its page, the
+  accessors beside it would each have cost a `CALL` and a `RET`. A word
+  is now a call only for callers outside its page; it keeps its entry for
+  those and disappears when there are none.
+- **Not built:** using banked data from a resident word, which section
+  14.2 proposes, and moving data between pages.
 
 ### What comes next
 
@@ -1086,10 +1105,10 @@ and no kernel is over 1.26×. The tests enforce both conditions.
    times per test of the counter (k_bytes, k_memset, k_sieve's fill).
    Ranges can also bound a count that is not constant, and the arms of an
    `IF` can be weighed as taken half the time.
-6. **What milestone 7 left.** Banked data by attribute, which needs a way
-   to say which page a word expects in the window. Racing a few global
-   settings in the emulator for programs that terminate. Preferring
-   uncontended pages. Sizing the stack's room from the call graph.
+6. **What milestone 7 left.** Banked data for resident words (section
+   14.2). Racing a few global settings in the emulator for programs that
+   terminate. Preferring uncontended pages. Sizing the stack's room from
+   the call graph.
 
 Debts to clear along the way, none of them tied to a kernel:
 
@@ -1270,3 +1289,75 @@ for the loop itself, so `sync` always finds the frame it expects.
    are the test's evidence.
 5. `SYNC`, `PAUSE` and `lines`, together with the interrupt handler in
    milestone 7.
+
+### 14.2 Banked data for words that are not in its page
+
+Proposed 2026-12-05. It comes from building data in RAM pages (section
+11, after milestone 7) and seeing what the rule there leaves out.
+
+**What exists.** Data in page n can be named only by a word placed in
+page n. This compiles and runs today:
+
+```forth
+create tiles  10 c,  20 c,  30 c, bank 1
+
+: tile ( n -- b )      tiles + c@ ; bank 1
+
+: main ( -- b )        2 tile ;
+```
+
+`main` reaches the data through `tile`, and each such call from outside
+the page costs 245 T-states on the 128K on top of the call.
+
+**What that cannot do.**
+
+- A hot resident loop over data in a page: a sprite routine drawing from
+  16K of graphics pays the entry for every byte it asks for, unless the
+  whole routine moves into the page and shares the 16K with its data.
+- One routine for data in several pages: level 1 in page 1 and level 2 in
+  page 3 need the same drawing code twice, once in each page.
+- Copying from one page to another. Only one page is in the window.
+
+**Proposed.**
+
+1. **`; WINDOW n` after a definition.** The word stays in resident memory
+   and runs with page n in the window. It may name the data of page n.
+2. **What counts is the page a word runs with,** not where its code is.
+   `BANK n` and `WINDOW n` both give n. A call between two words that run
+   with the same page is direct, and such words are inlined into each
+   other. Any other call into a word with a page goes through its entry,
+   as calls to banked words do now.
+3. **A `WINDOW` word is never moved** by automatic placement and passes
+   at most three values each way, like a banked word.
+4. **`WINDOW` takes a constant.** One routine for data in several pages
+   needs the page chosen at run time, which is item 5.
+5. **`n PAGED word`,** to call `word` with page n in the window, n being
+   any value. It compiles to what an entry does, with the page taken from
+   a register. `word` must be resident and must not name banked data,
+   since the compiler does not know which page it will see.
+6. **Copying between pages goes through resident memory,** with a library
+   word that moves a block by way of a buffer. No second window.
+
+**Open.**
+
+- The names. `WINDOW` says what the attribute does and reads oddly after
+  a semicolon. `USING n` and `WITH n` are the alternatives.
+- Whether `main` may name data in page 0. Programs start with page 0 in
+  the window and every entry restores its caller's page, so `main`'s own
+  code always runs with page 0. A plain resident word does not: it is
+  inlined into words of any page.
+- Whether an address of banked data passed to a word that runs with
+  another page should be an error where the compiler can see it, which is
+  only when the name is written right at the call.
+- The 128K's second screen is page 7 shown by bit 3 of #7FFD. It is the
+  same port and another mechanism, and belongs with the screen library.
+
+**Order of work,** test-first.
+
+1. The page a word runs with as one notion in the optimiser and the code
+   generator, replacing "the page a word is in" where calls are decided.
+   No change in behaviour.
+2. `WINDOW n`, tested on a resident word reading banked data and on
+   calls between `BANK n` and `WINDOW n` words being direct.
+3. `PAGED`, tested on one resident word run against two pages.
+4. The block move between pages.

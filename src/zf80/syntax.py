@@ -70,9 +70,12 @@ Node = Number | WordRef | Times | Walk | If | Begin | Is
 
 @dataclass(frozen=True)
 class Data:
+    """`bank` is the RAM page the data is placed in, if it names one."""
+
     name: str
     content: bytes
     token: Token = _position()
+    bank: int | None = None
 
 
 @dataclass(frozen=True)

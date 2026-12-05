@@ -111,7 +111,12 @@ def _data(tokens: _Tokens, constants: dict[str, int]) -> Data:
         if word.word not in DATA_WORDS:
             raise CompileError("expected ALLOT, C, or , after a number", word)
         content += DATA_WORDS[word.word](_number(item, constants))
-    return Data(name.word, content, name)
+    return Data(name.word, content, name, _data_page(tokens))
+
+
+def _data_page(tokens: _Tokens) -> int | None:
+    """Reads BANK n after a data declaration; the page, if one is named."""
+    return _page_number(tokens, tokens.take()) if tokens.next_is("bank") else None
 
 
 def _number(item: Token, constants: dict[str, int]) -> int:
@@ -129,7 +134,7 @@ def _name_after(tokens: _Tokens, definer: Token) -> Token:
 
 def _variable(tokens: _Tokens) -> Data:
     name = _name_after(tokens, tokens.take())
-    return Data(name.word, bytes(CELL_SIZE), name)
+    return Data(name.word, bytes(CELL_SIZE), name, _data_page(tokens))
 
 
 def _vector(tokens: _Tokens) -> Vector:
