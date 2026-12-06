@@ -103,9 +103,12 @@ def test_a_call_within_a_page_does_not_go_through_the_entry():
     assembly, _, _ = run(source)
     target = assembly.symbols["word:a"].to_bytes(2, "little")
 
-    assert assembly.banks[1].count(b"\xcd" + target) == 3, (
-        "a word that stays a call should be called directly from its own "
-        "page: twice by 'b' and once by itself"
+    code = assembly.banks[1]
+
+    assert (code.count(b"\xcd" + target), code.count(b"\xc3" + target)) == (1, 2), (
+        "a word that stays a call should be reached directly from its own "
+        "page: called once by 'b', and jumped to where 'b' and the word "
+        "itself return right after calling it"
     )
 
 

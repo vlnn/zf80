@@ -1546,7 +1546,6 @@ checks on every push.**
   of the flourishes. The flourishes are loops, not lists, and the tests
   do not hear them: hurried runs are silent. Turning them into tables of
   notes wants a test that listens first.
-
 **After milestone 7: a test that listens to Mined Out.**
 
 - **The silent beeper counts.** In a hurried run `beep` plays nothing; it
@@ -1584,21 +1583,133 @@ checks on every push.**
   and no example uses the library yet: the Tetris and Mined Out print
   with words of their own.
 
+**After milestone 7: what the examples' machine code showed.** The three
+published snapshots were listed with the compiler's own labels and run in
+the emulator with every instruction counted. What stood out was fixed in
+the compiler; the sources of the examples were left as they were, but for
+two numbers the new code moved.
+
+| | Bytes before | Now | T-states before | Now |
+|---|---:|---:|---:|---:|
+| Tetris, its reference game | 7 547 | 6 563 | 228.6 million | 201.9 million |
+| Mined Out, the nine recorded levels | 18 904 | 16 575 | 37 868 942 | 34 847 351 |
+| Plasma, flip to flip | 2 227 | 2 105 | 321 883 | 321 314 |
+| The fifteen kernels | 2 048 | 2 029 | 1 197 551 | 1 181 340 |
+
+The kernels stand at 0.905× of x80cc; k_bits, k_sort, k_string and
+k_columns moved and none is slower.
+
+- **Slots ride the stack only round a call that can come back.** Every
+  word but `main` pushed each of its static slots before every call and
+  popped it after, 10 bytes and 91 T-states a slot, also round a
+  multiplication or a port. No word of the Tetris or of Mined Out can be
+  entered again while it runs, and they paid for it 67 and 207 times. The
+  optimiser now marks each word with the callees through which it can be
+  reached again, from the calls and from every word some `IS` may have
+  put behind a vector; a runtime routine calls no word. A word nobody has
+  marked still saves round every call.
+- **A call followed by `RET` is a jump.** The callee's return serves for
+  both, 17 T-states and a byte less. A jump to a word of the same page
+  goes straight to it as a call does.
+- **A pair shifted by eight places has its byte moved.** `256 u/` was 16
+  instructions and `256 *` eight; each is two now, with what is left of a
+  longer shift done on the one byte. Where the shift began in A and went
+  on in HL, A goes into H, masked if the shifts in A dropped bits.
+- **What a pair still holds is not loaded again.** A cell just stored or
+  loaded, and a constant, are known while control runs straight on and no
+  store can have changed the cell; another pair that wants the cell gets a
+  copy. `POP` gives a pair what the matching `PUSH` held. The frame
+  counter is always read, since the interrupt changes it.
+- **A constant goes where it is wanted.** `LD HL,7 / LD A,L` before a port
+  write is `LD A,7`. With the port still in BC from the write before, two
+  writes are 19 T-states apart where they were 36, and 29 when the port
+  changes. `IN A,(C)` and `OUT (C),A` say which registers they read and
+  write; they counted as reading everything, which kept alive the answer
+  of a port read that nobody wanted.
+- **Flags.** `CP 0` before a jump on zero is `OR A`. Arithmetic that
+  leaves A as it was, the `XOR 0` of `0=` and the `OR 0` on the high byte
+  of a cell among them, goes when its flags go unread and is `OR A` when
+  they are read. Two masks in a row are one. After `SBC HL` the pair is
+  not tested again with `LD A,H / OR L`.
+- **A pause stays exact.** All of this is checked against the pause
+  tests: what is known of the pairs and of the flags holds through a
+  pause, which changes neither, and its `CP 0` is never touched, being
+  there for its 7 T-states.
+- **What the faster code moved.** The beeper's half wave is 196 T-states
+  where it was 310, so both tables of `lib/sound.zf` were worked out
+  again, by the rule that gave the old ones; at `-Os` the notes above the
+  treble stave are now up to 6% flat. The Tetris's tick of port reads
+  needs 1 568 passes for a frame where it needed 1 280.
+- **Not done:** `JR`, `DJNZ` and `RET cc`, which take one time when they
+  jump and another when they do not, where the instruction table gives
+  each instruction one; the Tetris has 208 jumps in reach of `JR` and
+  Mined Out 308. Loads and stores of a cell through BC and DE where HL
+  would be a byte and 4 T-states less (311 and 359 places). `UM*` by a
+  constant below 256 still runs sixteen steps, which is 8% of Mined Out's
+  time. A count kept in BC is still pushed round every port access.
+
+**After milestone 7: the examples, written again where their code showed
+how.** With the compiler changed as the record before this one says, the
+sources were gone over for what no compiler would find.
+
+| | Bytes before | Now | Before | Now |
+|---|---:|---:|---|---|
+| Plasma | 2 105 | 2 175 | 321 314 T-states a picture | 38 000, and a picture every frame |
+| Mined Out | 16 575 | 16 521 | 34 847 351 T-states for the recorded nine levels | 32 803 390 |
+| Tetris | 6 563 | 6 450 | a tick of 1 568 port reads | a tick that waits for the frame |
+
+- **The plasma works out half of every cell once a picture.** A cell is
+  `wave[row] xor wave[col]`, shifted and made bright, and both of those
+  go through the XOR. The columns' half is 32 bytes filled before the
+  rows, and a row is its own half XORed into each of them: `LD A,(HL) /
+  XOR B / LD (DE),A` and two steps. The old loop looked the table up
+  twice a cell and worked the cell's address out from the row and the
+  column, 410 T-states a cell with everything it kept in memory.
+- **The plasma waits for the frame.** A picture is drawn in half a frame,
+  so `SYNC` before the flip gives fifty pictures a second, the screens
+  change between two frames of the television, and the music is played
+  right after the wait, 421 to 728 T-states after its interrupt where it
+  was up to 14 870.
+- **Mined Out keeps one cell for where it prints.** Row and column were
+  two values, read twice each for every character and put together
+  again with shifts. `cursor` is `row columns * col +`: the colour is at
+  `cursor` in the colours, the pixels need its high byte shifted and its
+  low byte as it is, and the next cell is `1 +to cursor`, with no test
+  for the end of a row.
+- **The Tetris's tick is `SYNC`.** It was a loop of port reads from before
+  there was an interrupt handler, counted out to last a frame as the
+  compiler built it that day; the record before this one had to count it
+  out again. Its test now asks that ticks end with the frame at every
+  level. `beside?` finds a column outside the field with one unsigned
+  comparison.
+- **Found on the way and not fixed:** `EXIT` inside a loop is refused in
+  a word with named inputs. `: find ( wanted -- flag ) 3 times i wanted =
+  if -1 exit then next 0 ;` says "'find' leaves 1 value beneath its
+  results", because inside the loop the inputs are the loop's own
+  parameters and no longer the values `EXIT` looks for. Without names the
+  same word compiles. It keeps a walk over a piece's blocks from leaving
+  at the first one that does not fit.
+
 **After milestone 7: the games print with the text library.**
 
 - **`text.ink` and `text.paper` are not plain names any more.** Both games
   have an `ink` or a `paper` of their own, which is what a library's
   public names must not take. The standard words stay plain: `AT EMIT
   TYPE CR SPACE SPACES . U. CLS`.
+- **The library's cursor is one number,** row times 32 and the column,
+  which is the cell's place among the colours and all but the cell's
+  place among the pixels. Mined Out was given that cursor while this was
+  being written, and it went into the library with the game's printing.
+  `text.row` and `text.col` are worked out from it.
 - **Mined Out** has no cursor, colour byte, `at`, `type`, `spaces` or
   number printing of its own left. Its pictures go where the library's
   cursor is, through `text.draw`, and its XOR drawing through
   `text.pixels-here`. Its own `cls` is `clear-screen`. It still matches
-  the original at every key and beep, and is 19 113 bytes where it was
-  18 904.
+  the original at every key and beep, and is 16 634 bytes where it was
+  16 521.
 - **The Tetris** prints its labels and numbers with `at` and `type`, and
   `paint` sets `text.attr`. It plays the same reference game and is
-  7 720 bytes where it was 7 547. The snapshot test now looks for the
+  6 561 bytes where it was 6 450. The snapshot test now looks for the
   word SCORE beside the field, in the labels' cyan.
 - **`at` and `spaces` are `NOINLINE` in the library,** as both games had
   them: either is used in a hundred places.
@@ -1634,9 +1745,9 @@ and no kernel is over 1.04×. The tests enforce both conditions.
 5. **More for loops in rounds.** An odd count, with the odd pass written
    out before the rounds. A count that is not constant, with the rounds
    followed by the passes left over.
-6. **Port access with the value straight in A,** 29 T-states a write
-   where it is 36, and routines that say which registers they destroy,
-   of which only "none" exists.
+6. **Routines that say which registers they destroy,** of which only
+   "none" exists. A port access needs BC and A and nothing else, and a
+   count kept in BC is pushed round each one for want of another pair.
 7. **What milestone 7 left.** A page chosen at run time (section 14.2).
    Racing a few global settings in the emulator for programs that
    terminate. Preferring uncontended pages. Sizing the stack's room from

@@ -84,6 +84,8 @@ def test_effect_names_every_register_an_instruction_depends_on(mnemonic):
         pytest.param("CP n", "A", "", id="compare-keeps-a"),
         pytest.param("OR A", "A", "", id="or-with-itself-keeps-a"),
         pytest.param("LD (HL),E", "EHL", "", id="store-reads-address-and-value"),
+        pytest.param("IN A,(C)", "BC", "A", id="port-read-takes-its-port-from-bc"),
+        pytest.param("OUT (C),A", "ABC", "", id="port-write-changes-no-register"),
     ],
 )
 def test_effect_of_instructions_the_emulator_check_leaves_out(mnemonic, reads, writes):

@@ -281,11 +281,11 @@ class _RegisterCode:
     def _call(self, call: Call) -> Iterator[Item]:
         """Calls a word; pairs holding values needed afterwards ride the stack.
 
-        A word that is itself called may be re-entered by this call, so its
-        static slots ride the stack too. EX (SP),HL moves a slot there and
-        back without disturbing HL.
+        When the call can lead back into this word, its static slots ride
+        the stack too. EX (SP),HL moves a slot there and back without
+        disturbing HL.
         """
-        slots = () if self._allocation.is_entry else self._allocation.spill_slots
+        slots = self._allocation.spill_slots if self._may_come_back(call.callee) else ()
         for slot in slots:
             yield instruction("PUSH HL")
             yield instruction("LD HL,(nn)", slot)
@@ -295,6 +295,13 @@ class _RegisterCode:
             yield instruction("EX (SP),HL")
             yield instruction("LD (nn),HL", slot)
             yield instruction("POP HL")
+
+    def _may_come_back(self, callee: str) -> bool:
+        """A runtime routine calls no word, and nothing calls the entry."""
+        if self._allocation.is_entry or routine_called(callee) is not None:
+            return False
+        through = self._allocation.function.reentered_through
+        return through is None or callee in through
 
     def _call_keeping_registers(self, call: Call) -> Iterator[Item]:
         held = [self._register(value) for value in self._allocation.saved[call]]

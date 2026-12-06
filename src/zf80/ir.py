@@ -139,7 +139,9 @@ class Function:
     It is worked out once, before rewrites hide how often a loop turns, and
     is empty until then. `assumes` lists what the word's code relies on
     about the layout: each label with the bytes that have to lie between it
-    and the top of memory."""
+    and the top of memory. `reentered_through` names the callees through
+    which the word can be entered again while it is still running; None
+    says nobody has looked, and then every word it calls counts as one."""
 
     name: str
     params: tuple[Value, ...]
@@ -147,6 +149,7 @@ class Function:
     result_count: int
     passes: dict[str, int] = field(default_factory=dict, compare=False)
     assumes: tuple[tuple[str, int], ...] = ()
+    reentered_through: frozenset[str] | None = None
 
 
 @dataclass(frozen=True)

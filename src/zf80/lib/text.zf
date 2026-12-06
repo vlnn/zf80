@@ -14,8 +14,8 @@ module text
 
 public: at emit type cr space spaces . u. cls ;
 
-0 value row                     \ where the next character goes
-0 value col
+0 value cursor                  \ where the next character goes: row * 32 + col,
+                                \ which is its cell's place among the colours
 #38 value attr                  \ the colour byte: black on white, as the ROM leaves it
 screen.start value base         \ the screen written to; the 128's other one is at #C000
 screen.font value font          \ character c is eight bytes at font + 8 c
@@ -26,16 +26,24 @@ screen.font value font          \ character c is eight bytes at font + 8 c
 #C7 constant all-but-paper
 8 constant paper-step           \ a paper is its colour times this
 
-: at ( r c -- )                 to col  to row ; noinline
-: next-row ( -- )               row 1+  dup screen.rows = if  drop 0  then  to row ;
-: cr ( -- )                     0 to col  next-row ;
-: advance ( -- )                col 1+  dup screen.columns = if  drop cr exit  then  to col ;
+\ The cursor's high byte is the third of the screen, whose pixels start
+\ #800 apart; its low byte is the place in that third as it stands.
+#0300 constant third-bits
+#00FF constant place-bits
+8 constant third-step
+
+: at ( r c -- )                 swap screen.columns * +  to cursor ; noinline
+: row ( -- r )                  cursor screen.columns u/ ;
+: col ( -- c )                  cursor screen.columns 1- and ;
+: on-screen ( n -- n )          dup screen.colour-bytes = if  drop 0  then ;
+: advance ( -- )                cursor 1+ on-screen  to cursor ;
+: cr ( -- )                     cursor screen.columns 1- or 1+  on-screen  to cursor ;
 
 \ Where the cursor's cell is on the screen written to.
 
 : on-base ( addr -- addr )      screen.start -  base + ;
-: pixels-here ( -- addr )       row col screen.pixels on-base ;
-: colour-here ( -- addr )       row col screen.colour on-base ;
+: pixels-here ( -- addr )       cursor third-bits and third-step *  cursor place-bits and +  base + ;
+: colour-here ( -- addr )       cursor screen.colours +  on-base ;
 
 : glyph ( char -- shape )       glyph-bytes * font + ;
 : draw ( shape -- )             pixels-here  swap glyph-bytes walk  c@ over c!  screen.row-below +  next  drop ;

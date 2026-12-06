@@ -56,20 +56,30 @@ bytes: wave
 : wrapped ( n -- index )            wave-length 1- and ;
 : wave@ ( n -- height )             wrapped wave + c@ ;
 
-: col-wave ( col -- height )        phase-x + wave@ ;
-: row-wave ( row -- height )        phase-y + wave@ ;
-: colour ( col row -- colour )      row-wave  swap col-wave  xor ;
+: as-paper ( height -- attr )       2* 2* 2* ;
+: row-paper ( row -- attr )         phase-y + wave@ as-paper ;
 
-: as-paper ( colour -- attr )       2* 2* 2* ;
-: plasma-attr ( col row -- attr )   colour as-paper bright or ;
+\ A cell is the wave of its row against the wave of its column, as bright
+\ paper. Shifting and brightening go through the XOR, so the columns' half
+\ of every cell is worked out once a picture, and a row is its own half
+\ XORed into each.
 
-: attr-offset ( col row -- offset ) scr-cols * + ;
+create column-papers scr-cols allot
+
+: note-columns ( -- )
+    phase-x  column-papers scr-cols walk  over wave@ as-paper bright or  swap c!  1+  next  drop ;
+
+: mix ( row-paper cell column -- row-paper cell' )
+    column c@ row-paper xor  cell c!
+    row-paper  cell 1+ ;
+
+: row-start ( attrs row -- addr )   scr-cols * + ;
 
 : draw-row ( attrs row -- )
-    scr-cols times
-        i row plasma-attr
-        attrs i row attr-offset + c!
-    next ;
+    row row-paper
+    attrs row row-start
+    column-papers scr-cols walk  mix  next
+    2drop ;
 
 \ ---------------------------------------------------------------------------
 \ Steering
@@ -117,10 +127,10 @@ include music.zf
 \ ---------------------------------------------------------------------------
 
 : draw-plasma ( -- )
+    note-columns
     hidden-attrs
     scr-rows times
         dup i draw-row
-        music.play-due-frames
     next
     drop ;
 
@@ -129,6 +139,8 @@ include music.zf
     left up head
     begin
         draw-plasma
+        sync
+        music.play-due-frames
         flip
         steer
         step

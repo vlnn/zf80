@@ -97,13 +97,24 @@ def test_a_loop_without_a_pause_is_still_written_out_at_the_fast_level():
 
 @pytest.mark.parametrize(
     ("level", "between"),
-    [pytest.param("2", 36, id="default"), pytest.param("3", 36, id="fast")],
+    [pytest.param("2", 19, id="default"), pytest.param("3", 19, id="fast")],
 )
-def test_port_write_takes_its_port_straight_into_bc(level, between):
+def test_port_write_takes_its_value_straight_into_a(level, between):
     assembly = compile_source(": main 1 $fe p! 2 $fe p! ;", level=LEVELS[level])
     first, second = run_image(assembly.image, assembly.org).port_writes
 
     assert second.tick - first.tick == between, (
-        "from one write to the next: LD HL,value, LD BC,port, LD A,L and "
-        "OUT (C),A, with nothing moved from one register pair to another"
+        "from one write to the next of the same port: LD A,value and "
+        "OUT (C),A, with the port still in BC and nothing loaded through HL"
+    )
+
+
+@pytest.mark.parametrize("level", ["2", "3"])
+def test_port_write_to_another_port_loads_bc_again(level):
+    assembly = compile_source(": main 1 $fe p! 2 $7ffd p! ;", level=LEVELS[level])
+    first, second = run_image(assembly.image, assembly.org).port_writes
+
+    assert (second.port, second.tick - first.tick) == (0x7FFD, 29), (
+        "from a write to one port to a write to another: LD BC,port, "
+        "LD A,value and OUT (C),A"
     )

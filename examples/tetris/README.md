@@ -9,8 +9,9 @@ sound.
 uv run zf80 examples/tetris/tetris.zf -o tetris.z80
 ```
 
-The build takes about two and a half minutes and gives 7.5K of code and
-data. All figures on this page were measured at commit d7a472c.
+The build takes about two and a half minutes and gives 6.3K of code and
+data. The figures under "Why the big words say NOINLINE" were measured at
+the commits named there; the others are of the program as it is now.
 
 ## Where the game comes from
 
@@ -28,8 +29,6 @@ What is different here:
 
 - There is no title screen and no game for a person. The machine starts
   playing at once and starts again when a game ends.
-- A tick is a loop of port reads, not a wait for the frame, because there
-  is no interrupt handler yet. `tick-passes` sets its length.
 - The score is kept as two cells, the ten-thousands and the rest. Printing
   a double would need a 32-bit division, which the language does not have.
 - Every redraw compares the whole field with what is on the screen. The
@@ -62,26 +61,30 @@ value `ink`.
 `tests/test_examples.py` checks three things.
 
 - The file parses and every word in it is known. This runs with the suite.
-- One tick of the delay takes a fiftieth of a second, 69 888 T-states give
-  or take a tenth. This runs with the suite, because the cost of a loop is
-  the compiler's to change: an empty loop of 4 900 passes took 68 994
-  T-states at commit b68d3f9 and 17 334 at d7a472c.
+- One, two and ten ticks end with the frame interrupt that many frames
+  on, at every level. This runs with the suite. A tick is `SYNC`, the
+  wait for the next frame. It used to be a loop of port reads counted out
+  to last a frame, and every change to how the compiler built that loop
+  changed the speed of the game: 1 280 passes at one time, 1 568 at
+  another.
 - A game of 60 pieces ends as `tetris.c` ends it when built for its own
   test machine: 21 lines, 1 400 points and the same board, cell for cell.
-  This needs `ZF80_EXAMPLES=1` and takes about two and a half minutes:
+  This needs `ZF80_EXAMPLES=1` and takes about three minutes:
 
   ```sh
   ZF80_EXAMPLES=1 uv run pytest tests/test_examples.py
   ```
 
-  The test sets `test-pieces` to 60 and `tick-passes` to 1 in a copy of
-  the source. The reference figures come from `tetris.c` compiled with gcc
-  for its test machine, not from x80cc.
+  The test sets `test-pieces` to 60 in a copy of the source, and the
+  emulator's frames pass as the game waits for them. The reference
+  figures come from `tetris.c` compiled with gcc for its test machine,
+  not from x80cc.
 
 Checked by hand and not by a test: the snapshot, read back from the `.z80`
 file into the emulator core the tests use, played for three hours of
 Spectrum time, through several games that ended and started again, with a
-score that passed 65 535. An idle tick measured 69 523 T-states there.
+score that passed 65 535. That was with the tick of port reads the game
+had then.
 
 Not checked: the snapshot has not been loaded in a full Spectrum emulator.
 The text is drawn from the ROM's font, which the test emulator does not
@@ -89,8 +92,11 @@ have, so the letters have only been seen in a stand-in font.
 
 ## What to expect
 
-- The machine stops for about a second at each new piece while it chooses
-  a place: a piece costs 3.5 million T-states, drawing included.
-- A tick on which the field is redrawn takes about 190 000 T-states,
-  nearly three frames, so the game runs slower than its fifty ticks a
-  second suggest.
+- The machine stops for a little under a second at each new piece while
+  it chooses a place: a piece costs 3.1 million T-states, drawing
+  included.
+- A tick ends with the frame it finishes its work in, and a tick on
+  which the field is redrawn or a place is chosen has more than a frame
+  of work. So the game runs slower than its fifty ticks a second suggest:
+  its first 6 000 frames, two minutes, hold 3 122 ticks. The processor
+  works for 56% of that time and waits for the frame for the rest.
