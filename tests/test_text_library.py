@@ -70,11 +70,11 @@ def test_text_prints_at_the_cursor_and_moves_it(body, row, col, shown, why, leve
     ("body", "colour", "why"),
     [
         ("'A' emit", ROM_COLOURS, "a program that says nothing prints black on white, as the ROM leaves the screen"),
-        ("2 ink 'A' emit", 0x3A, "INK should change the ink alone"),
-        ("1 paper 'A' emit", 0x08, "PAPER should change the paper alone"),
-        ("6 paper 1 ink 'A' emit", 0x31, "PAPER and INK should make one colour"),
+        ("2 text.ink 'A' emit", 0x3A, "INK should change the ink alone"),
+        ("1 text.paper 'A' emit", 0x08, "PAPER should change the paper alone"),
+        ("6 text.paper 1 text.ink 'A' emit", 0x31, "PAPER and INK should make one colour"),
         ("#47 to text.attr 'A' emit", 0x47, "the whole colour byte should be settable, bright and flash included"),
-        ("#47 to text.attr 2 ink 'A' emit", 0x42, "INK should keep bright and flash"),
+        ("#47 to text.attr 2 text.ink 'A' emit", 0x42, "INK should keep bright and flash"),
     ],
 )
 def test_text_colours_the_cell_it_prints_in(body, colour, why):
@@ -82,14 +82,14 @@ def test_text_colours_the_cell_it_prints_in(body, colour, why):
 
 
 def test_text_leaves_the_colour_of_other_cells_alone():
-    memory = screen_after("3 3 at 2 ink 'A' emit")
+    memory = screen_after("3 3 at 2 text.ink 'A' emit")
     assert (colour_at(memory, 3, 2), colour_at(memory, 3, 4)) == (0, 0), (
         "printing one character should colour one cell"
     )
 
 
 def test_cls_wipes_the_pixels_colours_every_cell_and_goes_home():
-    memory = screen_after("5 5 at 'A' emit  1 paper 7 ink cls  'B' emit")
+    memory = screen_after("5 5 at 'A' emit  1 text.paper 7 text.ink cls  'B' emit")
     assert text_at(memory, 5, 5, 1) == " ", "CLS should wipe what was printed"
     assert set(memory[COLOURS : COLOURS + COLUMNS * ROWS]) == {0x0F}, (
         "CLS should give every cell the colours that are set"
@@ -146,3 +146,13 @@ def test_dot_quote_misused_is_rejected(source, message):
     with pytest.raises(CompileError) as raised:
         compile_source(source)
     assert raised.value.message == message, f"{source!r} should be refused with: {message}"
+
+
+def test_text_leaves_ink_and_paper_to_the_program():
+    source = "include text.zf 5 value ink 3 value paper : main ( -- a b ) ink paper ;"
+    assembly = compile_source(source)
+    run = run_image(assembly.image, assembly.org)
+    left = tuple(run.word(assembly.symbols[f"slot:main.r{k}"]) for k in range(2))
+    assert left == (5, 3), (
+        "INK and PAPER are names games use for their own things, so the library's are text.ink and text.paper"
+    )

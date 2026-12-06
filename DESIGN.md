@@ -1584,6 +1584,25 @@ checks on every push.**
   and no example uses the library yet: the Tetris and Mined Out print
   with words of their own.
 
+**After milestone 7: the games print with the text library.**
+
+- **`text.ink` and `text.paper` are not plain names any more.** Both games
+  have an `ink` or a `paper` of their own, which is what a library's
+  public names must not take. The standard words stay plain: `AT EMIT
+  TYPE CR SPACE SPACES . U. CLS`.
+- **Mined Out** has no cursor, colour byte, `at`, `type`, `spaces` or
+  number printing of its own left. Its pictures go where the library's
+  cursor is, through `text.draw`, and its XOR drawing through
+  `text.pixels-here`. Its own `cls` is `clear-screen`. It still matches
+  the original at every key and beep, and is 19 113 bytes where it was
+  18 904.
+- **The Tetris** prints its labels and numbers with `at` and `type`, and
+  `paint` sets `text.attr`. It plays the same reference game and is
+  7 720 bytes where it was 7 547. The snapshot test now looks for the
+  word SCORE beside the field, in the labels' cyan.
+- **`at` and `spaces` are `NOINLINE` in the library,** as both games had
+  them: either is used in a hundred places.
+
 ### What comes next
 
 **Where the par gate stands.** The suite is at 0.918× of x80cc at `-O2`
