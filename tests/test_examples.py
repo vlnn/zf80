@@ -60,6 +60,7 @@ def pause_alone(source: str) -> str:
     return "\n".join(
         [
             constant_line(source, "tick-passes"),
+            constant_line(source, "any-port"),
             PAUSE.search(source).group(),
             ": main ( -- ) pause ;",
         ]
