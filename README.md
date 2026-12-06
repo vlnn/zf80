@@ -93,8 +93,9 @@ ZF80_EXAMPLES=1 uv run pytest tests/test_examples.py
 Every pull request and every push to `main` runs the whole suite that
 way, then builds the package and compiles the examples to `.sna`
 snapshots; the wheel and the three snapshots are kept with the run.
-Pushing a tag `v` and the version of the package publishes them as a
-release.
+A push to `main` also publishes them as a release, named after the
+version in `pyproject.toml`, when that version has no release yet: to
+release again, change the version.
 
 ## Download
 
