@@ -95,6 +95,23 @@ can take and leave at most three values.
 \ main leaves 55
 ```
 
+`NOINLINE` after a definition keeps any other word a call as well: its code
+is there once, and each use costs a `CALL` and a `RET`, 27 T-states. Like
+a word that calls itself it can take and leave at most three values. It is
+for a large word used in several places, and for keeping a long program
+from becoming one very long `main`, which takes the compiler much longer
+to build. `INLINE` says the opposite: the word is written into every
+caller, even where `-Os` would keep it a call because it is more than
+eight instructions long and used more than once. An attribute may be
+written against the semicolon: `;noinline` is `; noinline`.
+
+```forth
+: mix ( a b -- c )   a b + a xor b and a or ; noinline
+
+: main ( -- c d )    1 2 mix  3 4 mix ;
+\ main leaves 3 7
+```
+
 ## Word reference
 
 ### Stack
@@ -319,6 +336,8 @@ changes are carried round the loop.
 | `Z" text"` | after `CREATE`: the characters and a zero byte |
 | `VECTOR` name `(` inputs `--` results `)` | a word whose meaning is chosen while the program runs |
 | word `IS` name | inside a definition: from here on the vector means that word |
+| `;` `NOINLINE` | after a definition: the word is never written into its callers; every use is a call |
+| `;` `INLINE` | after a definition: the word is always written into its callers |
 | `;` `BANK` n | after a definition: the word lives in RAM page n |
 | `BANK` n | after `CREATE`'s contents or after `VARIABLE` name: the data lives in RAM page n |
 | `;` `RESIDENT` | after a definition: the word lives in memory that is always there |
@@ -514,6 +533,11 @@ as the machine is on ends its `main` in a loop with no way out, such as
 | `: f ( a -- b ) 1+ ; : g ( a -- b ) 1- ; : main f is g 1 ;` | 'g' is not a vector |
 | `: f ( a -- b ) 1+ ; : main f is ;` | IS needs the name of a vector after it |
 | `vector v ( a -- b ) create d 1 c, : main d is v 1 v ;` | 'd' is not a word a vector can lead to |
+| `: f ( a -- b ) 1+ ; inline noinline : main 1 f ;` | a word cannot be both INLINE and NOINLINE |
+| `: f ( n -- m ) dup if 1- f then ; inline : main 3 f ;` | 'f' calls itself and cannot be INLINE |
+| `: f ( a b c d -- e ) + + + ; noinline : main 1 2 3 4 f ;` | 'f' is NOINLINE and passes more than three values one way |
+| `: f ( a -- b ) 1+ ; bank 1 inline : main 1 f ;` | a word that runs with a page of its own stays a call; it cannot also say INLINE |
+| `: f ( a -- b ) 1+ ; window 1 inline : main 1 f ;` | a word that runs with a page of its own stays a call; it cannot also say INLINE |
 | `: f ( a -- b ) 1+ ; bank : main 1 f ;` | BANK needs a page number |
 | `create t 1 c, bank : main 1 ;` | BANK needs a page number |
 | `: f ( a -- b ) 1+ ; window : main 1 f ;` | WINDOW needs a page number |
@@ -551,7 +575,7 @@ These are in the design and are not accepted today:
 - Naming values inside a body with `{ a b }` and rebinding with `TO`.
 - Byte tags in signatures, such as `( len:b -- )`.
 - `CODE` words and dispatch tables.
-- `MODULE`, `INCLUDE`, and the `INLINE` attribute.
+- `MODULE` and `INCLUDE`.
 - A page chosen while the program runs, and moving data from one page
   to another (DESIGN.md, section 14.2).
 - Text output.

@@ -1340,6 +1340,32 @@ kernels go from 1 220 257 to 1 197 551 T-states at `-O2` (0.935× to
   count read at run time stays an error, and fourteen small counts stay
   impossible, because no instructions that change nothing add up to them.
 
+**After milestone 7: a word says whether it is inlined.**
+
+- **`; NOINLINE` and `; INLINE`,** the attributes of 4.8. A `NOINLINE`
+  word is compiled once and every use of it is a call, at every level; the
+  words it uses are still inlined into it. `INLINE` takes a word out of
+  the ones `-Os` keeps calls for size, and out of the ones moved to a page.
+  Neither changes what happens to a word that says nothing. Any attribute
+  may be fused to the semicolon, `;NOINLINE` or `;BANK 1`.
+- **What is refused:** both on one word; `INLINE` on a word that calls
+  itself, or beside `BANK` or `WINDOW`, whose words are calls by their
+  nature; `NOINLINE` on a word passing more than three values one way,
+  the limit of every call.
+- **The examples kept words calls with vectors,** eighteen in the Tetris
+  and 62 in Mined Out, each with a `do-` word and a line in `wire`. They
+  say `; noinline` now. The Tetris went from 7 601 bytes to 7 420 and
+  Mined Out from 20 039 to 19 418, with builds as long as before.
+- **Not done: a default that needs no attribute.** Mined Out without its
+  vectors and without `NOINLINE` did not build in ten minutes, at `-Os`
+  either, because a word used once is inlined however large it is. A rule
+  that also keeps a word of more than 128 instructions used once, and one
+  of more than 16 used several times, built it in 37 seconds and 27 249
+  bytes; the same rule with 64 for 128 took 121 seconds. Neither is as
+  small as the hand-marked 19 418, and the times do not fall evenly as the
+  limits do, since every word that cannot be given registers starts the
+  optimiser again.
+
 ### What comes next
 
 **Where the par gate stands.** The suite is at 0.918× of x80cc at `-O2`

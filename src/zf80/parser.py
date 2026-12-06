@@ -1,5 +1,6 @@
 import re
-from collections.abc import Collection
+from collections.abc import Collection, Iterator
+from dataclasses import replace
 
 from zf80.errors import CompileError
 from zf80.lexer import Token, tokenize
@@ -25,6 +26,7 @@ RESERVED = frozenset(
         "times", "walk", "next", "if", "else", "then", "create", "allot",
         "begin", "until", "again", "while", "repeat", "c,", ",",
         "constant", "variable", "vector", "is", "bank", "resident", "window",
+        "inline", "noinline",
     }
 )
 CELL_SIZE = 2
@@ -34,6 +36,7 @@ BLOCK_CLOSERS = frozenset(
     {";", "next", "else", "then", "until", "again", "while", "repeat"}
 )
 PLACEMENTS = ("bank", "resident", "window")
+INLININGS = ("inline", "noinline")
 DATA_WORDS = {"allot": lambda n: bytes(n), "c,": lambda n: bytes([n & 0xFF]), ",": lambda n: n.to_bytes(2, "little")}
 
 DECIMAL = re.compile(r"-?[0-9]+")
@@ -74,8 +77,18 @@ class _Tokens:
         return self.take()
 
 
+def _unfused(tokens: list[Token]) -> Iterator[Token]:
+    """Splits `;INLINE`, an attribute written against the `;` before it, in two."""
+    for token in tokens:
+        if token.word[:1] == ";" and token.word[1:] in PLACEMENTS + INLININGS:
+            yield replace(token, text=";")
+            yield replace(token, text=token.text[1:], column=token.column + 1)
+        else:
+            yield token
+
+
 def parse(source: str) -> Program:
-    tokens = _Tokens(tokenize(source))
+    tokens = _Tokens(list(_unfused(tokenize(source))))
     definitions = []
     data = []
     vectors = []
@@ -172,24 +185,34 @@ def _definition(tokens: _Tokens) -> Definition:
         f"definition of '{name.text}' is not closed with ';'", colon
     )
     body = _body(tokens, ";", unclosed)
-    page, resident, window = _placement(tokens)
-    return Definition(name.word, signature, body, name, page, resident, window)
+    page, resident, window, inlining = _attributes(tokens)
+    return Definition(name.word, signature, body, name, page, resident, window, inlining)
 
 
-def _placement(tokens: _Tokens) -> tuple[int | None, bool, int | None]:
-    """Reads BANK n, RESIDENT and WINDOW n after a definition: the page the
-    word is placed in, whether it is to stay resident, and the page it
-    wants in the window."""
-    page = window = None
+def _attributes(tokens: _Tokens) -> tuple[int | None, bool, int | None, str | None]:
+    """Reads the attributes after a definition, in any order: BANK n,
+    RESIDENT and WINDOW n say where the word is placed, whether it is to
+    stay resident and the page it wants in the window; INLINE and NOINLINE
+    say whether it is written into its callers."""
+    page = window = inlining = None
     resident = False
-    while tokens.next_is_one_of(PLACEMENTS):
+    while tokens.next_is_one_of(PLACEMENTS + INLININGS):
         attribute = tokens.take()
         if attribute.word == "bank":
             page = _page_number(tokens, attribute)
         elif attribute.word == "window":
             window = _page_number(tokens, attribute)
-        else:
+        elif attribute.word == "resident":
             resident = True
+        elif inlining not in (None, attribute.word):
+            raise CompileError("a word cannot be both INLINE and NOINLINE", attribute)
+        else:
+            inlining = attribute.word
+        if inlining == "inline" and (page is not None or window is not None):
+            raise CompileError(
+                "a word that runs with a page of its own stays a call; it cannot also say INLINE",
+                attribute,
+            )
         if resident and page is not None:
             raise CompileError(
                 "a word cannot be placed both in a page and in memory that is always there",
@@ -200,7 +223,7 @@ def _placement(tokens: _Tokens) -> tuple[int | None, bool, int | None]:
                 "a word placed in a page runs with that page; it cannot also say WINDOW",
                 attribute,
             )
-    return page, resident, window
+    return page, resident, window, inlining
 
 
 def _page_number(tokens: _Tokens, attribute: Token) -> int:

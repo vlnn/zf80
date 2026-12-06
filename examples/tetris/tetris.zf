@@ -12,26 +12,7 @@
 \ that many pieces, which is how the game is checked.
 0 constant test-pieces
 
-\ The big words stay calls: a vector is never inlined into its callers.
-
-vector fits ( offset x y -- flag )
-vector place ( offset x y -- )
-vector evaluate ( -- s )
-vector clear-lines ( -- n )
-vector drop-distance ( -- d )
-vector try-rotate ( -- done )
-vector take ( -- piece )
-vector lock ( -- )
-vector ai-plan ( -- )
-vector ai-step ( -- )
-vector glyph ( shape cx cy -- )
-vector text ( addr cx cy -- )
-vector draw-cell ( value x y -- )
-vector render ( -- )
-vector show-next ( -- )
-vector show-stats ( -- )
-vector frame ( -- )
-vector pause ( -- )
+\ The big words say NOINLINE: each is compiled once and called.
 
 create board 200 allot
 create want 200 allot
@@ -119,13 +100,13 @@ create s-over   z" GAME OVER"
 
 : pixels ( cx cy -- addr )        cy 24 and 256 *  cy 7 and 32 * +  cx +  screen + ;
 : attribute ( cx cy -- addr )     cy 32 * cx + attributes + ;
-: do-glyph ( shape cx cy -- )     paint @  cx cy attribute c!
-                                  cx cy pixels  shape 8 walk  c@ over c!  256 +  next  drop ;
+: glyph ( shape cx cy -- )        paint @  cx cy attribute c!
+                                  cx cy pixels  shape 8 walk  c@ over c!  256 +  next  drop ; noinline
 
 : letter ( char -- shape )        8 * font + ;
-: do-text ( addr cx cy -- )       cx addr  begin  dup c@  while
+: text ( addr cx cy -- )          cx addr  begin  dup c@  while
                                     2dup c@ letter swap cy glyph  1+ swap 1+ swap
-                                  repeat  2drop ;
+                                  repeat  2drop ; noinline
 
 : picture ( value -- shape )      dup 0= if  drop empty exit  then
                                   dup flashing and if  drop flash exit  then
@@ -133,8 +114,8 @@ create s-over   z" GAME OVER"
 : colour ( value -- attr )        dup 0= if  drop blue exit  then
                                   dup flashing and if  drop white exit  then
                                   7 and piece-inks + c@ ;
-: do-draw-cell ( value x y -- )   value colour paint !
-                                  value picture  x field-x +  y field-y +  glyph ;
+: draw-cell ( value x y -- )      value colour paint !
+                                  value picture  x field-x +  y field-y +  glyph ; noinline
 
 : walls ( -- )                    magenta paint !
                                   top-l 11 1 glyph  top-r 22 1 glyph
@@ -151,8 +132,8 @@ create s-over   z" GAME OVER"
                                   s-lines panel-x 11 text  s-level panel-x 14 text ;
 : clear-screen ( -- )             screen 6912 walk  0 swap c!  next ;
 : forget-shown ( -- )             shown 200 walk  $FF swap c!  next  -1 next-shown ! ;
-: do-frame ( -- )                 clear-screen walls title labels forget-shown
-                                  -1 dirty !  -1 stats-dirty !  -1 piece-visible ! ;
+: frame ( -- )                    clear-screen walls title labels forget-shown
+                                  -1 dirty !  -1 stats-dirty !  -1 piece-visible ! ; noinline
 
 \ Numbers: eight characters, right-aligned
 
@@ -165,10 +146,10 @@ create s-over   z" GAME OVER"
                                   next  drop ;
 : show-number ( high low cy -- )  low digits 4 + four-digits  high digits four-digits
                                   blank-zeros  digits panel-x cy text ;
-: do-show-stats ( -- )            white paint !
+: show-stats ( -- )               white paint !
                                   score-high @ score-low @ 9 show-number
                                   0 lines @ 12 show-number
-                                  0 level @ 15 show-number ;
+                                  0 level @ 15 show-number ; noinline
 
 \ ---------------------------------------------------------------------------
 \ The game
@@ -182,8 +163,8 @@ create s-over   z" GAME OVER"
 : bag-swap ( a b -- )       a c@  b c@  a c!  b c! ;
 : shuffle ( -- )            6 times  bag i 1+ +  rnd i 2 + umod bag +  bag-swap  next ;
 : refill ( -- )             7 times  i  bag i + c!  next  shuffle  7 bag-left ! ;
-: do-take ( -- piece )      bag-left @ 0= if refill then
-                            bag-left @ 1-  dup bag-left !  bag + c@ ;
+: take ( -- piece )         bag-left @ 0= if refill then
+                            bag-left @ 1-  dup bag-left !  bag + c@ ; noinline
 
 \ Shapes as four blocks each
 
@@ -210,19 +191,19 @@ create s-over   z" GAME OVER"
                             cy 0 < if -1 exit then
                             cx cy cell c@ 0= ;
 
-: do-fits ( offset x y -- flag )
+: fits ( offset x y -- flag )
   -1  offset  4 times
     dup block-x + c@ x +  over block-y + c@ y +  free?  rot and swap  1+
-  next  drop ;
+  next  drop ; noinline
 
-: do-place ( offset x y -- )
+: place ( offset x y -- )
   offset  4 times
     dup block-y + c@ y +  dup 0 < if
       drop
     else
       over block-x + c@ x +  swap cell  ink @ swap c!
     then  1+
-  next  drop ;
+  next  drop ; noinline
 
 : full? ( y -- flag )       -1  swap row width walk  c@ 0= if drop 0 then  next ;
 : collapse ( y -- )         y row 1-  y width * times  dup c@ over width + c!  1-  next  drop
@@ -240,30 +221,30 @@ create s-over   z" GAME OVER"
 : blink ( value -- )        paint-rows  render  4 times  pause  next ;
 : flash-rows ( -- )         0 piece-visible !  flashing blink  0 blink  flashing blink  -1 piece-visible ! ;
 : collapse-full ( -- )      full-count @ times  full-count @ 1- i - full-list + c@ collapse  next ;
-: do-clear-lines ( -- n )   find-full  full-count @ 0= if  0 exit  then
-                            flash-rows  collapse-full  full-count @ ;
+: clear-lines ( -- n )      find-full  full-count @ 0= if  0 exit  then
+                            flash-rows  collapse-full  full-count @ ; noinline
 
 \ The falling piece
 
 : piece-fits ( dx dy -- flag )   cur @ turn @ blocks  px @ dx +  py @ dy +  fits ;
-: do-drop-distance ( -- d ) 0  begin  0 over 1+ piece-fits  while  1+  repeat ;
+: drop-distance ( -- d )    0  begin  0 over 1+ piece-fits  while  1+  repeat ; noinline
 
 : spawn ( -- fits )         next-piece @ cur !  take next-piece !
                             0 turn !  3 px !  cur @ 0 shape top-row negate py !
                             1 pieces +!  0 0 piece-fits ;
 
 : add-score ( n -- )        score-low @ +  10000 u/mod  score-high +!  score-low ! ;
-: do-lock ( -- )            cur @ 1+ ink !  cur @ turn @ blocks  px @ py @  place
+: lock ( -- )               cur @ 1+ ink !  cur @ turn @ blocks  px @ py @  place
                             clear-lines  dup 2* points + @  level @ 1+ *  add-score
                             lines +!
                             lines @ 10 u/  dup 15 > if drop 15 then  level !
-                            -1 stats-dirty ! ;
+                            -1 stats-dirty ! ; noinline
 
 : turned ( -- r )           turn @ 1+ 3 and ;
 : kick ( k -- dx )          2* kicks + @ ;
 : kick-fits ( dx -- flag )  cur @ turned blocks  px @ dx +  py @  fits ;
 : apply-kick ( dx -- )      turned turn !  px +! ;
-: do-try-rotate ( -- done ) 5 times  4 i - kick  dup kick-fits if  apply-kick  -1 exit  then  drop  next  0 ;
+: try-rotate ( -- done )    5 times  4 i - kick  dup kick-fits if  apply-kick  -1 exit  then  drop  next  0 ; noinline
 
 \ What the field should show: the board, the ghost where it is empty, the piece
 
@@ -281,8 +262,8 @@ create s-over   z" GAME OVER"
 : show-cell ( n -- )        dup want + c@  over shown + c@  = if  drop exit  then
                             dup want + c@  over shown + c!
                             dup want + c@  swap width u/mod  draw-cell ;
-: do-render ( -- )          want-board  piece-visible @ if  want-ghost want-piece  then
-                            200 times  i show-cell  next ;
+: render ( -- )             want-board  piece-visible @ if  want-ghost want-piece  then
+                            200 times  i show-cell  next ; noinline
 
 : clear-next ( -- )         0 paint !  8 times  blank  i 3 and panel-x +  i 4 u/ 4 +  glyph  next ;
 : draw-next ( -- )          next-piece @ 1+ colour paint !
@@ -292,8 +273,8 @@ create s-over   z" GAME OVER"
                               over block-y + c@ next-top @ - 4 +
                               solid rot rot glyph  1+
                             next  drop ;
-: do-show-next ( -- )       next-piece @ next-shown @ = if exit then
-                            next-piece @ next-shown !  clear-next draw-next ;
+: show-next ( -- )          next-piece @ next-shown @ = if exit then
+                            next-piece @ next-shown !  clear-next draw-next ; noinline
 
 \ The demonstration: El-Tetris
 
@@ -306,9 +287,9 @@ create s-over   z" GAME OVER"
   prev @ 0 < 0= if  dup prev @ - abs bumps +!  then
   prev ! ;
 : full-rows ( -- n )        0  height times  i full? if 1+ then  next ;
-: do-evaluate ( -- s )      0 heights !  0 holes !  0 bumps !  -1 prev !
+: evaluate ( -- s )         0 heights !  0 holes !  0 bumps !  -1 prev !
                             width times  9 i - note-column  next
-                            full-rows 76 *  heights @ 51 * -  holes @ 36 * -  bumps @ 18 * - ;
+                            full-rows 76 *  heights @ 51 * -  holes @ 36 * -  bumps @ 18 * - ; noinline
 
 : rotations ( -- n )        cur @ 1 = if 1 exit then
                             cur @ 0 = if 2 exit then
@@ -323,18 +304,18 @@ create s-over   z" GAME OVER"
                               landing  dup cur @ 1+ try-place  evaluate  swap 0 try-place  keep-best
                             then ;
 : consider-columns ( -- )   12 times  9 i - try-x !  consider  next ;
-: do-ai-plan ( -- )         -32767 best !  turn @ ai-turn !  px @ ai-x !
-                            rotations  dup times  dup 1- i - try-turn !  consider-columns  next  drop ;
+: ai-plan ( -- )            -32767 best !  turn @ ai-turn !  px @ ai-x !
+                            rotations  dup times  dup 1- i - try-turn !  consider-columns  next  drop ; noinline
 
 : slide ( dx -- )           dup 0 piece-fits if  px +!  else  drop  px @ ai-x !  then ;
-: do-ai-step ( -- )         turn @ ai-turn @ = 0= if  try-rotate 0= if  turn @ ai-turn !  then  exit  then
+: ai-step ( -- )            turn @ ai-turn @ = 0= if  try-rotate 0= if  turn @ ai-turn !  then  exit  then
                             px @ ai-x @ < if  1 slide  exit  then
                             px @ ai-x @ > if  -1 slide  exit  then
-                            drop-distance py +! ;
+                            drop-distance py +! ; noinline
 
 \ A game
 
-: do-pause ( -- )           tick-passes times  $FE p@ drop  next ;
+: pause ( -- )              tick-passes times  $FE p@ drop  next ; noinline
 : tick ( -- )               pause  1 seed +! ;
 : redraw ( -- )             dirty @ if  0 dirty !  render  show-next  then
                             stats-dirty @ if  0 stats-dirty !  show-stats  then ;
@@ -354,13 +335,5 @@ create s-over   z" GAME OVER"
                             red paint !  s-over 12 10 text
                             150 times  pause  next ;
 
-: wire ( -- )               do-fits is fits  do-place is place  do-evaluate is evaluate
-                            do-clear-lines is clear-lines  do-drop-distance is drop-distance
-                            do-try-rotate is try-rotate  do-take is take  do-lock is lock
-                            do-ai-plan is ai-plan  do-ai-step is ai-step
-                            do-glyph is glyph  do-text is text  do-draw-cell is draw-cell
-                            do-render is render  do-show-next is show-next
-                            do-show-stats is show-stats  do-frame is frame  do-pause is pause ;
-
-: main ( -- )               wire  $2C4D seed !  make-blocks
+: main ( -- )               $2C4D seed !  make-blocks
                             begin  play  game-over  test-pieces  until ;

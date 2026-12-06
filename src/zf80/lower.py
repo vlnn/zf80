@@ -1,4 +1,4 @@
-from collections.abc import Iterable, Iterator
+from collections.abc import Iterable, Iterator, Mapping
 from functools import cache
 from importlib import resources
 from dataclasses import replace
@@ -126,7 +126,45 @@ def lower(program: Program, machine: Machine = SPECTRUM_48K) -> Module:
         resident,
         data_pages=data_pages,
         windows=windows,
+        never_inlined=_saying(program.definitions, functions, "noinline"),
+        always_inlined=_saying(program.definitions, functions, "inline"),
     )
+
+
+def _saying(
+    definitions: Iterable[Definition], functions: dict[str, Function], inlining: str
+) -> frozenset[str]:
+    """The reachable words that say NOINLINE, or those that say INLINE."""
+    saying = [d for d in definitions if d.inlining == inlining and d.name in functions]
+    for definition in saying:
+        _check_inlining(definition, functions)
+    return frozenset(d.name for d in saying)
+
+
+def _check_inlining(definition: Definition, functions: dict[str, Function]) -> None:
+    name, function = definition.name, functions[definition.name]
+    values = max(len(function.params), function.result_count)
+    if definition.inlining == "noinline" and values > MOST_VALUES_IN_A_CALL:
+        problem = f"'{name}' is NOINLINE and passes more than three values one way"
+    elif definition.inlining == "inline" and reaches_itself(name, functions):
+        problem = f"'{name}' calls itself and cannot be INLINE"
+    else:
+        return
+    raise CompileError(problem, definition.token)
+
+
+def reaches_itself(name: str, functions: Mapping[str, Function]) -> bool:
+    """True for a word that can come back to itself through the words it calls."""
+    seen: set[str] = set()
+    pending = _callees(functions[name])
+    while pending:
+        callee = pending.pop()
+        if callee == name:
+            return True
+        if callee not in seen and callee in functions:
+            seen.add(callee)
+            pending += _callees(functions[callee])
+    return False
 
 
 def _pages(

@@ -33,7 +33,7 @@ from zf80.expansion import expanded
 from zf80.labels import data_label, inlined_prefix
 from zf80.loops import loop_order
 from zf80.levels import DEFAULT, Level
-from zf80.lower import ENTRY, vectors_used, words_referred_to
+from zf80.lower import ENTRY, reaches_itself, vectors_used, words_referred_to
 from zf80.placement import placed
 from zf80.runtime import ROUTINES, is_routine
 
@@ -73,17 +73,19 @@ Affine = tuple[Value | None, int]
 def optimize(module: Module, level: Level = DEFAULT) -> Module:
     """Inlines, folds and expands every word reachable from the entry.
 
-    A word stays a call when it calls itself, when it is placed in a RAM
-    page, when it is to be placed in one, or when the level finds it too
-    large to copy to each of several call sites. One of the last two kinds
-    that then cannot be given registers is inlined after all. A word in a
-    page is still inlined into the words of the same page.
+    A word stays a call when it calls itself, when it says NOINLINE, when it
+    is placed in a RAM page, when it is to be placed in one, or when the
+    level finds it too large to copy to each of several call sites and it
+    does not say INLINE. One of the last two kinds that then cannot be given
+    registers is inlined after all. A word in a page is still inlined into
+    the words of the same page.
     """
-    recursive = _recursive(module)
-    kept = recursive | set(module.banks) | set(module.windows)
-    called = (_worth_calling(module, level.inline_limit) | set(module.floating)) - kept
+    always = _recursive(module) | module.never_inlined
+    kept = always | set(module.banks) | set(module.windows)
+    worth_calling = _worth_calling(module, level.inline_limit) - module.always_inlined
+    called = (worth_calling | set(module.floating)) - kept
     while True:
-        functions = _optimized(module, kept | called, recursive | called)
+        functions = _optimized(module, kept | called, always | called)
         unplaced = {
             name
             for name in called.intersection(functions)
@@ -159,20 +161,7 @@ def _callees(function: Function) -> list[str]:
 
 def _recursive(module: Module) -> frozenset[str]:
     """Words that can reach themselves through calls; these keep their calls."""
-
-    def reaches_itself(name: str) -> bool:
-        seen: set[str] = set()
-        pending = _callees(module.functions[name])
-        while pending:
-            callee = pending.pop()
-            if callee == name:
-                return True
-            if callee not in seen and callee in module.functions:
-                seen.add(callee)
-                pending += _callees(module.functions[callee])
-        return False
-
-    return frozenset(filter(reaches_itself, module.functions))
+    return frozenset(name for name in module.functions if reaches_itself(name, module.functions))
 
 
 def _data_used(

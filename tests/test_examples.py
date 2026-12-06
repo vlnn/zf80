@@ -21,7 +21,7 @@ PLAYED_IN_FULL = pytest.mark.skipif(
 )
 
 CONSTANT = r"^\S+ constant {name}$"
-PAUSE = re.compile(r"^: do-pause .*;$", re.MULTILINE)
+PAUSE = re.compile(r"^: pause .*; noinline$", re.MULTILINE)
 FRAME = 69_888
 TICK_TOLERANCE = FRAME // 10
 
@@ -59,10 +59,9 @@ def pause_alone(source: str) -> str:
     """A program that is one tick of the example's delay and nothing else."""
     return "\n".join(
         [
-            "vector pause ( -- )",
             constant_line(source, "tick-passes"),
             PAUSE.search(source).group(),
-            ": main ( -- ) do-pause is pause  pause ;",
+            ": main ( -- ) pause ;",
         ]
     )
 

@@ -35,25 +35,27 @@ What is different here:
 - Every redraw compares the whole field with what is on the screen. The
   original redraws only the cells the piece covered and covers.
 
-## Why most words are behind a vector
+## Why the big words say NOINLINE
 
 At `-O2` every word that does not call itself is inlined into its callers,
-so a program of this size becomes one very large `main`. A vector is never
-inlined into its callers, and that is all the vectors here are for: each
-of the eighteen big words is declared with `VECTOR`, defined as `do-…`,
-and joined to its name once, in `wire`.
+so a program of this size becomes one very large `main`. The eighteen big
+words end in `; noinline`, which keeps each of them a call.
 
-The game without the screen was also written without vectors. Its stock
-build was stopped after fifteen minutes at commit b68d3f9 and after
-seventeen at d7a472c, unfinished both times. The other figures are from
-b68d3f9 only. With the cost tuning skipped that build took 14 seconds,
-came to 24.6K and played the reference game in 843 million T-states. With
-the vectors the stock build took 13 seconds, came to 4.4K and played it
-in 191 million.
+They used to be kept calls by a vector each: declared with `VECTOR`,
+defined as `do-…` and joined to its name once, in a word `wire`. The
+figures are from that time. The game without the screen was also written
+without vectors. Its stock build was stopped after fifteen minutes at
+commit b68d3f9 and after seventeen at d7a472c, unfinished both times. The
+other figures are from b68d3f9 only. With the cost tuning skipped that
+build took 14 seconds, came to 24.6K and played the reference game in 843
+million T-states. With the vectors the stock build took 13 seconds, came
+to 4.4K and played it in 191 million. With `NOINLINE` in place of the
+vectors the whole program came to 7 420 bytes where it was 7 601.
 
-A vector passes at most three values each way. `fits` and `place` take the
-offset of a piece's blocks where the original takes the piece and its
-rotation, and `place` reads the value to write from the variable `ink`.
+A word kept a call passes at most three values each way. `fits` and
+`place` take the offset of a piece's blocks where the original takes the
+piece and its rotation, and `place` reads the value to write from the
+variable `ink`.
 
 ## How it is checked
 

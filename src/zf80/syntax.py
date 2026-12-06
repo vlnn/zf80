@@ -82,7 +82,8 @@ class Data:
 class Definition:
     """`bank` is the RAM page the word is to be placed in, if it names one;
     `resident` says it must stay in memory that is always there; `window`
-    is the page it wants in the window while it runs there."""
+    is the page it wants in the window while it runs there; `inlining` is
+    "inline" or "noinline" when the word says which it is to be."""
 
     name: str
     signature: Signature | None
@@ -91,6 +92,7 @@ class Definition:
     bank: int | None = None
     resident: bool = False
     window: int | None = None
+    inlining: str | None = None
 
 
 @dataclass(frozen=True)
