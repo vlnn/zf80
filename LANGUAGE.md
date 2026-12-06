@@ -22,6 +22,9 @@ check both.
 - **`main` is the program.** It takes no inputs. Words it cannot reach are
   dropped.
 - **Words are case-insensitive.** `DUP`, `Dup` and `dup` are one word.
+- **`#` means hex.** `#4000` is 16384, as addresses are written on the
+  Spectrum. Standard Forth's `$4000` is read the same; its `#` for decimal
+  is not there, and there is no `BASE`.
 - **There is no return stack to play with.** `>R`, `R>` and `R@` do not
   exist. Name a word's inputs in its signature and use the names.
 - **`n TIMES … NEXT` is the counted loop.** `I` counts down, from n−1 to 0.
@@ -60,8 +63,9 @@ create buf size allot
 
 - `\` starts a comment that runs to the end of the line. `( … )` is a
   comment inside a body; right after a word's name it is the signature.
-- Literals are decimal (`-5`, `1000`), hexadecimal (`$FF`), binary
-  (`%1010`) or a character (`'A'`). A literal must fit 16 bits.
+- Literals are decimal (`-5`, `1000`), hexadecimal (`#FF`, so `#4000` is
+  16384), binary (`%1010`) or a character (`'A'`). A literal must fit 16
+  bits. `$FF` is read as `#FF` is.
 - A cell is 16 bits and arithmetic wraps. A byte is read with `C@` and
   written with `C!`.
 
@@ -196,7 +200,7 @@ How multiplication and division compile:
 ```forth
 create pair 2 allot
 
-: main ( -- cell low high )   $1234 pair !  pair @  pair c@  pair 1+ c@ ;
+: main ( -- cell low high )   #1234 pair !  pair @  pair c@  pair 1+ c@ ;
 \ main leaves 4660 52 18
 ```
 
@@ -216,9 +220,9 @@ also when it writes the same value twice. Every `P@` that runs asks the
 port again, also when its answer is dropped.
 
 ```forth
-: border ( colour -- )   $fe p! ;
+: border ( colour -- )   #fe p! ;
 
-: main ( -- answer )     2 border  $fefe p@ ;
+: main ( -- answer )     2 border  #fefe p@ ;
 \ main leaves 255
 ```
 
@@ -258,7 +262,7 @@ like any multiplication.
 
 ```forth
 8 constant bands
-: border ( colour -- )   $fe p! ;
+: border ( colour -- )   #fe p! ;
 : band ( colour -- )     border  38 lines pause ;
 : main ( -- n )          sync  bands times  i band  next  frames ;
 \ main leaves 1
@@ -667,9 +671,9 @@ the program, and a word that is not used takes no room.
 ```forth
 include screen.zf
 
-bytes: box   $FF $81 $81 $81 $81 $81 $81 $FF ;
+bytes: box   #FF #81 #81 #81 #81 #81 #81 #FF ;
 
-: main ( -- a b c )   box 3 4 screen.draw  $47 3 4 screen.colour c!
+: main ( -- a b c )   box 3 4 screen.draw  #47 3 4 screen.colour c!
                       3 4 screen.pixels c@   3 4 screen.pixels 256 + c@   3 4 screen.colour c@ ;
 \ main leaves 255 129 71
 ```
@@ -729,7 +733,7 @@ benchmark kernels report their checksums.
 
 `main` may also never return. A program that draws or plays for as long
 as the machine is on ends its `main` in a loop with no way out, such as
-`: main ( -- ) begin 1 $fe p! 2 $fe p! again ;`. It leaves nothing, and
+`: main ( -- ) begin 1 #fe p! 2 #fe p! again ;`. It leaves nothing, and
 `zf80 --profile` and `--tune`, which run a program to its end, refuse it.
 
 ## What the compiler rejects

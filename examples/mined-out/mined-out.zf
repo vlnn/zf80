@@ -81,9 +81,9 @@ create digits 6 allot
 : plain ( -- )                   paper 9 colours ; noinline
 : unseen ( -- )                  paper dup colours ; noinline
 : on-trail ( -- )                pa 9 colours ; noinline
-: bright ( -- )                 attr $40 or to attr ;
-: flashing ( -- )               attr $80 or to attr ;
-: inverse ( -- )                attr  dup $C0 and  over 7 and 8 * or  swap 8 u/ 7 and or  to attr ;
+: bright ( -- )                 attr #40 or to attr ;
+: flashing ( -- )               attr #80 or to attr ;
+: inverse ( -- )                attr  dup #C0 and  over 7 and 8 * or  swap 8 u/ 7 and or  to attr ;
 
 : recolour ( row col n -- )     row col screen.colour  n walk  attr swap c!  next ; noinline
 : cls ( -- )
@@ -106,25 +106,25 @@ create digits 6 allot
 17 constant g-high-right    18 constant g-high-left
 
 bytes: glyphs
-  $00 $00 $00 $18 $3C $7E $FF $00
-  $18 $3C $18 $7E $18 $18 $24 $66
-  $99 $BD $5A $3C $18 $18 $24 $66
-  $91 $52 $34 $C3 $C3 $2C $4A $89
-  $18 $18 $3C $5A $18 $3C $7E $00
-  $18 $5A $3C $18 $18 $3C $7E $00
-  $FF $88 $88 $FF $22 $22 $FF $00
-  $5A $5A $3C $18 $3C $7E $24 $66
-  $42 $24 $7E $DB $FF $7E $A5 $81
-  $00 $E0 $F8 $FF $FF $F8 $66 $66
-  $00 $60 $90 $96 $69 $09 $06 $00
-  $0F $0F $0F $0F $0F $0F $0F $0F
-  $F0 $F0 $F0 $F0 $F0 $F0 $F0 $F0
-  $00 $00 $00 $00 $FF $FF $FF $FF
-  $0F $0F $0F $0F $FF $FF $FF $FF
-  $F0 $F0 $F0 $F0 $FF $FF $FF $FF
-  $FF $FF $FF $FF $00 $00 $00 $00
-  $FF $FF $FF $FF $0F $0F $0F $0F
-  $FF $FF $FF $FF $F0 $F0 $F0 $F0 ;
+  #00 #00 #00 #18 #3C #7E #FF #00
+  #18 #3C #18 #7E #18 #18 #24 #66
+  #99 #BD #5A #3C #18 #18 #24 #66
+  #91 #52 #34 #C3 #C3 #2C #4A #89
+  #18 #18 #3C #5A #18 #3C #7E #00
+  #18 #5A #3C #18 #18 #3C #7E #00
+  #FF #88 #88 #FF #22 #22 #FF #00
+  #5A #5A #3C #18 #3C #7E #24 #66
+  #42 #24 #7E #DB #FF #7E #A5 #81
+  #00 #E0 #F8 #FF #FF #F8 #66 #66
+  #00 #60 #90 #96 #69 #09 #06 #00
+  #0F #0F #0F #0F #0F #0F #0F #0F
+  #F0 #F0 #F0 #F0 #F0 #F0 #F0 #F0
+  #00 #00 #00 #00 #FF #FF #FF #FF
+  #0F #0F #0F #0F #FF #FF #FF #FF
+  #F0 #F0 #F0 #F0 #FF #FF #FF #FF
+  #FF #FF #FF #FF #00 #00 #00 #00
+  #FF #FF #FF #FF #0F #0F #0F #0F
+  #FF #FF #FF #FF #F0 #F0 #F0 #F0 ;
 
 : show ( n -- )                  8 * glyphs + put ; noinline
 : fences ( n -- )                times  g-fence show  next ; noinline
@@ -145,7 +145,7 @@ create s-new-high   z" A NEW HIGH SCORE !"
 0 value seed
 
 : rnd ( -- seed )
-    seed -1 = if  $FFB5 to seed  $FFB5 exit  then
+    seed -1 = if  #FFB5 to seed  #FFB5 exit  then
     seed 1+ 75 um*
     2dup u< if  - 1+  else  -  then
     1-  dup to seed ; noinline
@@ -527,8 +527,8 @@ bytes: out-papers  1 1 2 3 3 4 5 5 ;
                                 else  z"  THAT WAS A MINE "  then ;
 
 : box ( -- )                    14 times
-                                  $FF  9 i 9 + screen.pixels 1792 +  c!
-                                  $FF  11 i 9 + screen.pixels  c!
+                                  #FF  9 i 9 + screen.pixels 1792 +  c!
+                                  #FF  11 i 9 + screen.pixels  c!
                                 next ;
 
 : hi-line ( -- )                                                     \ 1200

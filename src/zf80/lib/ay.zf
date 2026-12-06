@@ -6,15 +6,15 @@
 
 module ay
 
-$FFFD constant register-port
-$BFFD constant data-port
+#FFFD constant register-port
+#BFFD constant data-port
 
 0 constant voice-a
 1 constant voice-b
 2 constant voice-c
 
-$38 constant tones-only         \ for the mixer: three tones, no noise
-$0F constant loudest
+#38 constant tones-only         \ for the mixer: three tones, no noise
+#0F constant loudest
 0   constant silent
 
 : set ( value register -- )     register-port p!  data-port p! ;

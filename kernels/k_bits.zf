@@ -12,6 +12,6 @@ create left 1 allot
 
 : k_bits ( -- s )
   text src !  0 left c!
-  0  480 times  bit if  479 i - +  else  $55 xor  then  next ;
+  0  480 times  bit if  479 i - +  else  #55 xor  then  next ;
 
 : main ( -- s )   k_bits ;

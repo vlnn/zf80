@@ -10,14 +10,14 @@
 \ The two screens
 \ ---------------------------------------------------------------------------
 
-$7FFD constant paging-port
+#7FFD constant paging-port
 
-\ Bit 4 is set as in every write of zf80's own paging; zt writes $07 and $0F.
-$17 constant page-normal-visible
-$1F constant page-shadow-visible
+\ Bit 4 is set as in every write of zf80's own paging; zt writes #07 and #0F.
+#17 constant page-normal-visible
+#1F constant page-shadow-visible
 
-$5800 constant normal-attrs
-$D800 constant shadow-attrs
+#5800 constant normal-attrs
+#D800 constant shadow-attrs
 
 32 constant scr-cols
 24 constant scr-rows
@@ -62,7 +62,7 @@ bytes: wave
     swap phase-x + wave@
     xor
     3lshift
-    $40 or ;
+    #40 or ;
 
 : attr-offset ( col row -- offset ) scr-cols * + ;
 

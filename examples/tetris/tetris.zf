@@ -20,7 +20,7 @@
 \ A tick is a fiftieth of a second: this many reads of a port, whose answer
 \ is dropped. A read is the one thing the optimiser may not take out of a loop.
 1280 constant tick-passes
-$FE constant any-port
+#FE constant any-port
 4 constant blink-ticks              \ a full line is shown each way this long
 4 constant think-ticks              \ between two moves of the machine
 150 constant over-ticks             \ GAME OVER stays three seconds
@@ -34,18 +34,18 @@ $FE constant any-port
 create board field-cells allot
 create want field-cells allot
 create shown field-cells allot
-$FF constant unseen                 \ in SHOWN: nothing a cell can want
+#FF constant unseen                 \ in SHOWN: nothing a cell can want
 
 \ A shape is four rows of four cells, a hex digit a row, the top row first;
 \ four shapes are a piece's four turns.
 cells: shapes
-  $0F00 $2222 $00F0 $4444
-  $6600 $6600 $6600 $6600
-  $4E00 $4640 $0E40 $4C40
-  $6C00 $4620 $06C0 $8C40
-  $C600 $2640 $0C60 $4C80
-  $8E00 $6440 $0E20 $44C0
-  $2E00 $4460 $0E80 $C440 ;
+  #0F00 #2222 #00F0 #4444
+  #6600 #6600 #6600 #6600
+  #4E00 #4640 #0E40 #4C40
+  #6C00 #4620 #06C0 #8C40
+  #C600 #2640 #0C60 #4C80
+  #8E00 #6440 #0E20 #44C0
+  #2E00 #4460 #0E80 #C440 ;
 
 create block-x block-count allot
 create block-y block-count allot
@@ -82,7 +82,7 @@ create digits  number-width allot  0 c,
 -2 constant leftmost-try            \ a shape may have two empty columns on its left
 12 constant columns-tried           \ so the width and two more
 
-$2C4D constant first-seed
+#2C4D constant first-seed
 
 0 value cur        0 value turn       0 value px         0 value py
 0 value next-piece 0 value pieces     0 value lines      0 value level
@@ -119,29 +119,29 @@ include screen.zf
 10 constant over-row
 
 \ Colours are bright ink on black paper.
-$40 constant black
-$41 constant blue           $42 constant red            $43 constant magenta
-$44 constant green          $45 constant cyan           $46 constant yellow
-$47 constant white
+#40 constant black
+#41 constant blue           #42 constant red            #43 constant magenta
+#44 constant green          #45 constant cyan           #46 constant yellow
+#47 constant white
 
 \ A cell holds its piece's kind and one, and these two bits.
-$07 constant kind-bits
-$80 constant ghostly
-$40 constant flashing
+#07 constant kind-bits
+#80 constant ghostly
+#40 constant flashing
 
-bytes: solid   $FE $82 $BA $BA $BA $82 $FE $00 ;
-bytes: ghost   $AA $00 $82 $00 $82 $00 $AA $00 ;
-bytes: flash   $FE $FE $FE $FE $FE $FE $FE $00 ;
-bytes: empty   $00 $00 $00 $00 $00 $00 $00 $02 ;
-bytes: blank   $00 $00 $00 $00 $00 $00 $00 $00 ;
-bytes: wall-l  $1B $1B $1B $1B $1B $1B $1B $1B ;
-bytes: wall-r  $D8 $D8 $D8 $D8 $D8 $D8 $D8 $D8 ;
-bytes: top-l   $00 $00 $00 $00 $1B $1B $1B $1B ;
-bytes: top-r   $00 $00 $00 $00 $D8 $D8 $D8 $D8 ;
-bytes: cap     $00 $00 $00 $00 $FF $FF $00 $00 ;
-bytes: end-l   $1B $1B $1B $1B $00 $00 $00 $00 ;
-bytes: end-r   $D8 $D8 $D8 $D8 $00 $00 $00 $00 ;
-bytes: floor   $00 $FF $FF $FF $00 $00 $00 $00 ;
+bytes: solid   #FE #82 #BA #BA #BA #82 #FE #00 ;
+bytes: ghost   #AA #00 #82 #00 #82 #00 #AA #00 ;
+bytes: flash   #FE #FE #FE #FE #FE #FE #FE #00 ;
+bytes: empty   #00 #00 #00 #00 #00 #00 #00 #02 ;
+bytes: blank   #00 #00 #00 #00 #00 #00 #00 #00 ;
+bytes: wall-l  #1B #1B #1B #1B #1B #1B #1B #1B ;
+bytes: wall-r  #D8 #D8 #D8 #D8 #D8 #D8 #D8 #D8 ;
+bytes: top-l   #00 #00 #00 #00 #1B #1B #1B #1B ;
+bytes: top-r   #00 #00 #00 #00 #D8 #D8 #D8 #D8 ;
+bytes: cap     #00 #00 #00 #00 #FF #FF #00 #00 ;
+bytes: end-l   #1B #1B #1B #1B #00 #00 #00 #00 ;
+bytes: end-r   #D8 #D8 #D8 #D8 #00 #00 #00 #00 ;
+bytes: floor   #00 #FF #FF #FF #00 #00 #00 #00 ;
 
 bytes: piece-inks   black cyan yellow magenta green red blue white ;
 bytes: title-inks   red yellow green cyan blue magenta ;
@@ -227,9 +227,9 @@ bytes: title-inks   red yellow green cyan blue magenta ;
 
 : shape ( t r -- m )        swap turns * + 2* shapes + @ ;
 : blocks ( t r -- offset )  swap turns * + piece-blocks * ;
-: top-row ( m -- r )        m $F000 and if 0 exit then
-                            m $0F00 and if 1 exit then
-                            m $00F0 and if 2 exit then  3 ;
+: top-row ( m -- r )        m #F000 and if 0 exit then
+                            m #0F00 and if 1 exit then
+                            m #00F0 and if 2 exit then  3 ;
 
 \ The board
 
