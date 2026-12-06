@@ -1495,9 +1495,10 @@ checks on every push.**
 - **`.github/workflows/ci.yml`** runs the whole suite with the examples
   played in full on every pull request and push to `main`, then builds
   the wheel and compiles the three examples and keeps them as an
-  artifact. A tag `v` and the package's version also publishes them as a
-  release, the examples as `.sna` snapshots beside the wheel; a tag that
-  names another version stops the build. `test_published_snapshots.py`
+  artifact. A push to `main` also publishes them as a release named
+  after the version in `pyproject.toml`, the examples as `.sna` snapshots
+  beside the wheel, when that version has none yet; a new release is a
+  new version there. `test_published_snapshots.py`
   builds the three `.sna` files through the command line, starts each as
   a loader does and looks for the title, the walls or the screen flips.
   Ruff is not run

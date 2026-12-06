@@ -42,9 +42,7 @@ jobs:
           enable-cache: true
       - name: Check that a release tag names the version of the package
         if: startsWith(github.ref, 'refs/tags/v')
-        run: |
-          version=$(grep -m1 '^version = ' pyproject.toml | cut -d'"' -f2)
-          test "v$version" = "$GITHUB_REF_NAME"
+        run: test "v$(grep -m1 '^version = ' pyproject.toml | cut -d'"' -f2)" = "$GITHUB_REF_NAME"
       - name: Build the wheel and the source distribution
         run: uv build
       - name: Check that the wheel carries the library
@@ -62,17 +60,22 @@ jobs:
           test "$(stat -c %s snapshots/tetris.sna)" = 49179
           test "$(stat -c %s snapshots/mined-out.sna)" = 49179
           test "$(stat -c %s snapshots/plasma-128k.sna)" = 131103
+      - name: Note the version of the package for the release
+        run: grep -m1 '^version = ' pyproject.toml | cut -d'"' -f2 > version
       - uses: actions/upload-artifact@v7
         with:
           name: zf80
           path: |
             dist/
             snapshots/
+            version
           if-no-files-found: error
 
+  # A push to main publishes the version pyproject.toml names, once: to
+  # release again, change the version there.
   release:
     name: Release
-    if: startsWith(github.ref, 'refs/tags/v')
+    if: github.event_name == 'push'
     needs: build
     runs-on: ubuntu-latest
     permissions:
@@ -81,11 +84,17 @@ jobs:
       - uses: actions/download-artifact@v8
         with:
           name: zf80
-      - name: Publish the compiler and the examples under the tag
+      - name: Publish the compiler and the examples, unless this version is out
         run: |
-          gh release create "$GITHUB_REF_NAME" dist/* snapshots/* \
+          version=$(cat version)
+          if gh release view "v$version" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
+            echo "v$version is published already; a new release needs a new version in pyproject.toml"
+            exit 0
+          fi
+          gh release create "v$version" dist/* snapshots/* \
             --repo "$GITHUB_REPOSITORY" \
-            --title "zf80 ${GITHUB_REF_NAME#v}" \
+            --target "$GITHUB_SHA" \
+            --title "zf80 $version" \
             --notes "The compiler, as a wheel and a source distribution, and its three examples as .sna snapshots: tetris.sna and mined-out.sna for the 48K, plasma-128k.sna for the 128K. A snapshot loads in any Spectrum emulator." \
             --generate-notes
         env:
