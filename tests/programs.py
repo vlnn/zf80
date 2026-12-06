@@ -2,6 +2,13 @@ import pytest
 
 SUM_OF_LOW_BYTES = sum((1000 - i) & 255 for i in range(300))
 
+# A word that keeps its inputs in static slots, since a loop takes the
+# registers, and reads them again in a later block after calling `{callee}`.
+SLOTS_READ_AFTER_A_CALL = (
+    ": w ( a b c -- r ) a b c 4 times rot next + + a 1 < if exit then "
+    "a 1- b 3 + c 5 + {callee} + dup 0 < if 1+ then a + b + c + ; "
+)
+
 PROGRAMS = [
     pytest.param(": main ;", (), id="empty"),
     pytest.param(": main 7 ;", (7,), id="literal"),
@@ -143,6 +150,38 @@ PROGRAMS = [
         ": main 4 3 5 g ;",
         (134,),
         id="two-recursive-calls-with-spilled-values",
+    ),
+    pytest.param(
+        SLOTS_READ_AFTER_A_CALL.format(callee="w") + ": main 3 10 20 w ;",
+        (294,),
+        id="slots-read-after-a-call-to-the-word-itself",
+    ),
+    pytest.param(
+        SLOTS_READ_AFTER_A_CALL.format(callee="g")
+        + ": g ( a b c -- r ) a c b w a + ; : main 3 10 20 w ;",
+        (297,),
+        id="slots-read-after-a-call-that-comes-back-through-another-word",
+    ),
+    pytest.param(
+        "vector back ( a b c -- r ) "
+        + SLOTS_READ_AFTER_A_CALL.format(callee="back")
+        + ": main w is back 3 10 20 w ;",
+        (294,),
+        id="slots-read-after-a-vector-that-leads-back",
+    ),
+    pytest.param(
+        "vector back ( a b c -- r ) : turn ( a b c -- r ) a c b w a + ; noinline "
+        + SLOTS_READ_AFTER_A_CALL.format(callee="back")
+        + ": main turn is back 3 10 20 w ;",
+        (297,),
+        id="slots-read-after-a-vector-that-leads-back-through-a-word",
+    ),
+    pytest.param(
+        ": leaf ( n -- n ) 1+ ; noinline "
+        + SLOTS_READ_AFTER_A_CALL.format(callee="drop drop leaf")
+        + ": main 3 10 20 w ;",
+        (69,),
+        id="slots-read-after-a-call-that-cannot-come-back",
     ),
     pytest.param(
         ": scale ( a n -- s ) 0 n times a + next ; : main 7 5 scale ;",

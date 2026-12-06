@@ -1546,25 +1546,6 @@ checks on every push.**
   of the flourishes. The flourishes are loops, not lists, and the tests
   do not hear them: hurried runs are silent. Turning them into tables of
   notes wants a test that listens first.
-
-**After milestone 7: a test that listens to Mined Out.**
-
-- **The silent beeper counts.** In a hurried run `beep` plays nothing; it
-  now counts the beeps asked for and keeps a sum over their lengths and
-  pitches in order. `tests/mined_out/beeps.json` holds both after every
-  key of the two recorded runs, 2 718 beeps in one and 1 564 in the
-  other, written from the port while its flourishes were still the
-  listing's lines. A pitch changed by one semitone fails the test at the
-  key after which it sounds.
-- **Nine flourishes have names:** `count-in`, `alarm`, `closing-knell`,
-  `opening-trill`, `bonus-rise`, `escape-rise`, `escape-chord`,
-  `chosen-chime`, `long-rise`. Each was a loop on a line of its own inside
-  a longer word. `blip` is the two thousandths of a second most notes
-  last. The beeps are the same and so are the screens.
-- **Still numbers:** the notes and waits inside those words, and where
-  pictures are put. A flourish is a formula over a counter, so a table of
-  its notes would be longer and say less; its name is what was missing.
-
 **After milestone 7: text.**
 
 - **`lib/text.zf`** is the text output of 4.10: `AT EMIT TYPE CR SPACE
@@ -1583,6 +1564,89 @@ checks on every push.**
   Spectrum and not Forth's `AT-XY`, numbers are not printed to a width,
   and no example uses the library yet: the Tetris and Mined Out print
   with words of their own.
+
+**After milestone 7: what the examples' machine code showed.** The three
+published snapshots were listed with the compiler's own labels and run in
+the emulator with every instruction counted. What stood out was fixed in
+the compiler; the sources of the examples were left as they were, but for
+two numbers the new code moved.
+
+| | Bytes before | Now | T-states before | Now |
+|---|---:|---:|---:|---:|
+| Tetris, its reference game | 7 547 | 6 563 | 228.6 million | 201.9 million |
+| Mined Out, the nine recorded levels | 18 904 | 16 575 | 37 868 942 | 34 847 351 |
+| Plasma, flip to flip | 2 227 | 2 105 | 321 883 | 321 314 |
+| The fifteen kernels | 2 048 | 2 029 | 1 197 551 | 1 181 340 |
+
+The kernels stand at 0.905× of x80cc; k_bits, k_sort, k_string and
+k_columns moved and none is slower.
+
+- **Slots ride the stack only round a call that can come back.** Every
+  word but `main` pushed each of its static slots before every call and
+  popped it after, 10 bytes and 91 T-states a slot, also round a
+  multiplication or a port. No word of the Tetris or of Mined Out can be
+  entered again while it runs, and they paid for it 67 and 207 times. The
+  optimiser now marks each word with the callees through which it can be
+  reached again, from the calls and from every word some `IS` may have
+  put behind a vector; a runtime routine calls no word. A word nobody has
+  marked still saves round every call.
+- **A call followed by `RET` is a jump.** The callee's return serves for
+  both, 17 T-states and a byte less. A jump to a word of the same page
+  goes straight to it as a call does.
+- **A pair shifted by eight places has its byte moved.** `256 u/` was 16
+  instructions and `256 *` eight; each is two now, with what is left of a
+  longer shift done on the one byte. Where the shift began in A and went
+  on in HL, A goes into H, masked if the shifts in A dropped bits.
+- **What a pair still holds is not loaded again.** A cell just stored or
+  loaded, and a constant, are known while control runs straight on and no
+  store can have changed the cell; another pair that wants the cell gets a
+  copy. `POP` gives a pair what the matching `PUSH` held. The frame
+  counter is always read, since the interrupt changes it.
+- **A constant goes where it is wanted.** `LD HL,7 / LD A,L` before a port
+  write is `LD A,7`. With the port still in BC from the write before, two
+  writes are 19 T-states apart where they were 36, and 29 when the port
+  changes. `IN A,(C)` and `OUT (C),A` say which registers they read and
+  write; they counted as reading everything, which kept alive the answer
+  of a port read that nobody wanted.
+- **Flags.** `CP 0` before a jump on zero is `OR A`. Arithmetic that
+  leaves A as it was, the `XOR 0` of `0=` and the `OR 0` on the high byte
+  of a cell among them, goes when its flags go unread and is `OR A` when
+  they are read. Two masks in a row are one. After `SBC HL` the pair is
+  not tested again with `LD A,H / OR L`.
+- **A pause stays exact.** All of this is checked against the pause
+  tests: what is known of the pairs and of the flags holds through a
+  pause, which changes neither, and its `CP 0` is never touched, being
+  there for its 7 T-states.
+- **What the faster code moved.** The beeper's half wave is 196 T-states
+  where it was 310, so both tables of `lib/sound.zf` were worked out
+  again, by the rule that gave the old ones; at `-Os` the notes above the
+  treble stave are now up to 6% flat. The Tetris's tick of port reads
+  needs 1 568 passes for a frame where it needed 1 280.
+- **Not done:** `JR`, `DJNZ` and `RET cc`, which take one time when they
+  jump and another when they do not, where the instruction table gives
+  each instruction one; the Tetris has 208 jumps in reach of `JR` and
+  Mined Out 308. Loads and stores of a cell through BC and DE where HL
+  would be a byte and 4 T-states less (311 and 359 places). `UM*` by a
+  constant below 256 still runs sixteen steps, which is 8% of Mined Out's
+  time. A count kept in BC is still pushed round every port access.
+
+**After milestone 7: a test that listens to Mined Out.**
+
+- **The silent beeper counts.** In a hurried run `beep` plays nothing; it
+  now counts the beeps asked for and keeps a sum over their lengths and
+  pitches in order. `tests/mined_out/beeps.json` holds both after every
+  key of the two recorded runs, 2 718 beeps in one and 1 564 in the
+  other, written from the port while its flourishes were still the
+  listing's lines. A pitch changed by one semitone fails the test at the
+  key after which it sounds.
+- **Nine flourishes have names:** `count-in`, `alarm`, `closing-knell`,
+  `opening-trill`, `bonus-rise`, `escape-rise`, `escape-chord`,
+  `chosen-chime`, `long-rise`. Each was a loop on a line of its own inside
+  a longer word. `blip` is the two thousandths of a second most notes
+  last. The beeps are the same and so are the screens.
+- **Still numbers:** the notes and waits inside those words, and where
+  pictures are put. A flourish is a formula over a counter, so a table of
+  its notes would be longer and say less; its name is what was missing.
 
 ### What comes next
 
@@ -1615,9 +1679,9 @@ and no kernel is over 1.04×. The tests enforce both conditions.
 5. **More for loops in rounds.** An odd count, with the odd pass written
    out before the rounds. A count that is not constant, with the rounds
    followed by the passes left over.
-6. **Port access with the value straight in A,** 29 T-states a write
-   where it is 36, and routines that say which registers they destroy,
-   of which only "none" exists.
+6. **Routines that say which registers they destroy,** of which only
+   "none" exists. A port access needs BC and A and nothing else, and a
+   count kept in BC is pushed round each one for want of another pair.
 7. **What milestone 7 left.** A page chosen at run time (section 14.2).
    Racing a few global settings in the emulator for programs that
    terminate. Preferring uncontended pages. Sizing the stack's room from

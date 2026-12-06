@@ -19,7 +19,7 @@
 
 \ A tick is a fiftieth of a second: this many reads of a port, whose answer
 \ is dropped. A read is the one thing the optimiser may not take out of a loop.
-1280 constant tick-passes
+1568 constant tick-passes
 #FE constant any-port
 4 constant blink-ticks              \ a full line is shown each way this long
 4 constant think-ticks              \ between two moves of the machine

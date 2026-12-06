@@ -69,6 +69,7 @@ from zf80.runtime import (
 SLOT_SIZE = 2
 JUMP = OPCODES["JP nn"].encoding
 CALL = "CALL nn"
+GOING_TO_A_WORD = (CALL, "JP nn")
 FILLING_THE_TABLE = "interrupt table fill"
 BYTE_MASK = 0xFF
 
@@ -204,7 +205,8 @@ def _switching_pages(
 
     Every reference to such a word goes through the word's entry, which
     brings its page in and puts the caller's back. Only a call from code
-    that runs with the same page goes straight to the word.
+    that runs with the same page goes straight to the word, and so does
+    the jump that such a call becomes when the caller returns right after.
     """
     entry = {word_label(name): far_label(name) for name in seen}
     alike = {word_label(name) for name, wanted in seen.items() if wanted == page}
@@ -212,7 +214,7 @@ def _switching_pages(
     def switching(item: Item) -> Item:
         if not isinstance(item, Instruction) or item.operand not in entry:
             return item
-        if item.opcode.mnemonic == CALL and item.operand in alike:
+        if item.opcode.mnemonic in GOING_TO_A_WORD and item.operand in alike:
             return item
         return replace(item, operand=entry[item.operand])
 

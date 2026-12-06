@@ -125,7 +125,44 @@ def _optimized(
             functions[name] = tidied(expanded(tidied(inliner.inlined(name))))
             needed = (*_callees(functions[name]), *words_referred_to(functions[name]))
             pending += [word for word in needed if word in module.functions]
-    return functions
+    return _knowing_their_reentry(functions, module.vectors)
+
+
+def _knowing_their_reentry(
+    functions: dict[str, Function], vectors: Iterable[str]
+) -> dict[str, Function]:
+    """Each word with the callees through which it can be entered again."""
+    leads_to = _leads_to(functions, vectors)
+    return {
+        name: replace(function, reentered_through=_ways_back(name, leads_to))
+        for name, function in functions.items()
+    }
+
+
+def _leads_to(functions: dict[str, Function], vectors: Iterable[str]) -> dict[str, set[str]]:
+    """Where a call of each word or vector can go next. A vector leads to
+    every word whose address some word takes, since any IS may have set it."""
+    set_by_is = {word for function in functions.values() for word in words_referred_to(function)}
+    steps = {name: set(_callees(function)) for name, function in functions.items()}
+    return steps | {vector: set(set_by_is) for vector in vectors}
+
+
+def _ways_back(name: str, leads_to: dict[str, set[str]]) -> frozenset[str]:
+    return frozenset(
+        callee for callee in leads_to[name] if name in _reached_from(callee, leads_to)
+    )
+
+
+def _reached_from(start: str, leads_to: dict[str, set[str]]) -> set[str]:
+    """`start` and everything a call of it can lead to."""
+    reached: set[str] = set()
+    pending = [start]
+    while pending:
+        name = pending.pop()
+        if name not in reached:
+            reached.add(name)
+            pending += leads_to.get(name, ())
+    return reached
 
 
 def _worth_calling(module: Module, limit: int | None) -> frozenset[str]:
