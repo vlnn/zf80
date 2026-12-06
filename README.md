@@ -91,9 +91,17 @@ ZF80_EXAMPLES=1 uv run pytest tests/test_examples.py
 ```
 
 Every pull request and every push to `main` runs the whole suite that
-way, then builds the package and compiles the examples; the wheel and
-the three snapshots are kept with the run. Pushing a tag that starts
-with `v` publishes them as a release.
+way, then builds the package and compiles the examples to `.sna`
+snapshots; the wheel and the three snapshots are kept with the run.
+Pushing a tag `v` and the version of the package publishes them as a
+release.
+
+## Download
+
+Each [release](https://github.com/vlnn/zf80/releases) has the compiler
+as a wheel and a source distribution, and beside it the examples as
+snapshots that load in any Spectrum emulator: `tetris.sna` and
+`mined-out.sna` for the 48K, `plasma-128k.sna` for the 128K.
 
 ## Reproducing x80cc's published figures
 

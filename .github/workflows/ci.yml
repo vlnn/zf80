@@ -40,18 +40,28 @@ jobs:
       - uses: astral-sh/setup-uv@v7
         with:
           enable-cache: true
+      - name: Check that a release tag names the version of the package
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: |
+          version=$(grep -m1 '^version = ' pyproject.toml | cut -d'"' -f2)
+          test "v$version" = "$GITHUB_REF_NAME"
       - name: Build the wheel and the source distribution
         run: uv build
       - name: Check that the wheel carries the library
         run: |
           unzip -l dist/*.whl | grep -q "zf80/lib/screen.zf"
           unzip -l dist/*.whl | grep -q "zf80/prelude.zf"
-      - name: Compile the examples
+      - name: Compile the examples to .sna snapshots
         run: |
           mkdir snapshots
-          uv run zf80 examples/tetris/tetris.zf -o snapshots/tetris.z80
-          uv run zf80 examples/mined-out/mined-out.zf -o snapshots/mined-out.z80
-          uv run zf80 examples/plasma-128k/plasma-128k.zf --machine 128k -o snapshots/plasma-128k.z80
+          uv run zf80 examples/tetris/tetris.zf -o snapshots/tetris.sna
+          uv run zf80 examples/mined-out/mined-out.zf -o snapshots/mined-out.sna
+          uv run zf80 examples/plasma-128k/plasma-128k.zf --machine 128k -o snapshots/plasma-128k.sna
+      - name: Check that each snapshot is a whole 48K or 128K .sna
+        run: |
+          test "$(stat -c %s snapshots/tetris.sna)" = 49179
+          test "$(stat -c %s snapshots/mined-out.sna)" = 49179
+          test "$(stat -c %s snapshots/plasma-128k.sna)" = 131103
       - uses: actions/upload-artifact@v7
         with:
           name: zf80
@@ -71,7 +81,12 @@ jobs:
       - uses: actions/download-artifact@v8
         with:
           name: zf80
-      - name: Publish the package and the snapshots under the tag
-        run: gh release create "$GITHUB_REF_NAME" dist/* snapshots/* --repo "$GITHUB_REPOSITORY" --generate-notes
+      - name: Publish the compiler and the examples under the tag
+        run: |
+          gh release create "$GITHUB_REF_NAME" dist/* snapshots/* \
+            --repo "$GITHUB_REPOSITORY" \
+            --title "zf80 ${GITHUB_REF_NAME#v}" \
+            --notes "The compiler, as a wheel and a source distribution, and its three examples as .sna snapshots: tetris.sna and mined-out.sna for the 48K, plasma-128k.sna for the 128K. A snapshot loads in any Spectrum emulator." \
+            --generate-notes
         env:
           GH_TOKEN: ${{ github.token }}
