@@ -113,8 +113,11 @@ from the listing and not compared: a death by the bug away from level 7,
 the spreader laying a mine on the player once the map is gone, a game
 begun at levels 3 to 8.
 
-## Why so many words are behind a vector
+## Why so many words say NOINLINE
 
-As in the Tetris, a vector keeps a word a call. Without the eighteen
-small ones at the end of the list, such as `at`, `show` and `wait`, the
-build takes a minute and a half and comes to 26 700 bytes.
+As in the Tetris, `; noinline` keeps a word a call, and 62 words here end
+in it. With the eighteen small ones among them inlined, such as `at`,
+`show` and `wait`, the build took a minute and a half and came to 26 700
+bytes. Each of the 62 was behind a vector before the language had
+`NOINLINE`; without the vectors the program is 19 418 bytes where it was
+20 039.

@@ -1,5 +1,6 @@
 import re
-from collections.abc import Collection
+from collections.abc import Collection, Iterator
+from dataclasses import replace
 
 from zf80.errors import CompileError
 from zf80.lexer import Token, tokenize
@@ -7,13 +8,16 @@ from zf80.syntax import (
     Begin,
     Data,
     Definition,
+    For,
     If,
     Is,
     Node,
     Number,
     Program,
     Signature,
+    Text,
     Times,
+    To,
     Vector,
     Walk,
     WordRef,
@@ -25,15 +29,21 @@ RESERVED = frozenset(
         "times", "walk", "next", "if", "else", "then", "create", "allot",
         "begin", "until", "again", "while", "repeat", "c,", ",",
         "constant", "variable", "vector", "is", "bank", "resident", "window",
+        "inline", "noinline", "value", "to", "+to", "for", "by", "bytes:", "cells:",
     }
 )
 CELL_SIZE = 2
-CONSTANT_EXPECTED = "expected CONSTANT after a number outside a definition"
+CONSTANT_EXPECTED = "expected CONSTANT or VALUE after a number outside a definition"
+STORES_IN_A_VALUE = ("to", "+to")
+NAMES_A_NUMBER = ("constant", "value")
+BLOCK_ITEM_SIZES = {"bytes:": 1, "cells:": CELL_SIZE}
+LEAST_NEGATIVE_BYTE = 0xFF80
 LOOPS = {"times": Times, "walk": Walk}
 BLOCK_CLOSERS = frozenset(
     {";", "next", "else", "then", "until", "again", "while", "repeat"}
 )
 PLACEMENTS = ("bank", "resident", "window")
+INLININGS = ("inline", "noinline")
 DATA_WORDS = {"allot": lambda n: bytes(n), "c,": lambda n: bytes([n & 0xFF]), ",": lambda n: n.to_bytes(2, "little")}
 
 DECIMAL = re.compile(r"-?[0-9]+")
@@ -60,6 +70,10 @@ class _Tokens:
     def next_is_one_of(self, words: Collection[str]) -> bool:
         return bool(self) and self._tokens[self._index].word in words
 
+    def one_after_is_one_of(self, words: Collection[str]) -> bool:
+        after = self._index + 1
+        return after < len(self._tokens) and self._tokens[after].word in words
+
     def next_is_string(self) -> bool:
         return bool(self) and self._tokens[self._index].string is not None
 
@@ -74,8 +88,18 @@ class _Tokens:
         return self.take()
 
 
+def _unfused(tokens: list[Token]) -> Iterator[Token]:
+    """Splits `;INLINE`, an attribute written against the `;` before it, in two."""
+    for token in tokens:
+        if token.word[:1] == ";" and token.word[1:] in PLACEMENTS + INLININGS:
+            yield replace(token, text=";")
+            yield replace(token, text=token.text[1:], column=token.column + 1)
+        else:
+            yield token
+
+
 def parse(source: str) -> Program:
-    tokens = _Tokens(tokenize(source))
+    tokens = _Tokens(list(_unfused(tokenize(source))))
     definitions = []
     data = []
     vectors = []
@@ -83,12 +107,15 @@ def parse(source: str) -> Program:
     while tokens:
         if tokens.next_is("create"):
             data.append(_data(tokens, constants))
+        elif tokens.next_is_one_of(BLOCK_ITEM_SIZES):
+            data.append(_data_block(tokens, constants))
         elif tokens.next_is("variable"):
             data.append(_variable(tokens))
         elif tokens.next_is("vector"):
             vectors.append(_vector(tokens))
-        elif tokens.next_is_number():
-            definitions.append(_constant(tokens, constants))
+        elif tokens.next_is_number() or tokens.next_is_one_of(constants):
+            named = _constant_or_value(tokens, constants)
+            (data if isinstance(named, Data) else definitions).append(named)
         else:
             definitions.append(_definition(tokens))
     return Program(tuple(definitions), tuple(data), tuple(vectors))
@@ -99,11 +126,7 @@ def _data(tokens: _Tokens, constants: dict[str, int]) -> Data:
     create = tokens.take()
     name = _name_after(tokens, create)
     content = b""
-    while (
-        tokens.next_is_number()
-        or tokens.next_is_string()
-        or tokens.next_is_one_of(constants)
-    ):
+    while _fills_data(tokens, constants):
         item = tokens.take()
         if item.string is not None:
             content += item.string.encode("latin-1") + b"\0"
@@ -114,6 +137,48 @@ def _data(tokens: _Tokens, constants: dict[str, int]) -> Data:
             raise CompileError("expected ALLOT, C, or , after a number", word)
         content += DATA_WORDS[word.word](_number(item, constants))
     return Data(name.word, content, name, _data_page(tokens))
+
+
+def _data_block(tokens: _Tokens, constants: dict[str, int]) -> Data:
+    """Reads BYTES: or CELLS:, a name, and up to the `;` the numbers that
+    each fill one byte or one cell of the data."""
+    opener = tokens.take()
+    name = _name_after(tokens, opener)
+    unclosed = CompileError(f"'{opener.word.upper()}' is not closed with ';'", opener)
+    content = b""
+    while (item := tokens.take_or_raise(unclosed)).word != ";":
+        content += _block_item(item, opener, constants)
+    return Data(name.word, content, name, _data_page(tokens))
+
+
+def _block_item(item: Token, opener: Token, constants: dict[str, int]) -> bytes:
+    block = opener.word.upper()
+    if item.string is not None:
+        if opener.word != "bytes:":
+            raise CompileError(f"a string goes in BYTES:, not in {block}", item)
+        return item.string.encode("latin-1") + b"\0"
+    if _literal_value(item.text) is None and item.word not in constants:
+        raise CompileError(f"expected a number or ';' in {block}, found '{item.text}'", item)
+    number = _number(item, constants)
+    if opener.word == "bytes:":
+        return bytes([_as_byte(number, item)])
+    return number.to_bytes(CELL_SIZE, "little")
+
+
+def _as_byte(cell: int, token: Token) -> int:
+    """The byte for a cell from -128 to 255; negative cells arrive wrapped."""
+    if 0xFF < cell < LEAST_NEGATIVE_BYTE:
+        raise CompileError(f"{token.text} does not fit in a byte", token)
+    return cell & 0xFF
+
+
+def _fills_data(tokens: _Tokens, constants: dict[str, int]) -> bool:
+    """True when what comes next goes into the data being read: a string, or
+    a number that does not start a constant or a value of its own."""
+    if tokens.next_is_string():
+        return True
+    number = tokens.next_is_number() or tokens.next_is_one_of(constants)
+    return number and not tokens.one_after_is_one_of(NAMES_A_NUMBER)
 
 
 def _data_page(tokens: _Tokens) -> int | None:
@@ -146,18 +211,31 @@ def _vector(tokens: _Tokens) -> Vector:
     return Vector(name.word, _signature(tokens), name)
 
 
-def _constant(tokens: _Tokens, constants: dict[str, int]) -> Definition:
+def _constant_or_value(tokens: _Tokens, constants: dict[str, int]) -> Definition | Data:
+    """Reads a number, or a constant defined earlier, and what it is to be."""
+    number = tokens.take()
+    value = _number(number, constants)
+    definer = tokens.take_or_raise(CompileError(CONSTANT_EXPECTED, number))
+    name = _name_after(tokens, definer) if definer.word in NAMES_A_NUMBER else None
+    if name is None:
+        raise CompileError(CONSTANT_EXPECTED, definer)
+    if definer.word == "value":
+        return _value(value, name, tokens)
+    constants[name.word] = value
+    return _constant(value, name, number)
+
+
+def _constant(value: int, name: Token, number: Token) -> Definition:
     """A constant is a word without inputs that leaves its number, so using
     one costs what the literal would."""
-    number = tokens.take()
-    value = _as_cell(_literal_value(number.text), number)
-    definer = tokens.take_or_raise(CompileError(CONSTANT_EXPECTED, number))
-    if definer.word != "constant":
-        raise CompileError(CONSTANT_EXPECTED, definer)
-    name = _name_after(tokens, definer)
-    constants[name.word] = value
     signature = Signature((), (name.word,))
     return Definition(name.word, signature, (Number(value, number),), name)
+
+
+def _value(starts_as: int, name: Token, tokens: _Tokens) -> Data:
+    """A value is a cell of data whose name leaves what the cell holds."""
+    content = starts_as.to_bytes(CELL_SIZE, "little")
+    return Data(name.word, content, name, _data_page(tokens), value=True)
 
 
 def _definition(tokens: _Tokens) -> Definition:
@@ -172,24 +250,34 @@ def _definition(tokens: _Tokens) -> Definition:
         f"definition of '{name.text}' is not closed with ';'", colon
     )
     body = _body(tokens, ";", unclosed)
-    page, resident, window = _placement(tokens)
-    return Definition(name.word, signature, body, name, page, resident, window)
+    page, resident, window, inlining = _attributes(tokens)
+    return Definition(name.word, signature, body, name, page, resident, window, inlining)
 
 
-def _placement(tokens: _Tokens) -> tuple[int | None, bool, int | None]:
-    """Reads BANK n, RESIDENT and WINDOW n after a definition: the page the
-    word is placed in, whether it is to stay resident, and the page it
-    wants in the window."""
-    page = window = None
+def _attributes(tokens: _Tokens) -> tuple[int | None, bool, int | None, str | None]:
+    """Reads the attributes after a definition, in any order: BANK n,
+    RESIDENT and WINDOW n say where the word is placed, whether it is to
+    stay resident and the page it wants in the window; INLINE and NOINLINE
+    say whether it is written into its callers."""
+    page = window = inlining = None
     resident = False
-    while tokens.next_is_one_of(PLACEMENTS):
+    while tokens.next_is_one_of(PLACEMENTS + INLININGS):
         attribute = tokens.take()
         if attribute.word == "bank":
             page = _page_number(tokens, attribute)
         elif attribute.word == "window":
             window = _page_number(tokens, attribute)
-        else:
+        elif attribute.word == "resident":
             resident = True
+        elif inlining not in (None, attribute.word):
+            raise CompileError("a word cannot be both INLINE and NOINLINE", attribute)
+        else:
+            inlining = attribute.word
+        if inlining == "inline" and (page is not None or window is not None):
+            raise CompileError(
+                "a word that runs with a page of its own stays a call; it cannot also say INLINE",
+                attribute,
+            )
         if resident and page is not None:
             raise CompileError(
                 "a word cannot be placed both in a page and in memory that is always there",
@@ -200,7 +288,7 @@ def _placement(tokens: _Tokens) -> tuple[int | None, bool, int | None]:
                 "a word placed in a page runs with that page; it cannot also say WINDOW",
                 attribute,
             )
-    return page, resident, window
+    return page, resident, window, inlining
 
 
 def _page_number(tokens: _Tokens, attribute: Token) -> int:
@@ -288,6 +376,12 @@ def _node(token: Token, tokens: _Tokens) -> Node:
             f"'{token.word.upper()}' is not closed with 'NEXT'", token
         )
         return LOOPS[token.word](_body(tokens, "next", unclosed), token)
+    if token.word in BLOCK_ITEM_SIZES:
+        raise CompileError(f"{token.word.upper()} belongs outside a definition", token)
+    if token.word == "for":
+        return _for(token, tokens)
+    if token.word == "by":
+        raise CompileError("BY belongs after the name of a FOR index", token)
     if token.word == "begin":
         unclosed = CompileError("'BEGIN' is not closed", token)
         body, ends = _body_until(tokens, ("until", "again", "while"), unclosed)
@@ -300,12 +394,52 @@ def _node(token: Token, tokens: _Tokens) -> Node:
         return If(then_body, else_body, token)
     if token.word == "is":
         raise CompileError("IS needs a word before it", token)
+    if token.word in STORES_IN_A_VALUE:
+        return _store_in_a_value(token, tokens)
+    if token.string is not None:
+        return Text(token.string.encode("latin-1") + b"\0", token)
     value = _literal_value(token.text)
     if value is not None:
         return Number(_as_cell(value, token), token)
     if tokens.next_is("is"):
         return _retargeting(token, tokens)
     return WordRef(token.word, token)
+
+
+def _for(keyword: Token, tokens: _Tokens) -> For:
+    index = _index_name(tokens, keyword)
+    step = _step(tokens) if tokens.next_is("by") else None
+    unclosed = CompileError("'FOR' is not closed with 'NEXT'", keyword)
+    return For(index.word, step, _body(tokens, "next", unclosed), keyword)
+
+
+def _index_name(tokens: _Tokens, keyword: Token) -> Token:
+    if not tokens or tokens.next_is_one_of(BLOCK_CLOSERS):
+        raise CompileError("FOR needs a name for its index", keyword)
+    name = tokens.take()
+    _check_name(name)
+    return name
+
+
+def _step(tokens: _Tokens) -> Number | WordRef:
+    """Reads BY and the step after it: a number, or a name for lowering to
+    find a constant under."""
+    missing = CompileError("BY needs a number or a constant after it", tokens.take())
+    step = tokens.take_or_raise(missing)
+    value = _literal_value(step.text)
+    if value is not None:
+        return Number(_as_cell(value, step), step)
+    if step.word in RESERVED:
+        raise missing
+    return WordRef(step.word, step)
+
+
+def _store_in_a_value(keyword: Token, tokens: _Tokens) -> To:
+    missing = CompileError(f"{keyword.word.upper()} needs the name of a value after it", keyword)
+    name = tokens.take_or_raise(missing)
+    if name.word in RESERVED or _literal_value(name.text) is not None:
+        raise missing
+    return To(name.word, keyword.word == "+to", keyword)
 
 
 def _retargeting(target: Token, tokens: _Tokens) -> Is:

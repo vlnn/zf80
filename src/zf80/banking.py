@@ -161,7 +161,7 @@ def _related(
 def _may_move(function: Function, module: Module) -> bool:
     name = function.name
     placed = name in module.resident or name in module.banks or name in module.windows
-    stays = name == ENTRY or placed
+    stays = name == ENTRY or placed or name in module.always_inlined
     values = max(len(function.params), function.result_count)
     return not stays and name not in prelude_words() and values <= MOST_VALUES_IN_A_CALL
 

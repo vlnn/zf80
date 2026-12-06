@@ -28,6 +28,9 @@ check both.
   There is no `J`.
 - **`addr n WALK … NEXT`** hands its body the address of each of n bytes
   in turn, lowest first. The body must consume it.
+- **`first count FOR name … NEXT`** counts up from `first` and gives its
+  index a name, so a loop inside it can read both. It stands where `DO …
+  LOOP`, `I` and `J` would.
 - **A flag is zero or not zero.** Comparisons leave −1 for true. `IF` takes
   any non-zero value as true.
 - **Signed and unsigned are chosen by the word.** `<` compares signed and
@@ -93,6 +96,23 @@ can take and leave at most three values.
 
 : main ( -- f )    10 fib ;
 \ main leaves 55
+```
+
+`NOINLINE` after a definition keeps any other word a call as well: its code
+is there once, and each use costs a `CALL` and a `RET`, 27 T-states. Like
+a word that calls itself it can take and leave at most three values. It is
+for a large word used in several places, and for keeping a long program
+from becoming one very long `main`, which takes the compiler much longer
+to build. `INLINE` says the opposite: the word is written into every
+caller, even where `-Os` would keep it a call because it is more than
+eight instructions long and used more than once. An attribute may be
+written against the semicolon: `;noinline` is `; noinline`.
+
+```forth
+: mix ( a b -- c )   a b + a xor b and a or ; noinline
+
+: main ( -- c d )    1 2 mix  3 4 mix ;
+\ main leaves 3 7
 ```
 
 ## Word reference
@@ -290,6 +310,8 @@ Where the compiler can show that a product fits one cell, `UM*` costs what
 | n `TIMES` … `NEXT` | runs the body n times; n = 0 runs it not at all |
 | `I` | the innermost `TIMES` count, from n−1 down to 0 |
 | addr n `WALK` … `NEXT` | runs the body with the address of each of n bytes |
+| first count `FOR` name … `NEXT` | runs the body count times; the name leaves first, first+1, … |
+| `BY` n | after the name of a `FOR`: the index moves by n each pass, a number or a constant, which may be negative |
 | `BEGIN` … flag `UNTIL` | repeats until the flag is not zero |
 | `BEGIN` … flag `WHILE` … `REPEAT` | leaves when the flag is zero |
 | `BEGIN` … `AGAIN` | repeats until an `EXIT` |
@@ -305,6 +327,23 @@ changes are carried round the loop.
 \ main leaves 1024 10
 ```
 
+`FOR` takes where to start and how many passes to make. Inside its body
+the name is a word that leaves the index; nothing is put on the stack.
+The name belongs to the body alone, and it cannot be an input of the word
+or the index of a loop around it. `BY` sets how far the index moves each
+pass, so a loop can step through cells or records, or go down.
+
+```forth
+create scores  30 ,  10 ,  20 ,
+
+: sum ( -- n )        0  scores 3 for score by 2  score @ +  next ;
+: grid ( -- n )       0  0 3 for row  0 4 for col  row 4 * col + +  next  next ;
+: countdown ( -- n )  0  3 3 for n by -1  10 * n +  next ;
+
+: main ( -- a b c )   sum grid countdown ;
+\ main leaves 60 66 321
+```
+
 ### Defining
 
 | Words | |
@@ -312,15 +351,23 @@ changes are carried round the loop.
 | `:` name `(` inputs `--` results `)` … `;` | defines a word; the signature is optional |
 | n `CONSTANT` name | a word that leaves n, at the cost of a literal |
 | `VARIABLE` name | one cell of zeroed data; the name leaves its address |
+| n `VALUE` name | one cell of data that starts as n; the name leaves what the cell holds |
+| n `TO` name | inside a definition: stores n in the value |
+| n `+TO` name | inside a definition: adds n to the value |
 | `CREATE` name | data; the name leaves its address |
 | n `ALLOT` | after `CREATE`: n zero bytes |
 | n `C,` | after `CREATE`: one byte |
 | n `,` | after `CREATE`: one cell |
-| `Z" text"` | after `CREATE`: the characters and a zero byte |
+| `Z" text"` | after `CREATE`, or in `BYTES:`: the characters and a zero byte |
+| `Z" text"` | inside a definition: leaves the address of the characters, which a zero byte ends |
+| `BYTES:` name n n … `;` | data of one byte for each number; the name leaves its address |
+| `CELLS:` name n n … `;` | data of one cell for each number; the name leaves its address |
 | `VECTOR` name `(` inputs `--` results `)` | a word whose meaning is chosen while the program runs |
 | word `IS` name | inside a definition: from here on the vector means that word |
+| `;` `NOINLINE` | after a definition: the word is never written into its callers; every use is a call |
+| `;` `INLINE` | after a definition: the word is always written into its callers |
 | `;` `BANK` n | after a definition: the word lives in RAM page n |
-| `BANK` n | after `CREATE`'s contents or after `VARIABLE` name: the data lives in RAM page n |
+| `BANK` n | after `CREATE`'s contents, `VARIABLE` name, `VALUE` name or the `;` of a data block: the data lives in RAM page n |
 | `;` `RESIDENT` | after a definition: the word lives in memory that is always there |
 | `;` `WINDOW` n | after a definition: the word is resident and runs with RAM page n in the window |
 
@@ -338,6 +385,66 @@ variable count
 : main ( -- b c n )       last  text c@  5 count !  count @ ;
 \ main leaves 30 97 5
 ```
+
+### Tables
+
+A table of numbers is written as a block: `BYTES:` or `CELLS:`, a name,
+the numbers, and `;`. Each number fills one byte or one cell, so none
+needs a `C,` or a `,` after it, and the `;` says where the table ends. A
+number can be a constant defined earlier. A byte is a number from −128 to
+255. `CREATE` stays for data that mixes sizes or is `ALLOT`ted.
+
+```forth
+3 constant lives
+
+bytes: speeds    40 36 32 27  23 19 15 11 ;
+cells: points    0 40 100 300 1200 ;
+bytes: start     lives 'A' z" GO" ;
+
+: main ( -- a b c d )   speeds 2 + c@   points 6 + @   start c@   start 2 + c@ ;
+\ main leaves 32 300 3 71
+```
+
+### Strings
+
+A string can be written where it is used. Inside a definition `Z" text"`
+leaves the address of its characters, and a zero byte follows the last.
+The text starts after the one space behind `Z"` and runs to the next `"`
+on the line. A text written in several places is stored once, and the
+text of a word `main` cannot reach is not stored at all. A string in a
+word is for reading: give data a name with `CREATE` to write to it.
+
+```forth
+: length ( addr -- n )   0 swap  begin  dup c@  while  1+ swap 1+ swap  repeat  drop ;
+: greeting ( flag -- addr )   if  z" hello"  else  z" goodbye"  then ;
+
+: main ( -- a b c )   1 greeting length   0 greeting length   z" abc" 1+ c@ ;
+\ main leaves 5 7 98
+```
+
+### Values
+
+A value is a cell with a name, for what a program keeps between its
+words: a score, a position, a mode. Its name leaves what it holds, not an
+address, so reading it needs no `@`. `TO` stores what is on top of the
+stack in the value named after it, and `+TO` adds to it. A value costs
+what a variable costs; only the `@` and `!` are gone from the source.
+
+```forth
+3 value lives
+0 value score
+
+: hit ( points -- )   +to score ;
+: lose ( -- )         -1 +to lives ;
+
+: main ( -- s l )     10 hit  25 hit  lose  score lives ;
+\ main leaves 35 2
+```
+
+The number before `VALUE` can be a constant defined earlier. A value has
+no address to pass on: data that is read through a pointer, or a byte at
+a time, stays a `VARIABLE` or a `CREATE`. Inside a word with an input of
+the same name the input is meant, and `TO` refuses to store in it.
 
 ### Vectors
 
@@ -497,11 +604,27 @@ as the machine is on ends its `main` in a loop with no way out, such as
 | `: x 1 ; : x 2 ; : main x ;` | 'x' is already defined |
 | `: main 1 2 +` | definition of 'main' is not closed with ';' |
 | `: main 70000 ;` | 70000 does not fit in 16 bits |
-| `5 dup` | expected CONSTANT after a number outside a definition |
+| `5 dup` | expected CONSTANT or VALUE after a number outside a definition |
+| `: main 1 to ;` | TO needs the name of a value after it |
+| `variable v : main 1 to v ;` | 'v' is not a value, so TO cannot store in it |
+| `0 value n : f ( n -- ) 1 +to n ; : main 2 f ;` | 'n' is an input of this word, so +TO cannot store in it |
 | `: main 1 if 2 then ;` | IF and ELSE leave different stack depths |
 | `: main 3 times 1 next ;` | TIMES body changes the stack depth by 1 |
 | `: main 3 times + next ;` | stack underflow at '+' inside a loop or IF |
 | `: main i ;` | 'I' outside a TIMES loop |
+| `bytes: t 1 2` | 'BYTES:' is not closed with ';' |
+| `bytes: t 1 c, ;` | expected a number or ';' in BYTES:, found 'c,' |
+| `bytes: t 256 ;` | 256 does not fit in a byte |
+| `cells: t z" ab" ;` | a string goes in BYTES:, not in CELLS: |
+| `: main bytes: ;` | BYTES: belongs outside a definition |
+| `: main 0 3 for next ;` | FOR needs a name for its index |
+| `: main 0 3 for x 1 next ;` | FOR body changes the stack depth by 1 |
+| `: main 0 3 for x by 0 next ;` | BY 0 would never move the index |
+| `variable v : main 0 3 for x by v next ;` | 'v' is not a constant, so BY cannot step by it |
+| `: f ( x -- ) 0 3 for x next ; : main 1 f ;` | 'x' is already an input of this word |
+| `: main 0 3 for x 0 3 for x next next ;` | 'x' is already the index of a loop around this one |
+| `: main 0 3 for x 1 to x next ;` | 'x' is the index of a loop, so TO cannot store in it |
+| `: main by ;` | BY belongs after the name of a FOR index |
 | `: main 5 exit 6 ;` | EXIT in 'main' leaves a different number of values than its end |
 | `: f 1 f ; : main f ;` | recursive word 'f' needs a signature |
 | `: f ( a a -- b ) a ; : main 1 2 f ;` | input name 'a' is used twice |
@@ -514,6 +637,11 @@ as the machine is on ends its `main` in a loop with no way out, such as
 | `: f ( a -- b ) 1+ ; : g ( a -- b ) 1- ; : main f is g 1 ;` | 'g' is not a vector |
 | `: f ( a -- b ) 1+ ; : main f is ;` | IS needs the name of a vector after it |
 | `vector v ( a -- b ) create d 1 c, : main d is v 1 v ;` | 'd' is not a word a vector can lead to |
+| `: f ( a -- b ) 1+ ; inline noinline : main 1 f ;` | a word cannot be both INLINE and NOINLINE |
+| `: f ( n -- m ) dup if 1- f then ; inline : main 3 f ;` | 'f' calls itself and cannot be INLINE |
+| `: f ( a b c d -- e ) + + + ; noinline : main 1 2 3 4 f ;` | 'f' is NOINLINE and passes more than three values one way |
+| `: f ( a -- b ) 1+ ; bank 1 inline : main 1 f ;` | a word that runs with a page of its own stays a call; it cannot also say INLINE |
+| `: f ( a -- b ) 1+ ; window 1 inline : main 1 f ;` | a word that runs with a page of its own stays a call; it cannot also say INLINE |
 | `: f ( a -- b ) 1+ ; bank : main 1 f ;` | BANK needs a page number |
 | `create t 1 c, bank : main 1 ;` | BANK needs a page number |
 | `: f ( a -- b ) 1+ ; window : main 1 f ;` | WINDOW needs a page number |
@@ -545,13 +673,13 @@ Every message comes with the line and column of the word that caused it.
 
 These are in the design and are not accepted today:
 
-- `?IF`, `DO … LOOP`, `+LOOP`, `LEAVE`, and a `WALK` that steps by more
-  than one byte.
+- `?IF` and `LEAVE`. `DO … LOOP` and `+LOOP` are not planned any more:
+  `FOR` with `BY` does their work.
 - `D<` and `D2/`.
 - Naming values inside a body with `{ a b }` and rebinding with `TO`.
 - Byte tags in signatures, such as `( len:b -- )`.
 - `CODE` words and dispatch tables.
-- `MODULE`, `INCLUDE`, and the `INLINE` attribute.
+- `MODULE` and `INCLUDE`.
 - A page chosen while the program runs, and moving data from one page
   to another (DESIGN.md, section 14.2).
 - Text output.

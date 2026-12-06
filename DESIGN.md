@@ -1340,6 +1340,100 @@ kernels go from 1 220 257 to 1 197 551 T-states at `-O2` (0.935× to
   count read at run time stays an error, and fourteen small counts stay
   impossible, because no instructions that change nothing add up to them.
 
+**After milestone 7: a word says whether it is inlined.**
+
+- **`; NOINLINE` and `; INLINE`,** the attributes of 4.8. A `NOINLINE`
+  word is compiled once and every use of it is a call, at every level; the
+  words it uses are still inlined into it. `INLINE` takes a word out of
+  the ones `-Os` keeps calls for size, and out of the ones moved to a page.
+  Neither changes what happens to a word that says nothing. Any attribute
+  may be fused to the semicolon, `;NOINLINE` or `;BANK 1`.
+- **What is refused:** both on one word; `INLINE` on a word that calls
+  itself, or beside `BANK` or `WINDOW`, whose words are calls by their
+  nature; `NOINLINE` on a word passing more than three values one way,
+  the limit of every call.
+- **The examples kept words calls with vectors,** eighteen in the Tetris
+  and 62 in Mined Out, each with a `do-` word and a line in `wire`. They
+  say `; noinline` now. The Tetris went from 7 601 bytes to 7 420 and
+  Mined Out from 20 039 to 19 418, with builds as long as before.
+- **Not done: a default that needs no attribute.** Mined Out without its
+  vectors and without `NOINLINE` did not build in ten minutes, at `-Os`
+  either, because a word used once is inlined however large it is. A rule
+  that also keeps a word of more than 128 instructions used once, and one
+  of more than 16 used several times, built it in 37 seconds and 27 249
+  bytes; the same rule with 64 for 128 took 121 seconds. Neither is as
+  small as the hand-marked 19 418, and the times do not fall evenly as the
+  limits do, since every word that cannot be given registers starts the
+  optimiser again.
+
+**After milestone 7: values.**
+
+- **`n VALUE name`, `TO name` and `+TO name`.** A value is a cell of data
+  whose name leaves what it holds. It is lowered to the load and store a
+  variable gets from `@` and `!`, so nothing downstream knows of it and
+  the code is the same byte for byte: Mined Out and the plasma compile to
+  identical images with their variables turned into values.
+- **Why:** Mined Out wrote `@`, `!` or `+!` 346 times and the Tetris
+  185; they write them 11 and 4 times now. 39 of Mined Out's 40
+  variables became values and all 35 of the Tetris's, and the `+!` each
+  example defined for itself is gone. What stays a `VARIABLE` is what is
+  read a byte at a time or through its address.
+- **An input of the same name wins,** as it does over any word, and `TO`
+  then refuses the name instead of storing in the global.
+- **A number that starts a `CONSTANT` or a `VALUE` ends the `CREATE`
+  before it.** `create t 1 c,` followed by `5 constant five` used to be
+  an error about `ALLOT`, since the 5 was read as more of `t`.
+- **Not done:** a value of one byte, and a value's address.
+
+**After milestone 7: a loop that counts up, with a name for its index.**
+
+- **`first count FOR name … NEXT`, and `BY n` after the name.** It takes
+  where to start and how many passes to make, as `WALK` does, and not a
+  limit, so there is no question of whether the limit is included or of a
+  step that jumps over it. The name is a word inside the body. Two loops
+  give two names, which is what `J` was for.
+- **It replaces the `DO … LOOP` of 4.6** and the step variant of `WALK`.
+  `BY` takes a number or a constant; a step read at run time is not there.
+- **Two ways to lower it.** Where the start and the count are numbers or
+  constants, the index is worked out from the count at each use, `last −
+  left × step`, which is what one writes by hand with `TIMES` and `I`;
+  only the count lives through the body. Otherwise the index is carried
+  beside the count and stepped, as `WALK` carries its address, and a `FOR`
+  over bytes compiles to the code of a `WALK`.
+- **Why two:** with the index always carried, thirteen loops of Mined Out
+  rewritten from `TIMES` cost 394 bytes, since their bodies are calls and
+  a second value had to be kept across each. With the index worked out
+  the program is 8 bytes larger than before, 19 426. The Tetris, whose
+  seven rewritten loops mostly have a count read at run time, went from
+  7 420 bytes to 7 510.
+- **Not done:** choosing between the two ways after inlining, when more
+  ranges are known and it is clear whether the body has calls. `LEAVE`.
+
+**After milestone 7: tables with an end.**
+
+- **`BYTES: name n n … ;` and `CELLS: name n n … ;`** lay out what
+  `CREATE name n C, n C, …` does, without a word after every number. The
+  three examples had 1 266 of those. A byte must be from −128 to 255,
+  where `C,` keeps the low byte of anything.
+- **The `;` is the point.** `CREATE` has no end, so what it holds ran on
+  into a number on the next line. That is closed for a number followed by
+  `CONSTANT` or `VALUE`; a block cannot run on at all.
+- **Across the four changes** the sources went from 2 898 words to 2 521
+  for the Tetris, 5 962 to 4 839 for Mined Out and 1 905 to 1 234 for
+  the plasma, comments not counted.
+
+**After milestone 7: a string where it is used.**
+
+- **`Z" text"` inside a definition** leaves the address of the characters
+  and their zero byte. It is data without a name a program could type, one
+  piece for each different text, resident, and dropped with the words
+  that use it when `main` cannot reach them.
+- **Why:** Mined Out named 48 strings to use 44 of them once, eighty lines
+  away, and the Tetris eight. `z" GAME OVER" 12 10 text` says what is
+  shown where it is shown. The compiled programs are the same size.
+- **Not done:** `."`, which needs a word that prints, and that is the text
+  library of 4.10; a string placed in the page of the word that uses it.
+
 ### What comes next
 
 **Where the par gate stands.** The suite is at 0.918× of x80cc at `-O2`

@@ -155,7 +155,8 @@ class Module:
     `resident` the words that must not be moved, `floating` the words the
     compiler is to place in whichever pages have room, `data_pages` the
     RAM page of each piece of data placed in one, and `windows` the page
-    each resident word that asks for one wants in the window."""
+    each resident word that asks for one wants in the window. `never_inlined`
+    and `always_inlined` are the words that say NOINLINE and INLINE."""
 
     functions: dict[str, Function]
     data: dict[str, bytes] = field(default_factory=dict)
@@ -165,6 +166,8 @@ class Module:
     floating: tuple[str, ...] = ()
     data_pages: dict[str, int] = field(default_factory=dict)
     windows: dict[str, int] = field(default_factory=dict)
+    never_inlined: frozenset[str] = frozenset()
+    always_inlined: frozenset[str] = frozenset()
 
     def page_seen_by(self, name: str) -> int | None:
         """The page in the window whenever the word runs, if that is fixed."""

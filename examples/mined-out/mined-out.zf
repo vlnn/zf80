@@ -5,100 +5,36 @@
 
 \ 1 plays at the original's pace. A test puts 0 here: every wait but one
 \ frame a tick is then skipped, and the beeper is silent.
-create unhurried  1 ,
+cells: unhurried  1 ;
 
-\ The big words stay calls: a vector is never inlined into its callers.
-
-vector put ( shape -- )
-vector xor-put ( shape -- )
-vector type ( addr -- )
-vector number ( n -- )
-vector cls ( -- )
-vector recolour ( row col n -- )
-vector space? ( row col -- flag )
-vector rnd ( -- seed )
-vector tone ( count delay -- )
-vector beep ( duration pitch -- )
-vector inkey ( -- char )
-vector status ( -- )
-vector fresh-level ( -- )
-vector draw-field ( -- )
-vector safe-scroll ( w -- )
-vector hide-mines ( -- )
-vector damsels ( -- )
-vector close-gap ( -- )
-vector walls ( -- )
-vector last-field ( -- )
-vector set-off ( -- )
-vector count-mines ( -- )
-vector readout ( -- )
-vector open-gap ( -- )
-vector spread-column ( a -- )
-vector spread ( -- )
-vector settle ( -- )
-vector wander ( -- )
-vector bug-move ( -- )
-vector hit ( -- )
-vector rescue ( -- )
-vector blow-map ( -- )
-vector replay ( -- )
-vector leave-level ( -- )
-vector die ( -- )
-vector new-high ( -- )
-vector await-key ( -- )
-vector ask-level ( -- )
-vector select ( -- )
-vector burst ( -- )
-vector win ( -- )
-vector instructions ( -- )
-vector title ( -- )
-vector at ( row col -- )
-vector colours ( p ink -- )
-vector show ( n -- )
-vector emit-char ( char -- )
-vector spaces ( n -- )
-vector wait ( n -- )
-vector border ( colour -- )
-vector rnd* ( n -- r )
-vector mined ( row col -- 0|1 )
-vector answer ( prompt -- char )
-vector plain ( -- )
-vector unseen ( -- )
-vector on-trail ( -- )
-vector type-n ( addr n -- )
-vector fences ( n -- )
-vector record ( -- )
-vector steer ( -- )
-vector stripe ( colour -- )
-vector play-level ( -- )
+\ The big words say NOINLINE: each is compiled once and called.
 
 \ ---------------------------------------------------------------------------
 \ The state of the game                                                 2-36
 \ ---------------------------------------------------------------------------
 
-variable level          variable score          variable hi-score
-variable bonus          variable mines          variable limit
-variable paper          variable border-colour  variable pa
-variable x              variable y
-variable oldx           variable oldy
-variable ti             variable o
-variable cc             variable dd             variable ee
-variable rr             variable oo             variable pp
-variable ss             variable rn
-variable xx             variable yy
-variable man            variable outcome
+0 value level          0 value score          0 value hi-score
+0 value bonus          0 value mines          0 value limit
+0 value paper          0 value border-colour  0 value pa
+0 value x              0 value y
+0 value oldx           0 value oldy
+0 value ti             0 value o
+0 value cc             0 value dd             0 value ee
+0 value rr             0 value oo             0 value pp
+0 value ss             0 value rn
+0 value xx             0 value yy
+0 value man            0 value outcome
 
 1 constant dead         2 constant cleared      3 constant won
 
-create hi-name  'I' c, 'A' c, 'N' c,
+bytes: hi-name  'I' 'A' 'N' ;
 
 \ For whoever watches the game from outside: what it waits for, and how
 \ many keys it has taken at its prompts.
-variable stage          variable answers
+0 value stage          0 value answers
 1 constant at-title     2 constant at-play      3 constant at-over
 4 constant at-select    5 constant at-initials
 
-: +! ( n addr -- )              dup @ rot + swap ! ;
 
 \ ---------------------------------------------------------------------------
 \ The screen
@@ -111,57 +47,57 @@ $4000 constant screen
 $5800 constant attributes
 $3C00 constant font
 
-variable attr           variable at-row         variable at-col
-variable speaker        variable border-now     variable scratch
-variable key-got        variable chosen         variable reach
+0 value attr           0 value at-row         0 value at-col
+0 value speaker        0 value border-now     variable scratch
+0 value key-got        0 value chosen         0 value reach
 
-: do-at ( row col -- )           at-col !  at-row ! ;
+: at ( row col -- )              to at-col  to at-row ; noinline
 : pixels ( row col -- addr )    row 24 and 256 *  row 7 and 32 * +  col +  screen + ;
 : colour-of ( row col -- addr ) row 32 * col + attributes + ;
-: advance ( -- )                at-col @ 1+  dup 32 = if  drop 0  1 at-row +!  then  at-col ! ;
+: advance ( -- )                at-col 1+  dup 32 = if  drop 0  1 +to at-row  then  to at-col ;
 
-: do-put ( shape -- )
-    attr @  at-row @ at-col @ colour-of  c!
-    at-row @ at-col @ pixels  swap 8 walk  c@ over c!  256 +  next  drop
-    advance ;
-: do-xor-put ( shape -- )
-    attr @  at-row @ at-col @ colour-of  c!
-    at-row @ at-col @ pixels  swap 8 walk  c@ over c@ xor over c!  256 +  next  drop
-    advance ;
+: put ( shape -- )
+    attr  at-row at-col colour-of  c!
+    at-row at-col pixels  swap 8 walk  c@ over c!  256 +  next  drop
+    advance ; noinline
+: xor-put ( shape -- )
+    attr  at-row at-col colour-of  c!
+    at-row at-col pixels  swap 8 walk  c@ over c@ xor over c!  256 +  next  drop
+    advance ; noinline
 
 : letter ( char -- shape )      8 * font + ;
-: do-emit-char ( char -- )       letter put ;
-: do-type ( addr -- )           begin  dup c@  while  dup c@ emit-char  1+  repeat  drop ;
-: do-type-n ( addr n -- )        walk  c@ emit-char  next ;
-: do-spaces ( n -- )             times  32 emit-char  next ;
+: emit-char ( char -- )          letter put ; noinline
+: type ( addr -- )              begin  dup c@  while  dup c@ emit-char  1+  repeat  drop ; noinline
+: type-n ( addr n -- )           walk  c@ emit-char  next ; noinline
+: spaces ( n -- )                times  32 emit-char  next ; noinline
 
 create digits 6 allot
-: do-number ( n -- )
+: number ( n -- )
     digits 5 + swap
     begin  10 u/mod  swap '0' +  rot 1-  tuck c!  swap  dup 0=  until
-    drop type ;
+    drop type ; noinline
 
 \ INK 9 is the ink that shows on the paper: white on the dark four, black
 \ on the light four.
 
 : contrast ( p -- ink )         4 < if  7  else  0  then ;
-: do-colours ( p ink -- )        dup 9 = if  drop dup contrast  then  swap 8 * +  attr ! ;
-: do-plain ( -- )                paper @ 9 colours ;
-: do-unseen ( -- )               paper @ dup colours ;
-: do-on-trail ( -- )             pa @ 9 colours ;
-: bright ( -- )                 attr @ $40 or attr ! ;
-: flashing ( -- )               attr @ $80 or attr ! ;
-: inverse ( -- )                attr @  dup $C0 and  over 7 and 8 * or  swap 8 u/ 7 and or  attr ! ;
+: colours ( p ink -- )           dup 9 = if  drop dup contrast  then  swap 8 * +  to attr ; noinline
+: plain ( -- )                   paper 9 colours ; noinline
+: unseen ( -- )                  paper dup colours ; noinline
+: on-trail ( -- )                pa 9 colours ; noinline
+: bright ( -- )                 attr $40 or to attr ;
+: flashing ( -- )               attr $80 or to attr ;
+: inverse ( -- )                attr  dup $C0 and  over 7 and 8 * or  swap 8 u/ 7 and or  to attr ;
 
-: do-border ( colour -- )        dup border-now !  speaker @ or  $FE p! ;
-: do-recolour ( row col n -- )  row col colour-of  n walk  attr @ swap c!  next ;
-: do-cls ( -- )
+: border ( colour -- )           dup to border-now  speaker or  $FE p! ; noinline
+: recolour ( row col n -- )     row col colour-of  n walk  attr swap c!  next ; noinline
+: cls ( -- )
     screen 6144 walk  0 swap c!  next
     0 0 704 recolour
-    attr @  border-colour @ 9 colours  22 0 64 recolour  attr ! ;
+    attr  border-colour 9 colours  22 0 64 recolour  to attr ; noinline
 
-: do-space? ( row col -- flag ) pixels  0  8 times  over c@ or  swap 256 + swap  next  nip 0= ;
-: do-mined ( row col -- 0|1 )    space? 1+ ;
+: space? ( row col -- flag )    pixels  0  8 times  over c@ or  swap 256 + swap  next  nip 0= ; noinline
+: mined ( row col -- 0|1 )       space? 1+ ; noinline
 
 \ This program's own pictures, eight rows each, and the Spectrum's block
 \ graphics for the walls of the last level.
@@ -174,78 +110,34 @@ create digits 6 allot
 14 constant g-low-right     15 constant g-low-left      16 constant g-high
 17 constant g-high-right    18 constant g-high-left
 
-create glyphs
-  $00 c, $00 c, $00 c, $18 c, $3C c, $7E c, $FF c, $00 c,
-  $18 c, $3C c, $18 c, $7E c, $18 c, $18 c, $24 c, $66 c,
-  $99 c, $BD c, $5A c, $3C c, $18 c, $18 c, $24 c, $66 c,
-  $91 c, $52 c, $34 c, $C3 c, $C3 c, $2C c, $4A c, $89 c,
-  $18 c, $18 c, $3C c, $5A c, $18 c, $3C c, $7E c, $00 c,
-  $18 c, $5A c, $3C c, $18 c, $18 c, $3C c, $7E c, $00 c,
-  $FF c, $88 c, $88 c, $FF c, $22 c, $22 c, $FF c, $00 c,
-  $5A c, $5A c, $3C c, $18 c, $3C c, $7E c, $24 c, $66 c,
-  $42 c, $24 c, $7E c, $DB c, $FF c, $7E c, $A5 c, $81 c,
-  $00 c, $E0 c, $F8 c, $FF c, $FF c, $F8 c, $66 c, $66 c,
-  $00 c, $60 c, $90 c, $96 c, $69 c, $09 c, $06 c, $00 c,
-  $0F c, $0F c, $0F c, $0F c, $0F c, $0F c, $0F c, $0F c,
-  $F0 c, $F0 c, $F0 c, $F0 c, $F0 c, $F0 c, $F0 c, $F0 c,
-  $00 c, $00 c, $00 c, $00 c, $FF c, $FF c, $FF c, $FF c,
-  $0F c, $0F c, $0F c, $0F c, $FF c, $FF c, $FF c, $FF c,
-  $F0 c, $F0 c, $F0 c, $F0 c, $FF c, $FF c, $FF c, $FF c,
-  $FF c, $FF c, $FF c, $FF c, $00 c, $00 c, $00 c, $00 c,
-  $FF c, $FF c, $FF c, $FF c, $0F c, $0F c, $0F c, $0F c,
-  $FF c, $FF c, $FF c, $FF c, $F0 c, $F0 c, $F0 c, $F0 c,
+bytes: glyphs
+  $00 $00 $00 $18 $3C $7E $FF $00
+  $18 $3C $18 $7E $18 $18 $24 $66
+  $99 $BD $5A $3C $18 $18 $24 $66
+  $91 $52 $34 $C3 $C3 $2C $4A $89
+  $18 $18 $3C $5A $18 $3C $7E $00
+  $18 $5A $3C $18 $18 $3C $7E $00
+  $FF $88 $88 $FF $22 $22 $FF $00
+  $5A $5A $3C $18 $3C $7E $24 $66
+  $42 $24 $7E $DB $FF $7E $A5 $81
+  $00 $E0 $F8 $FF $FF $F8 $66 $66
+  $00 $60 $90 $96 $69 $09 $06 $00
+  $0F $0F $0F $0F $0F $0F $0F $0F
+  $F0 $F0 $F0 $F0 $F0 $F0 $F0 $F0
+  $00 $00 $00 $00 $FF $FF $FF $FF
+  $0F $0F $0F $0F $FF $FF $FF $FF
+  $F0 $F0 $F0 $F0 $FF $FF $FF $FF
+  $FF $FF $FF $FF $00 $00 $00 $00
+  $FF $FF $FF $FF $0F $0F $0F $0F
+  $FF $FF $FF $FF $F0 $F0 $F0 $F0 ;
 
-: do-show ( n -- )               8 * glyphs + put ;
-: do-fences ( n -- )             times  g-fence show  next ;
+: show ( n -- )                  8 * glyphs + put ; noinline
+: fences ( n -- )                times  g-fence show  next ; noinline
 
 create s-near       z" MINES NEAR "
-create s-no         z" NO."
 create s-score      z"  SCORE "
-create s-points     z" SCORE "
-create s-hiding     z" HIDING MINES"
-create s-level      z" LEVEL "
 create s-safe       z"                                   < SAFE AREA >                                  "
-create s-more       z" MORE MINES"
-create s-damsels    z"  A DAMSEL SAVED IS WORTH 120 !  "
-create s-shut       z"  STAND AMONG 3 MINES TO OPEN IT "
-create s-closed     z" GAP CLOSED"
-create s-open       z" GAP OPEN"
-create s-go         z" GO!"
-create s-dead-0     z"  THAT WAS A MINE "
-create s-dead-1     z"  ONE STEP TOO FAR"
-create s-dead-2     z"  BLOWN SKY HIGH  "
-create s-again      z"  TRY AGAIN ?  LEVEL "
-create s-any        z"  PRESS ANY KEY - I FOR INFO   "
-create s-over       z"   GAME  OVER  "
-create s-highest    z"   HIGHEST SCORE IS "
-create s-by         z"  BY "
-create s-replay     z" ACTION REPLAY"
-create s-speed      z" HOLD S FOR SPEED OR E TO END    "
-create s-out-1      z"   LEVEL "
-create s-out-2      z"    SPEED SCORE = "
-create s-bonus      z" INITIAL BONUS = "
 create s-new-high   z" A NEW HIGH SCORE !"
-create s-initials   z"  ENTER YOUR INITIALS NOW "
-create s-well       z"          WELL DONE "
-create s-which      z"     WHICH LEVEL TO START AT ?   "
-create s-to         z"  TO "
-create s-blown      z" THE WIND HAS TAKEN YOUR MAP !   "
-create s-extra      z"   2000 POINTS FOR THE RESCUE !  "
-create s-done       z" WELL DONE !"
-create s-free       z" THE WORM IS FREE AT LAST"
-create s-your       z" YOUR SCORE = "
-create s-name       z" MINED OUT"
-create s-info       z" PRESS I FOR INSTRUCTIONS"
-create s-begin      z" ANY OTHER KEY TO BEGIN"
-create s-key        z" PRESS A KEY"
-create s-how-1      z" CROSS THE FIELD TO THE GAP AT"
-create s-how-2      z" THE TOP WITHOUT TOUCHING A MINE"
-create s-how-3      z" 6 LEFT  7 RIGHT  8 UP  9 DOWN"
-create s-how-4      z" THE COUNT AT THE TOP LEFT IS OF"
-create s-how-5      z" MINES ABOVE, BELOW AND BESIDE"
-create s-how-6      z" YOU. THE FENCE COUNTS AS A MINE"
-create s-how-7      z" AND SO DOES A DAMSEL"
-create s-how-8      z" YOU HAVE ONE LIFE"
 
 \ ---------------------------------------------------------------------------
 \ Random numbers, sound, time and keys
@@ -255,14 +147,14 @@ create s-how-8      z" YOU HAVE ONE LIFE"
 \ at 0, so the mines fall where the game's own fall. 65536 is -1 mod 65537,
 \ which is why the high cell of the product is taken from the low one.
 
-variable seed
+0 value seed
 
-: do-rnd ( -- seed )
-    seed @ -1 = if  $FFB5 seed !  $FFB5 exit  then
-    seed @ 1+ 75 um*
+: rnd ( -- seed )
+    seed -1 = if  $FFB5 to seed  $FFB5 exit  then
+    seed 1+ 75 um*
     2dup u< if  - 1+  else  -  then
-    1-  dup seed ! ;
-: do-rnd* ( n -- r )             rnd um* nip ;
+    1-  dup to seed ; noinline
+: rnd* ( n -- r )                rnd um* nip ; noinline
 : over-98? ( -- flag )          rnd 64226 u< 0= ;
 : over-80? ( -- flag )          rnd 52429 u< 0= ;
 : over-70? ( -- flag )          rnd 45876 u< 0= ;
@@ -271,46 +163,46 @@ variable seed
 \ middle C, -35 to 69. A half wave takes 310 T-states and 41 for each count
 \ of its delay; the second table is the half waves in 409.6 ms.
 
-create tone-delays
-  1224 , 1155 , 1090 , 1028 , 970 , 915 , 864 , 815 , 768 , 725 , 684 , 645 ,
-  608 , 574 , 541 , 510 , 481 , 454 , 428 , 404 , 380 , 359 , 338 , 319 ,
-  300 , 283 , 267 , 251 , 237 , 223 , 210 , 198 , 186 , 176 , 165 , 156 ,
-  146 , 138 , 130 , 122 , 115 , 108 , 101 , 95 , 89 , 84 , 79 , 74 ,
-  69 , 65 , 61 , 57 , 54 , 50 , 47 , 44 , 41 , 38 , 36 , 33 ,
-  31 , 29 , 27 , 25 , 23 , 21 , 20 , 18 , 17 , 15 , 14 , 13 ,
-  12 , 11 , 10 , 9 , 8 , 7 , 6 , 5 , 5 , 4 , 3 , 3 ,
-  2 , 2 , 1 , 1 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 ,
-  0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 ,
+cells: tone-delays
+  1224 1155 1090 1028 970 915 864 815 768 725 684 645
+  608 574 541 510 481 454 428 404 380 359 338 319
+  300 283 267 251 237 223 210 198 186 176 165 156
+  146 138 130 122 115 108 101 95 89 84 79 74
+  69 65 61 57 54 50 47 44 41 38 36 33
+  31 29 27 25 23 21 20 18 17 15 14 13
+  12 11 10 9 8 7 6 5 5 4 3 3
+  2 2 1 1 0 0 0 0 0 0 0 0
+  0 0 0 0 0 0 0 0 0 ;
 
-create tone-counts
-  28 , 30 , 32 , 34 , 36 , 38 , 40 , 43 , 45 , 48 , 51 , 54 ,
-  57 , 60 , 64 , 68 , 72 , 76 , 80 , 85 , 90 , 95 , 101 , 107 ,
-  114 , 120 , 127 , 135 , 143 , 152 , 161 , 170 , 181 , 190 , 203 , 214 ,
-  228 , 240 , 254 , 270 , 285 , 303 , 322 , 341 , 362 , 382 , 404 , 429 ,
-  457 , 482 , 510 , 542 , 568 , 607 , 641 , 678 , 720 , 767 , 803 , 862 ,
-  907 , 956 , 1012 , 1074 , 1144 , 1224 , 1269 , 1368 , 1424 , 1550 , 1622 , 1701 ,
-  1788 , 1884 , 1991 , 2111 , 2247 , 2401 , 2578 , 2784 , 2784 , 3024 , 3311 , 3311 ,
-  3657 , 3657 , 4084 , 4084 , 4625 , 4625 , 4625 , 4625 , 4625 , 4625 , 4625 , 4625 ,
-  4625 , 4625 , 4625 , 4625 , 4625 , 4625 , 4625 , 4625 , 4625 ,
+cells: tone-counts
+  28 30 32 34 36 38 40 43 45 48 51 54
+  57 60 64 68 72 76 80 85 90 95 101 107
+  114 120 127 135 143 152 161 170 181 190 203 214
+  228 240 254 270 285 303 322 341 362 382 404 429
+  457 482 510 542 568 607 641 678 720 767 803 862
+  907 956 1012 1074 1144 1224 1269 1368 1424 1550 1622 1701
+  1788 1884 1991 2111 2247 2401 2578 2784 2784 3024 3311 3311
+  3657 3657 4084 4084 4625 4625 4625 4625 4625 4625 4625 4625
+  4625 4625 4625 4625 4625 4625 4625 4625 4625 ;
 
-: flip ( -- )                   speaker @ 16 xor  dup speaker !  border-now @ or  $FE p! ;
-: do-tone ( count delay -- )    count times  flip  delay times  i scratch c!  next  next ;
-: do-beep ( duration pitch -- )
+: flip ( -- )                   speaker 16 xor  dup to speaker  border-now or  $FE p! ;
+: tone ( count delay -- )       count times  flip  delay times  i scratch c!  next  next ; noinline
+: beep ( duration pitch -- )
     unhurried @ 0= if  2drop exit  then
     35 + 2*
     dup tone-counts + @  rot um*  16 * swap 4096 u/ +
     dup 0= if  1+  then
-    swap tone-delays + @  tone ;
+    swap tone-delays + @  tone ; noinline
 
-: do-wait ( n -- )               unhurried @ if  times  sync  next  else  drop  then ;
-: do-stripe ( colour -- )        border  130 lines pause ;
+: wait ( n -- )                  unhurried @ if  times  sync  next  else  drop  then ; noinline
+: stripe ( colour -- )           border  130 lines pause ; noinline
 
-create key-chars
-  0 c, 'Z' c, 'X' c, 'C' c, 'V' c,      'A' c, 'S' c, 'D' c, 'F' c, 'G' c,
-  'Q' c, 'W' c, 'E' c, 'R' c, 'T' c,    '1' c, '2' c, '3' c, '4' c, '5' c,
-  '0' c, '9' c, '8' c, '7' c, '6' c,    'P' c, 'O' c, 'I' c, 'U' c, 'Y' c,
-  0 c, 'L' c, 'K' c, 'J' c, 'H' c,      0 c, 0 c, 'M' c, 'N' c, 'B' c,
-create key-rows  $FEFE , $FDFE , $FBFE , $F7FE , $EFFE , $DFFE , $BFFE , $7FFE ,
+bytes: key-chars
+  0 'Z' 'X' 'C' 'V'      'A' 'S' 'D' 'F' 'G'
+  'Q' 'W' 'E' 'R' 'T'    '1' '2' '3' '4' '5'
+  '0' '9' '8' '7' '6'    'P' 'O' 'I' 'U' 'Y'
+  0 'L' 'K' 'J' 'H'      0 0 'M' 'N' 'B' ;
+cells: key-rows  $FEFE $FDFE $FBFE $F7FE $EFFE $DFFE $BFFE $7FFE ;
 
 : row-down ( row -- keys )      p@ $FF xor $1F and ;
 : bit ( n -- mask )             1 swap times  2*  next ;
@@ -318,9 +210,9 @@ create key-rows  $FEFE , $FDFE , $FBFE , $F7FE , $EFFE , $DFFE , $BFFE , $7FFE ,
     dup 2* key-rows + @ row-down  0
     5 times  over i bit and if  drop  over 5 * i + key-chars + c@  then  next
     nip nip ;
-: do-inkey ( -- char )          0  8 times  i row-char  dup if  nip  else  drop  then  next ;
-: do-answer ( prompt -- char )   stage !  begin  sync  inkey  dup key-got !  until
-                                0 stage !  1 answers +!  key-got @ ;
+: inkey ( -- char )             0  8 times  i row-char  dup if  nip  else  drop  then  next ; noinline
+: answer ( prompt -- char )      to stage  begin  sync  inkey  dup to key-got  until
+                                0 to stage  1 +to answers  key-got ; noinline
 : s-down? ( -- flag )           $FDFE row-down 2 and ;
 : e-down? ( -- flag )           $FBFE row-down 4 and ;
 
@@ -330,12 +222,12 @@ create key-rows  $FEFE , $FDFE , $FBFE , $F7FE , $EFFE , $DFFE , $BFFE , $7FFE ,
 
 2000 constant trail-room
 create trail 4000 allot
-variable trail-length
+0 value trail-length
 
-: do-record ( -- )               trail-length @ trail-room < if
-                                  trail-length @ 2* trail +  x @ over c!  y @ swap 1+ c!
-                                  1 trail-length +!
-                                then ;
+: record ( -- )                  trail-length trail-room < if
+                                  trail-length 2* trail +  x over c!  y swap 1+ c!
+                                  1 +to trail-length
+                                then ; noinline
 : trail-row ( n -- row )        2* trail + c@ ;
 : trail-col ( n -- col )        2* trail + 1+ c@ ;
 
@@ -343,132 +235,132 @@ variable trail-length
 \ A new field                                                          10-495
 \ ---------------------------------------------------------------------------
 
-: do-status ( -- )                                                   \ 302
+: status ( -- )                                                      \ 302
     0 0 at  0 7 colours  s-near type  '0' emit-char
-    0 17 at  s-no type  level @ number  s-score type  score @ number ;
+    0 17 at  z" NO." type  level number  s-score type  score number ; noinline
 
-: do-fresh-level ( -- )                                              \ 10-36
-    border-colour @ border  plain cls  9 wait
-    21 x !  15 y !  0 trail-length !  record
-    21 xx !  15 yy !  0 ti !  21 oldx !  15 oldy !
-    g-man man !
-    0 cc !  0 dd !  0 ee !  1 rr !  21 oo !  15 pp !  7 pa !  0 ss !  0 outcome ! ;
+: fresh-level ( -- )                                                 \ 10-36
+    border-colour border  plain cls  9 wait
+    21 to x  15 to y  0 to trail-length  record
+    21 to xx  15 to yy  0 to ti  21 to oldx  15 to oldy
+    g-man to man
+    0 to cc  0 to dd  0 to ee  1 to rr  21 to oo  15 to pp  7 to pa  0 to ss  0 to outcome ; noinline
 
-: do-draw-field ( -- )                                               \ 300-349
+: draw-field ( -- )                                                  \ 300-349
     0 28 at  0 7 colours  4 spaces
     status
     plain
     1 0 at  15 fences  2 spaces  15 fences
-    18 times  19 i - 0 at  g-fence show  30 spaces  g-fence show  next
+    2 18 for row  row 0 at  g-fence show  30 spaces  g-fence show  next
     20 0 at  14 fences  3 spaces  15 fences
-    x @ y @ at  man @ show
-    36 wait ;
+    x y at  man show
+    36 wait ; noinline
 
-: do-safe-scroll ( w -- )                                            \ 430-432
+: safe-scroll ( w -- )                                               \ 430-432
     plain
     19 1 at  w 1- s-safe +  30 type-n
-    2 1 at  50 w - s-safe +  30 type-n ;
+    2 1 at  50 w - s-safe +  30 type-n ; noinline
 
 \ A mine is drawn in the paper's own colour. Two can fall on one cell.
 
-: do-hide-mines ( -- )                                               \ 400-442
-    21 19 at  2 7 colours flashing  s-hiding type
-    level @ 9 = if  42 score @ 1000 u/ -  mines +!  then
-    21 3 at  2 7 colours flashing inverse  s-level type  level @ number
-    mines @ times
+: hide-mines ( -- )                                                  \ 400-442
+    21 19 at  2 7 colours flashing  z" HIDING MINES" type
+    level 9 = if  42 score 1000 u/ -  +to mines  then
+    21 3 at  2 7 colours flashing inverse  z" LEVEL " type  level number
+    mines times
       16 rnd* 3 +  30 rnd* 1+  at  unseen  g-mine show
       15 35 beep
-      level @ 1 = if  mines @ i - safe-scroll  6 wait  i 1 and wait  else  4 wait  then
+      level 1 = if  mines i - safe-scroll  6 wait  i 1 and wait  else  4 wait  then
     next
     unseen
     10 1 at  g-mine show
     11 15 at  g-mine show  g-mine show
     10 30 at  g-mine show
-    21 0 at  plain  31 spaces ;
+    21 0 at  plain  31 spaces ; noinline
 
-: do-damsels ( -- )                                                  \ 448-475
-    21 0 at  plain bright inverse  s-damsels type
-    12 rnd* 4 + cc !  6 rnd* 6 + dd !  6 rnd* 19 + ee !
+: damsels ( -- )                                                     \ 448-475
+    21 0 at  plain bright inverse  z"  A DAMSEL SAVED IS WORTH 120 !  " type
+    12 rnd* 4 + to cc  6 rnd* 6 + to dd  6 rnd* 19 + to ee
     plain
     7 times
-      cc @ dd @ at  g-damsel-a show  cc @ ee @ at  g-damsel-a show
+      cc dd at  g-damsel-a show  cc ee at  g-damsel-a show
       9 wait  20 58 beep
-      cc @ dd @ at  g-damsel-b show  cc @ ee @ at  g-damsel-b show
+      cc dd at  g-damsel-b show  cc ee at  g-damsel-b show
       10 wait  20 58 beep
-    next ;
+    next ; noinline
 
-: do-close-gap ( -- )                                                \ 482-488
-    21 0 at  0 7 colours bright flashing  s-shut type
+: close-gap ( -- )                                                   \ 482-488
+    21 0 at  0 7 colours bright flashing  z"  STAND AMONG 3 MINES TO OPEN IT " type
     1 15 at  plain  2 fences
-    8 11 at  7 1 colours bright  s-closed type
+    8 11 at  7 1 colours bright  z" GAP CLOSED" type
     21 times  1250  i 5 * 2 u/ 10 +  beep  6 wait  next
     21 0 at  plain  32 spaces
-    8 11 at  10 spaces ;
+    8 11 at  10 spaces ; noinline
 
 \ The worm's cross of walls on the last level: a way in along its row and
 \ down or up its column, and a mine in the way up.
 
-: upright ( row -- )            dup ss @ 4 + at  g-right show  ss @ 6 + at  g-left show ;
-: do-walls ( -- )                                                    \ 9305-9324
+: upright ( row -- )            dup ss 4 + at  g-right show  ss 6 + at  g-left show ;
+: walls ( -- )                                                       \ 9305-9324
     4 upright  5 upright  6 upright
-    7 ss @ 1+ at   g-low show  g-low show  g-low show  g-low-right show
-    7 ss @ 6 + at  g-low-left show  g-low show  g-low show  g-low show
-    9 ss @ 1+ at   g-high show  g-high show  g-high show  g-high-right show
-    9 ss @ 6 + at  g-high-left show  g-high show  g-high show  g-high show
-    10 upright  11 upright  12 upright ;
+    7 ss 1+ at   g-low show  g-low show  g-low show  g-low-right show
+    7 ss 6 + at  g-low-left show  g-low show  g-low show  g-low show
+    9 ss 1+ at   g-high show  g-high show  g-high show  g-high-right show
+    9 ss 6 + at  g-high-left show  g-high show  g-high show  g-high show
+    10 upright  11 upright  12 upright ; noinline
 
-: do-last-field ( -- )                                               \ 9900-9490
-    11 rnd* 6 + ss !
+: last-field ( -- )                                                  \ 9900-9490
+    11 rnd* 6 + to ss
     3000 -12 beep
     0 15 at  plain  g-bug show  g-bug show
     1 15 at  2 fences
     3000 -12 beep
     14 times  i 2 u/ border  30 i beep  20 30 i + beep  2 wait  next
     2 border
-    10 times  12 i - ss @ 1+ at  unseen flashing  9 spaces  next
-    paper @ 2 colours  walls  30 wait
-    paper @ 1 colours  walls  30 wait
-    paper @ 0 colours  walls  30 wait
-    paper @ 0 colours flashing  walls  30 wait
-    11 ss @ 5 + at  unseen flashing  g-mine show
-    8 ss @ 5 + at  paper @ 0 colours  g-worm show ;
+    3 10 for row  row ss 1+ at  unseen flashing  9 spaces  next
+    paper 2 colours  walls  30 wait
+    paper 1 colours  walls  30 wait
+    paper 0 colours  walls  30 wait
+    paper 0 colours flashing  walls  30 wait
+    11 ss 5 + at  unseen flashing  g-mine show
+    8 ss 5 + at  paper 0 colours  g-worm show ; noinline
 
 : extras ( -- )                                                      \ 445-480
-    level @ 1 = if  exit  then
-    level @ 9 = if  last-field exit  then
+    level 1 = if  exit  then
+    level 9 = if  last-field exit  then
     damsels
-    level @ 8 = if  close-gap  then ;
+    level 8 = if  close-gap  then ;
 
-: do-set-off ( -- )                                                  \ 490-493
+: set-off ( -- )                                                     \ 490-493
     875 10 beep
     21 0 at  plain  15 spaces  g-man show  16 spaces
     21 31 at  unseen  g-bug show
-    21 10 at  plain inverse  s-go type
-    20 times  20  40 i - beep  2 wait  next
+    21 10 at  plain inverse  z" GO!" type
+    21 20 for pitch  20 pitch beep  2 wait  next
     21 10 at  plain  3 spaces
-    500 37 beep ;
+    500 37 beep ; noinline
 
 \ ---------------------------------------------------------------------------
 \ After a step                                                        535-900
 \ ---------------------------------------------------------------------------
 
-: do-count-mines ( -- )                                              \ 570-574
-    x @ 1- abs  y @  mined
-    x @ 1+  y @  mined +
-    x @  y @ 1- abs  mined +
-    x @  y @ 1+  mined +
-    o ! ;
+: count-mines ( -- )                                                 \ 570-574
+    x 1- abs  y  mined
+    x 1+  y  mined +
+    x  y 1- abs  mined +
+    x  y 1+  mined +
+    to o ; noinline
 
-: do-readout ( -- )                                                  \ 580-599
-    o @ if  400  o @ 10 *  beep  then
-    0 0 at  4 o @ - 9 colours  s-near type  o @ number ;
+: readout ( -- )                                                     \ 580-599
+    o if  400  o 10 *  beep  then
+    0 0 at  4 o - 9 colours  s-near type  o number ; noinline
 
-: do-open-gap ( -- )                                                 \ 604
-    8 12 at  plain flashing  s-open type
-    40 times  10  40 i - 4 u/ 30 +  beep  0 border  7 border  2 wait  i 1 and wait  next
+: open-gap ( -- )                                                    \ 604
+    8 12 at  plain flashing  z" GAP OPEN" type
+    1 40 for n  10  n 4 u/ 30 +  beep  0 border  7 border  2 wait  n 1 and wait  next
     1 15 at  plain  2 spaces
     8 12 at  8 spaces
-    2 border ;
+    2 border ; noinline
 
 \ The spreader crosses one row. It clears the cell it is on, hidden mine
 \ or not, and lays a mine that shows behind it, a row up or down or on its
@@ -476,42 +368,42 @@ variable trail-length
 
 56 constant trail-attr
 
-: do-spread-column ( a -- )                                          \ 105-140
-    21 19 at  plain  s-more type
-    rn @ a colour-of c@ trail-attr = 0= if  rn @ a at  g-spreader show  then
-    rn @ 1-  3 rnd* +
+: spread-column ( a -- )                                             \ 105-140
+    21 19 at  plain  z" MORE MINES" type
+    rn a colour-of c@ trail-attr = 0= if  rn a at  g-spreader show  then
+    rn 1-  3 rnd* +
     dup a 1- colour-of c@ trail-attr = 0= if  dup a 1- at  g-mine show  then  drop
     20 55 beep
     21 19 at  10 spaces
-    rn @ a colour-of c@ trail-attr = 0= if  rn @ a at  32 emit-char  then
-    8 wait  a 1 and wait ;
+    rn a colour-of c@ trail-attr = 0= if  rn a at  32 emit-char  then
+    8 wait  a 1 and wait ; noinline
 
-: do-spread ( -- )                                                   \ 100-200
-    13 rnd* 4 + rn !
-    28 times  30 i -  dup 10 =  over 20 =  or if  drop  else  spread-column  then  next ;
+: spread ( -- )                                                      \ 100-200
+    13 rnd* 4 + to rn
+    3 28 for col  col 10 =  col 20 =  or 0= if  col spread-column  then  next ; noinline
 
 : spread-due? ( -- flag )                                            \ 800
-    level @ 2 >  level @ 9 <  and  ti @ 50 >  and if  over-98?  else  0  then ;
+    level 2 >  level 9 <  and  ti 50 >  and if  over-98?  else  0  then ;
 
-: step-pause ( -- )             13 wait  level @ 2 >  level @ 9 <  and if  1 wait  then
-                                o @ if  2 wait  then ;
+: step-pause ( -- )             13 wait  level 2 >  level 9 <  and if  1 wait  then
+                                o if  2 wait  then ;
 
-: do-settle ( -- )
-    oldx @ oldy @ at  on-trail  32 emit-char                         \ 535
+: settle ( -- )
+    oldx oldy at  on-trail  32 emit-char                         \ 535
     record                                                           \ 537
-    x @ y @ space? 0= if  hit  then                                  \ 540
-    outcome @ if  exit  then
-    level @ 9 =  pa @ paper @ = 0=  and  x @ 17 <  and if  blow-map  then
-    x @ y @ at  on-trail  man @ show                                 \ 550
+    x y space? 0= if  hit  then                                  \ 540
+    outcome if  exit  then
+    level 9 =  pa paper = 0=  and  x 17 <  and if  blow-map  then
+    x y at  on-trail  man show                                 \ 550
     begin
       count-mines  readout
-      x @ 0= if  leave-level exit  then                              \ 600
-      o @ 3 =  level @ 8 =  and if  open-gap  then
+      x 0= if  leave-level exit  then                              \ 600
+      o 3 =  level 8 =  and if  open-gap  then
       spread-due?
     while
       spread
     repeat
-    step-pause ;
+    step-pause ; noinline
 
 \ ---------------------------------------------------------------------------
 \ Waiting for a step, and the bug                                     505-549
@@ -519,91 +411,91 @@ variable trail-length
 
 \ 6 is left, 7 right, 8 up and 9 down, and only one of them at a time.
 
-: do-steer ( -- )                                                     \ 520-522
+: steer ( -- )                                                        \ 520-522
     $EFFE row-down
-    dup 2 = if  1 x +!  then
-    dup 4 = if  -1 x +!  then
-    x @ 22 = if  21 x !  then
-    dup 8 = if  1 y +!  then
-    16 = if  y @ if  -1 y +!  then  then ;
+    dup 2 = if  1 +to x  then
+    dup 4 = if  -1 +to x  then
+    x 22 = if  21 to x  then
+    dup 8 = if  1 +to y  then
+    16 = if  y if  -1 +to y  then  then ; noinline
 
-: bug-armed? ( -- flag )        level @ 3 > if  ti @  paper @ 260 * 70 +  >  else  0  then ;
-: bug-due? ( -- flag )          bug-armed? if  ti @  paper @ 3 * 1+  umod 0=  else  0  then ;
+: bug-armed? ( -- flag )        level 3 > if  ti  paper 260 * 70 +  >  else  0  then ;
+: bug-due? ( -- flag )          bug-armed? if  ti  paper 3 * 1+  umod 0=  else  0  then ;
 
 \ The bug takes the player's own steps one by one. Whatever it finds on
 \ its next cell that is not clear is the player's undoing.
 
-: do-bug-move ( -- )                                                 \ 543-549
-    oo @ pp @ at  on-trail  32 emit-char
-    level @ 4 >  paper @ pa @ = 0=  and  ti @ 2000 >  and if  blow-map  then
-    2 rr +!  18 60 beep
-    rr @ 1- 2 u/  trail-length @ umod
-    dup trail-row oo !  trail-col pp !
-    oo @ pp @ space? 0= if  hit  then
-    outcome @ if  exit  then
-    oo @ pp @ at  on-trail  g-bug show
-    6 wait ;
+: bug-move ( -- )                                                    \ 543-549
+    oo pp at  on-trail  32 emit-char
+    level 4 >  paper pa = 0=  and  ti 2000 >  and if  blow-map  then
+    2 +to rr  18 60 beep
+    rr 1- 2 u/  trail-length umod
+    dup trail-row to oo  trail-col to pp
+    oo pp space? 0= if  hit  then
+    outcome if  exit  then
+    oo pp at  on-trail  g-bug show
+    6 wait ; noinline
 
 : tick-pause ( -- )             sync  2 wait
-                                level @ 3 > if  ti @ 3 umod 0= if  1 wait  then  then
-                                bug-armed? if  ti @ 1 and 1+ wait  then ;
-: moved? ( -- flag )            x @ oldx @ =  y @ oldy @ =  and 0= ;
+                                level 3 > if  ti 3 umod 0= if  1 wait  then  then
+                                bug-armed? if  ti 1 and 1+ wait  then ;
+: moved? ( -- flag )            x oldx =  y oldy =  and 0= ;
 
-: do-wander ( -- )
-    x @ oldx !  y @ oldy !
+: wander ( -- )
+    x to oldx  y to oldy
     begin
-      at-play stage !
+      at-play to stage
       tick-pause
       steer
-      1 ti +!
-      0 stage !
+      1 +to ti
+      0 to stage
       bug-due? if  bug-move  then
-      outcome @ if  exit  then
+      outcome if  exit  then
       moved?
     until
-    30 -4 beep ;
+    30 -4 beep ; noinline
 
 \ ---------------------------------------------------------------------------
 \ What a step can run into                                    1000, 6000, 8000
 \ ---------------------------------------------------------------------------
 
-: do-hit ( -- )                                                      \ 1000-1001
-    x @ cc @ =  y @ dd @ =  y @ ee @ =  or  and if  rescue exit  then
-    level @ 9 = if  x @ 8 =  y @ ss @ 5 + =  and if  win exit  then  then
-    die ;
+: hit ( -- )                                                         \ 1000-1001
+    x cc =  y dd =  y ee =  or  and if  rescue exit  then
+    level 9 = if  x 8 =  y ss 5 + =  and if  win exit  then  then
+    die ; noinline
 
-: rescue-score ( -- )           0 21 at  0 7 colours  s-score type  score @ number ;
+: rescue-score ( -- )           0 21 at  0 7 colours  s-score type  score number ;
 
-: do-rescue ( -- )                                                   \ 6000-6200
-    x @ y @ at  plain  g-saved show
-    g-saved man !
+: rescue ( -- )                                                      \ 6000-6200
+    x y at  plain  g-saved show
+    g-saved to man
     6 times
       50 i 5 * -
-      x @ y @ at  7 9 colours  g-carry show
-      4 times  20  over 7 i 2* - +  beep  5 score +!  rescue-score  3 wait  next
-      x @ y @ at  7 9 colours  g-damsel-a show
-      4 times  20  over 7 i 2* - +  beep  3 wait  next
+      x y at  7 9 colours  g-carry show
+      1 4 for rise by 2  20  over rise +  beep  5 +to score  rescue-score  3 wait  next
+      x y at  7 9 colours  g-damsel-a show
+      1 4 for rise by 2  20  over rise +  beep  3 wait  next
       drop  4 wait
     next
-    35 ti +! ;
+    35 +to ti ; noinline
 
 \ From here on the trail is the colour of the field, and what could be
 \ seen on the field is not seen any more.
 
-: do-blow-map ( -- )                                                 \ 8000-8020
-    paper @ pa !
-    21 0 at  1 7 colours bright flashing  s-blown type
+: blow-map ( -- )                                                    \ 8000-8020
+    paper to pa
+    21 0 at  1 7 colours bright flashing  z" THE WIND HAS TAKEN YOUR MAP !   " type
     20 14 at  plain  3 spaces
     35 times
       34 i -
       500  over 2 u/ 9 swap -  beep
-      level @ 9 <  over 10 <  or if  unseen  19 over 2 u/ -  1 30 recolour  2 wait  then
+      level 9 <  over 10 <  or if  unseen  19 over 2 u/ -  1 30 recolour  2 wait  then
       drop
-      x @ y @ at  on-trail  man @ show
+      x y at  on-trail  man show
       4 wait
     next
     20 14 at  on-trail  3 spaces
-    21 0 at  plain  32 spaces ;
+    21 0 at  plain  32 spaces ; noinline
 
 \ ---------------------------------------------------------------------------
 \ The walk shown again                                               2000-2080
@@ -611,79 +503,79 @@ variable trail-length
 
 : replay-step ( n -- )
     5 times  s-down? 0= if  1 wait  then  next
-    xx @ yy @ at  7 9 colours  32 emit-char
-    level @ 1 >  n 10 =  and if  21 0 at  0 7 colours  s-speed type  then
-    n trail-row xx !  n trail-col yy !
-    xx @ yy @ at  7 9 colours  man @ show
-    50  n 40 * trail-length @ u/ 5 +  beep
+    xx yy at  7 9 colours  32 emit-char
+    level 1 >  n 10 =  and if  21 0 at  0 7 colours  z" HOLD S FOR SPEED OR E TO END    " type  then
+    n trail-row to xx  n trail-col to yy
+    xx yy at  7 9 colours  man show
+    50  n 40 * trail-length u/ 5 +  beep
     8 wait ;
 
 : walk-again ( -- )
-    trail-length @ times
-      trail-length @ 1- i - replay-step
+    trail-length times
+      trail-length 1- i - replay-step
       e-down? if  exit  then
     next ;
 
-: do-replay ( -- )
+: replay ( -- )
     4 wait
     plain  21 times  i 1+ 0 32 recolour  4 wait  next
-    21 1 at  7 0 colours flashing  s-replay type
+    21 1 at  7 0 colours flashing  z" ACTION REPLAY" type
     21 wait
     walk-again
-    21 0 at  plain  32 spaces ;
+    21 0 at  plain  32 spaces ; noinline
 
 \ ---------------------------------------------------------------------------
 \ Out at the top                                                     3000-3080
 \ ---------------------------------------------------------------------------
 
-create out-papers  1 c, 1 c, 2 c, 3 c, 3 c, 4 c, 5 c, 5 c,
+bytes: out-papers  1 1 2 3 3 4 5 5 ;
 
 : speed-score ( -- n )
-    ti @ 2000 < if  2000 ti @ - 50 u/ 5 *  else  0  then
+    ti 2000 < if  2000 ti - 50 u/ 5 *  else  0  then
     dup 50 < if  drop 50  then
-    level @ * ;
+    level * ;
 
 : stripes ( -- )                unhurried @ if
                                   80 times  1 stripe 2 stripe 3 stripe 4 stripe 5 stripe 6 stripe  next
                                 else  6 border  then ;
 
 : pay-bonus ( -- )                                                   \ 3015
-    bonus @ score +!
-    21 0 at  7 9 colours bright  s-bonus type  bonus @ number
-    0 bonus !
-    32 times  250  31 i - 3 * 5 u/ 6 +  beep  1 wait  next
+    bonus +to score
+    21 0 at  7 9 colours bright  z" INITIAL BONUS = " type  bonus number
+    0 to bonus
+    0 32 for n  250  n 3 * 5 u/ 6 +  beep  1 wait  next
     21 0 at  plain  32 spaces ;
 
-: do-leave-level ( -- )
-    speed-score ss !
-    0 0 at  level @ 1- out-papers + c@  9 colours
-    s-out-1 type  level @ number  s-out-2 type  ss @ number  3 spaces
-    level @ 1 =  ss @ 100 <  and if  0 31 at  1 9 colours  32 emit-char  then
+: leave-level ( -- )
+    speed-score to ss
+    0 0 at  level 1- out-papers + c@  9 colours
+    z"   LEVEL " type  level number  z"    SPEED SCORE = " type  ss number  3 spaces
+    level 1 =  ss 100 <  and if  0 31 at  1 9 colours  32 emit-char  then
     1 0 at  plain  g-fence show
-    36 times  110  50 i - 5 * 14 u/ 50 +  beep  2 border  7 border  0 border  3 wait  next
-    border-colour @ border
-    bonus @ if  pay-bonus  then
+    15 36 for n  110  n 5 * 14 u/ 50 +  beep  2 border  7 border  0 border  3 wait  next
+    border-colour border
+    bonus if  pay-bonus  then
     replay
-    4 times  50  46 i 6 * -  beep  next
+    28 4 for pitch by 6  50 pitch beep  next
     stripes
-    ss @ score +!
+    ss +to score
     0 30 at  0 7 colours  2 spaces
     status
     43 wait
-    cleared outcome ! ;
+    cleared to outcome ; noinline
 
 : next-level ( -- )                                                  \ 3060-3078
-    10 mines +!  -1 paper +!  1 level +!
-    paper @ 0 < if  2 border-colour +!  6 paper !  then
-    paper @ 6 = if  50 mines !  then
-    level @ 7 = if  20 mines !  then ;
+    10 +to mines  -1 +to paper  1 +to level
+    paper 0 < if  2 +to border-colour  6 to paper  then
+    paper 6 = if  50 to mines  then
+    level 7 = if  20 to mines  then ;
 
 \ ---------------------------------------------------------------------------
 \ The end of a game                                       1002-1650, 4500-5200
 \ ---------------------------------------------------------------------------
 
-: epitaph ( -- addr )           over-80? if  over-70? if  s-dead-2  else  s-dead-1  then
-                                else  s-dead-0  then ;
+: epitaph ( -- addr )           over-80? if  over-70? if  z"  BLOWN SKY HIGH  "  else  z"  ONE STEP TOO FAR"  then
+                                else  z"  THAT WAS A MINE "  then ;
 
 : box ( -- )                    14 times
                                   $FF  9 i 9 + pixels 1792 +  c!
@@ -691,140 +583,140 @@ create out-papers  1 c, 1 c, 2 c, 3 c, 3 c, 4 c, 5 c, 5 c,
                                 next ;
 
 : hi-line ( -- )                                                     \ 1200
-    21 29 at  border-colour @ 9 colours  3 spaces
-    21 0 at  s-highest type  hi-score @ number  s-by type  hi-name 3 type-n ;
+    21 29 at  border-colour 9 colours  3 spaces
+    21 0 at  z"   HIGHEST SCORE IS " type  hi-score number  z"  BY " type  hi-name 3 type-n ;
 
-: dancers ( left right -- )     score @ hi-score @ = if
-                                  border-colour @ 9 colours
+: dancers ( left right -- )     score hi-score = if
+                                  border-colour 9 colours
                                   21 0 at  left show  21 31 at  right show
                                 then ;
 
-: do-await-key ( -- )                                                \ 1300-1650
+: await-key ( -- )                                                   \ 1300-1650
     21 wait
-    at-over stage !
+    at-over to stage
     begin
       g-damsel-a g-damsel-b dancers  sync  3 wait
       g-damsel-b g-damsel-a dancers  sync  3 wait
-      inkey  dup key-got !
+      inkey  dup to key-got
     until
-    0 stage !  1 answers +!
-    key-got @ 'I' = if  instructions  then
-    2 1 at  plain  30 spaces ;
+    0 to stage  1 +to answers
+    key-got 'I' = if  instructions  then
+    2 1 at  plain  30 spaces ; noinline
 
 : fanfare ( -- )                12 times  45 -10 beep  i 3 and 1+ border  1 wait  next
                                 1500 12 beep  1500 16 beep  1500 19 beep  1500 24 beep
                                 1500 19 beep  1500 24 beep  1500 28 beep  3000 31 beep ;
 
-: do-new-high ( -- )
+: new-high ( -- )
     unhurried @ if
       50 times  1 stripe  2 stripe  3 stripe  4 stripe  next
       50 times  6 border  2 border  20  45 i 10 u/ -  beep  6 border  4 wait  next
     then
-    4 times  8 times  10 7 at  paper @ i colours  s-new-high type  40  50 i -  beep  3 wait  next  next
+    4 times  8 times  10 7 at  paper i colours  s-new-high type  40  50 i -  beep  3 wait  next  next
     10 7 at  plain  s-new-high type
     6 times
       0 15 at  plain  g-damsel-a show  g-damsel-b show  5 wait  60 13 beep
       0 15 at  g-damsel-b show  g-damsel-a show  5 wait  60 16 beep
     next
-    21 0 at  1 7 colours flashing  s-initials type  1 7 colours  7 spaces
+    21 0 at  1 7 colours flashing  z"  ENTER YOUR INITIALS NOW " type  1 7 colours  7 spaces
     3 times
       at-initials answer  2 i - hi-name +  c!
-      21  30 i 2* -  at  1 7 colours  key-got @ emit-char
+      21  30 i 2* -  at  1 7 colours  key-got emit-char
       1200  35 i 5 * -  beep
       1 wait
     next
-    score @ hi-score !
-    21 0 at  7 0 colours  s-well type  hi-name 3 type-n  10 spaces
+    score to hi-score
+    21 0 at  7 0 colours  z"          WELL DONE " type  hi-name 3 type-n  10 spaces
     fanfare
-    border-colour @ border
-    10 7 at  plain  18 spaces  40 wait ;
+    border-colour border
+    10 7 at  plain  18 spaces  40 wait ; noinline
 
-: do-die ( -- )
+: die ( -- )
     plain
     20 times
-      30  i 1+  beep  x @ y @ at  g-bang show
-      20 10 beep      x @ y @ at  g-mine show
+      30  i 1+  beep  x y at  g-bang show
+      20 10 beep      x y at  g-mine show
       4 wait
     next
     0 0 at  0 7 colours  epitaph type
     16000 -35 beep
     replay
-    x @ y @ at  7 0 colours  60 rnd* 65 + letter xor-put
+    x y at  7 0 colours  60 rnd* 65 + letter xor-put
     10000 -35 beep
-    hi-score @ score @ u< if  new-high  then
+    hi-score score u< if  new-high  then
     0 28 at  0 7 colours  2 spaces
-    0 0 at  s-again type  level @ number  32 emit-char
-    0 22 at  0 7 colours flashing  s-points type  score @ number
-    2 1 at  0 7 colours  s-any type
-    10 9 at  2 7 colours bright  s-over type
+    0 0 at  z"  TRY AGAIN ?  LEVEL " type  level number  32 emit-char
+    0 22 at  0 7 colours flashing  z" SCORE " type  score number
+    2 1 at  0 7 colours  z"  PRESS ANY KEY - I FOR INFO   " type
+    10 9 at  2 7 colours bright  z"   GAME  OVER  " type
     box  90 wait
     hi-line
     await-key
-    dead outcome ! ;
+    dead to outcome ; noinline
 
 \ ---------------------------------------------------------------------------
 \ Where to start                                                  6-9, 5700-5900
 \ ---------------------------------------------------------------------------
 
-create start-papers   6 c, 5 c, 4 c, 3 c, 2 c, 1 c, 0 c, 6 c,
-create start-mines    50 c, 60 c, 70 c, 80 c, 90 c, 100 c, 20 c, 50 c,
-create start-bonuses  0 , 250 , 750 , 1500 , 2200 , 2700 , 3500 , 4200 ,
+bytes: start-papers   6 5 4 3 2 1 0 6 ;
+bytes: start-mines    50 60 70 80 90 100 20 50 ;
+cells: start-bonuses  0 250 750 1500 2200 2700 3500 4200 ;
 
 : start-at ( n -- )
-    dup level !  1-
-    dup start-papers + c@ paper !
-    dup start-mines + c@ mines !
-    dup 2* start-bonuses + @ bonus !
-    7 = if  2  else  0  then  border-colour ! ;
+    dup to level  1-
+    dup start-papers + c@ to paper
+    dup start-mines + c@ to mines
+    dup 2* start-bonuses + @ to bonus
+    7 = if  2  else  0  then  to border-colour ;
 
-: hide-column ( col -- )        22 times  attr @  i col colour-of  c!  next ;
+: hide-column ( col -- )        22 times  attr  i col colour-of  c!  next ;
 
-: do-ask-level ( -- )                                                \ 5703-5751
-    plain  22 times  20  26 i -  beep  21 i - 0 32 recolour  1 wait  next
+: ask-level ( -- )                                                   \ 5703-5751
+    plain  0 22 for row  20  row 5 + beep  row 0 32 recolour  1 wait  next
     4 wait
     32 times
       unseen  31 i - hide-column
       15 64 beep  15 59 beep
-      10 31 i - at  6 rnd* 9 colours  31 i - s-which + c@ emit-char
+      10 31 i - at  6 rnd* 9 colours  31 i - z"     WHICH LEVEL TO START AT ?   " + c@ emit-char
       11 wait
     next
     13 13 at  plain flashing  '1' emit-char
-    13 14 at  plain  s-to type
-    13 18 at  plain flashing  limit @ number
+    13 14 at  plain  z"  TO " type
+    13 18 at  plain flashing  limit number
     1000 30 beep  5 wait
     at-select answer  '0' -
-    dup 1 <  over limit @ >  or if  drop 0  then
-    chosen ! ;
+    dup 1 <  over limit >  or if  drop 0  then
+    to chosen ; noinline
 
-: do-select ( -- )
-    level @ 1- limit !
-    begin  ask-level  chosen @ 0=  while  10000 -15 beep  repeat
-    0 score !
-    chosen @ start-at
-    5 times  60  34 i -  beep  next
-    1 limit ! ;
+: select ( -- )
+    level 1- to limit
+    begin  ask-level  chosen 0=  while  10000 -15 beep  repeat
+    0 to score
+    chosen start-at
+    30 5 for pitch  60 pitch beep  next
+    1 to limit ; noinline
 
-: begin-game ( -- )             level @ 2 > if  select  else  1 start-at  0 score !  then ;
+: begin-game ( -- )             level 2 > if  select  else  1 start-at  0 to score  then ;
 
 \ ---------------------------------------------------------------------------
 \ The rescue                                                         8444-8980
 \ ---------------------------------------------------------------------------
 
-: mark ( char dx dy -- )        y @ +  swap x @ +  swap at  emit-char ;
+: mark ( char dx dy -- )        y +  swap x +  swap at  emit-char ;
 
-: do-burst ( -- )                                                    \ 8450-8685
+: burst ( -- )                                                       \ 8450-8685
     5 times
-      i 1+ reach !
-      '*' reach @ reach @ mark             '*' reach @ negate reach @ mark
-      '*' reach @ reach @ negate mark      '*' reach @ negate dup mark
-      '>' 0 reach @ mark                   '<' 0 reach @ negate mark
-      '#' reach @ 0 mark                   '#' reach @ negate 0 mark
-    next ;
+      i 1+ to reach
+      '*' reach reach mark             '*' reach negate reach mark
+      '*' reach reach negate mark      '*' reach negate dup mark
+      '>' 0 reach mark                   '<' 0 reach negate mark
+      '#' reach 0 mark                   '#' reach negate 0 mark
+    next ; noinline
 
 : worm-at ( col -- )            0 swap at  7 0 colours  g-worm show  32 emit-char ;
 
-: do-win ( -- )
-    paper @ 0 colours  walls  30 wait
+: win ( -- )
+    paper 0 colours  walls  30 wait
     30  15 times
       dup worm-at  1-
       i 100 * 150 +  dup 8 beep  dup 12 beep  16 beep
@@ -835,26 +727,26 @@ create start-bonuses  0 , 250 , 750 , 1500 , 2200 , 2700 , 3500 , 4200 ,
       100 8 beep  7 rnd* border  100 12 beep  50 16 beep  12 wait
     next  drop
     0 0 at  7 9 colours  32 emit-char
-    3 times  paper @ 0 colours  burst  45 wait  paper @ 7 colours  burst  45 wait  next
-    paper @ 0 colours  walls  30 wait
-    0 0 at  0 7 colours  s-extra type
-    2000 score +!
+    3 times  paper 0 colours  burst  45 wait  paper 7 colours  burst  45 wait  next
+    paper 0 colours  walls  30 wait
+    0 0 at  0 7 colours  z"   2000 POINTS FOR THE RESCUE !  " type
+    2000 +to score
     8 times
-      x @ y @ at  7 i - 9 colours  man @ show
+      x y at  7 i - 9 colours  man show
       14 times  20  57 i - beep  i 7 and border  4 wait  next
     next
-    0 border-now !  0 border
+    0 to border-now  0 border
     0 7 colours  cls
-    60 times  80  60 i - 2 u/  beep  next
-    3 11 at  6 2 colours bright flashing  s-done type
-    6 4 at   0 7 colours  s-free type
-    12 4 at  s-your type  score @ number
+    1 60 for n  80  n 2 u/ beep  next
+    3 11 at  6 2 colours bright flashing  z" WELL DONE !" type
+    6 4 at   0 7 colours  z" THE WORM IS FREE AT LAST" type
+    12 4 at  z" YOUR SCORE = " type  score number
     190 wait
-    hi-score @ score @ u< if  new-high  then
+    hi-score score u< if  new-high  then
     hi-line
     await-key
-    1 level !
-    won outcome ! ;
+    1 to level
+    won to outcome ; noinline
 
 \ ---------------------------------------------------------------------------
 \ The title and the instructions, which are this program's own words
@@ -862,68 +754,42 @@ create start-bonuses  0 , 250 , 750 , 1500 , 2200 , 2700 , 3500 , 4200 ,
 
 : page ( p -- )                 dup border  7 colours  cls ;
 
-: do-instructions ( -- )
+: instructions ( -- )
     1 page
-    2 1 at  s-how-1 type   3 1 at  s-how-2 type
-    6 1 at  s-how-3 type
-    9 1 at  s-how-4 type   10 1 at  s-how-5 type
-    11 1 at  s-how-6 type  12 1 at  s-how-7 type
-    15 1 at  s-how-8 type
-    21 21 at  inverse  s-key type
+    2 1 at  z" CROSS THE FIELD TO THE GAP AT" type   3 1 at  z" THE TOP WITHOUT TOUCHING A MINE" type
+    6 1 at  z" 6 LEFT  7 RIGHT  8 UP  9 DOWN" type
+    9 1 at  z" THE COUNT AT THE TOP LEFT IS OF" type   10 1 at  z" MINES ABOVE, BELOW AND BESIDE" type
+    11 1 at  z" YOU. THE FENCE COUNTS AS A MINE" type  12 1 at  z" AND SO DOES A DAMSEL" type
+    15 1 at  z" YOU HAVE ONE LIFE" type
+    21 21 at  inverse  z" PRESS A KEY" type
     10 wait
     begin  sync  inkey 0=  until
-    begin  sync  inkey  until ;
+    begin  sync  inkey  until ; noinline
 
-: do-title ( -- )
+: title ( -- )
     begin
       3 page
-      6 11 at  7 0 colours flashing  s-name type
-      10 4 at  0 7 colours  s-info type
-      11 5 at  s-begin type
+      6 11 at  7 0 colours flashing  z" MINED OUT" type
+      10 4 at  0 7 colours  z" PRESS I FOR INSTRUCTIONS" type
+      11 5 at  z" ANY OTHER KEY TO BEGIN" type
       at-title answer  'I' =
     while
       instructions
-    repeat ;
+    repeat ; noinline
 
 \ ---------------------------------------------------------------------------
 \ The game
 \ ---------------------------------------------------------------------------
 
-: do-play-level ( -- )
+: play-level ( -- )
     fresh-level  draw-field  hide-mines  extras  set-off
     settle
-    begin  outcome @ 0=  while  wander  outcome @ 0= if  settle  then  repeat ;
-
-: wire ( -- )
-    do-put is put  do-xor-put is xor-put  do-type is type
-    do-number is number  do-cls is cls  do-recolour is recolour
-    do-space? is space?  do-rnd is rnd  do-tone is tone  do-beep is beep
-    do-inkey is inkey  do-status is status  do-fresh-level is fresh-level
-    do-draw-field is draw-field  do-safe-scroll is safe-scroll
-    do-hide-mines is hide-mines  do-damsels is damsels
-    do-close-gap is close-gap  do-walls is walls  do-last-field is last-field
-    do-set-off is set-off  do-count-mines is count-mines
-    do-readout is readout  do-open-gap is open-gap
-    do-spread-column is spread-column  do-spread is spread
-    do-settle is settle  do-wander is wander  do-bug-move is bug-move
-    do-hit is hit  do-rescue is rescue  do-blow-map is blow-map
-    do-replay is replay  do-leave-level is leave-level  do-die is die
-    do-new-high is new-high  do-await-key is await-key
-    do-ask-level is ask-level  do-select is select  do-burst is burst
-    do-win is win  do-instructions is instructions  do-title is title
-    do-at is at  do-colours is colours  do-show is show
-    do-emit-char is emit-char  do-spaces is spaces  do-wait is wait
-    do-border is border  do-rnd* is rnd*  do-mined is mined
-    do-answer is answer  do-plain is plain  do-unseen is unseen
-    do-on-trail is on-trail  do-type-n is type-n  do-fences is fences
-    do-record is record  do-steer is steer  do-stripe is stripe
-    do-play-level is play-level ;
+    begin  outcome 0=  while  wander  outcome 0= if  settle  then  repeat ; noinline
 
 : main ( -- )
-    wire
-    250 hi-score !  1 level !
+    250 to hi-score  1 to level
     title
     begin
       begin-game
-      begin  play-level  outcome @ cleared =  while  next-level  repeat
+      begin  play-level  outcome cleared =  while  next-level  repeat
     again ;

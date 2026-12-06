@@ -40,6 +40,17 @@ class Walk:
 
 
 @dataclass(frozen=True)
+class For:
+    """first count FOR index … NEXT. `step` is what follows BY, a number or
+    the name of a constant; without BY the index goes up by one."""
+
+    index: str
+    step: "Number | WordRef | None"
+    body: tuple["Node", ...]
+    token: Token = _position()
+
+
+@dataclass(frozen=True)
 class If:
     then_body: tuple["Node", ...]
     else_body: tuple["Node", ...]
@@ -65,24 +76,45 @@ class Is:
     token: Token = _position()
 
 
-Node = Number | WordRef | Times | Walk | If | Begin | Is
+@dataclass(frozen=True)
+class Text:
+    """A string written in a word: its characters and the zero byte after them."""
+
+    content: bytes
+    token: Token = _position()
+
+
+@dataclass(frozen=True)
+class To:
+    """TO value, or +TO value when `adding`: stores in the value, or adds to it."""
+
+    value: str
+    adding: bool
+    token: Token = _position()
+
+
+Node = Number | WordRef | Text | Times | Walk | For | If | Begin | Is | To
 
 
 @dataclass(frozen=True)
 class Data:
-    """`bank` is the RAM page the data is placed in, if it names one."""
+    """`bank` is the RAM page the data is placed in, if it names one. The
+    name of a `value` leaves the cell it holds where other data leaves its
+    address."""
 
     name: str
     content: bytes
     token: Token = _position()
     bank: int | None = None
+    value: bool = False
 
 
 @dataclass(frozen=True)
 class Definition:
     """`bank` is the RAM page the word is to be placed in, if it names one;
     `resident` says it must stay in memory that is always there; `window`
-    is the page it wants in the window while it runs there."""
+    is the page it wants in the window while it runs there; `inlining` is
+    "inline" or "noinline" when the word says which it is to be."""
 
     name: str
     signature: Signature | None
@@ -91,6 +123,7 @@ class Definition:
     bank: int | None = None
     resident: bool = False
     window: int | None = None
+    inlining: str | None = None
 
 
 @dataclass(frozen=True)
