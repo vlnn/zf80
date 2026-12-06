@@ -1565,6 +1565,25 @@ checks on every push.**
   pictures are put. A flourish is a formula over a counter, so a table of
   its notes would be longer and say less; its name is what was missing.
 
+**After milestone 7: text.**
+
+- **`lib/text.zf`** is the text output of 4.10: `AT EMIT TYPE CR SPACE
+  SPACES . U. CLS INK PAPER`, public, on a grid of 32 by 24 drawn straight
+  into screen memory, with a colour byte, a font pointer and a screen
+  base that a program can set (`text.attr`, `text.font`, `text.base`).
+  A full row goes on at the next and the last at the top.
+- **`." text"`** in a definition leaves the text's address and calls the
+  word `TYPE`: the library's when `text.zf` is included, the program's own
+  when it defines one. With neither it is an error that names the file to
+  include.
+- **Tested by reading the screen back.** The tests give the library a
+  font in which every row of a character is the character's code, so
+  what was printed where can be read from screen memory.
+- **Not done:** `S"` with a length, `AT` is row then column as on the
+  Spectrum and not Forth's `AT-XY`, numbers are not printed to a width,
+  and no example uses the library yet: the Tetris and Mined Out print
+  with words of their own.
+
 ### What comes next
 
 **Where the par gate stands.** The suite is at 0.918× of x80cc at `-O2`

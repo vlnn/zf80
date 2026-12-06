@@ -1,3 +1,5 @@
+import re
+
 import pytest
 
 from zf80.compiler import compile_source
@@ -68,8 +70,14 @@ def ay_registers_written(source, level=DEFAULT):
     return pairs
 
 
+def made_public(file):
+    """The names a library file lists after PUBLIC:."""
+    lists = re.findall(r"^public:\s+(.*?)\s+;", file.read_text(), re.MULTILINE)
+    return {name for names in lists for name in names.split()}
+
+
 def test_library_has_the_files_the_examples_include():
-    assert {file.name for file in FILES} >= {"screen.zf", "ay.zf", "io.zf", "sound.zf"}, (
+    assert {file.name for file in FILES} >= {"screen.zf", "ay.zf", "io.zf", "sound.zf", "text.zf"}, (
         "the library should ship beside the compiler"
     )
 
@@ -95,8 +103,11 @@ def test_library_file_keeps_its_names_in_a_module_named_after_it(file):
     program = parse(file.read_text(), file)
     names = [named.name for named in (*program.definitions, *program.data, *program.vectors)]
     modules = {shipped.stem for shipped in FILES}
-    assert all(name.partition(".")[0] in modules for name in names), (
-        f"every name {file.name} brings should be in a module of the library, so it takes none from a program"
+    offered = {name for shipped in FILES for name in made_public(shipped)}
+    stray = [name for name in names if name.partition(".")[0] not in modules and name not in offered]
+    assert not stray, (
+        f"every name {file.name} brings should be in a module of the library or in a PUBLIC: list, "
+        f"so it takes no other name from a program; {stray} are neither"
     )
 
 

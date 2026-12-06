@@ -368,6 +368,7 @@ create scores  30 ,  10 ,  20 ,
 | n `,` | after `CREATE`: one cell |
 | `Z" text"` | after `CREATE`, or in `BYTES:`: the characters and a zero byte |
 | `Z" text"` | inside a definition: leaves the address of the characters, which a zero byte ends |
+| `." text"` | inside a definition: prints the text with the word `TYPE`, which `text.zf` has |
 | `BYTES:` name n n … `;` | data of one byte for each number; the name leaves its address |
 | `CELLS:` name n n … `;` | data of one cell for each number; the name leaves its address |
 | `VECTOR` name `(` inputs `--` results `)` | a word whose meaning is chosen while the program runs |
@@ -666,6 +667,9 @@ the program, and a word that is not used takes no room.
 | `screen.start` | `( -- addr )` | #4000, where the pixels begin |
 | `screen.colours` | `( -- addr )` | #5800, where the colours begin |
 | `screen.font` | `( -- addr )` | #3C00; character c of the ROM is eight bytes at `c 8 * screen.font +` |
+| `screen.columns` `screen.rows` | `( -- n )` | 32 and 24 |
+| `screen.pixel-bytes` `screen.colour-bytes` | `( -- n )` | 6144 and 768, the lengths of the two parts |
+| `screen.row-below` | `( -- n )` | 256, from one row of a cell's pixels to the next |
 | `screen.pixels` | `( row col -- addr )` | the top byte of a cell's pixels; the next seven are 256 apart |
 | `screen.colour` | `( row col -- addr )` | the byte of a cell's colour |
 | `screen.letter` | `( char -- shape )` | the eight bytes of a character in the ROM |
@@ -715,6 +719,36 @@ the speaker.
 The program does nothing else while a beep sounds. The beeper is timed
 for the code of `-O2` and `-O3`; at `-Os` a half wave is 27 T-states
 longer and the highest notes are up to 4% flat.
+
+`text.zf` prints: 24 rows of 32 characters, drawn straight into screen
+memory in the colours that are set. Its words keep their plain names. A
+row that is full goes on at the start of the next and the last row at the
+top; nothing scrolls. `." text"` in a definition prints its text with
+this `TYPE`, or with a `TYPE` of the program's own.
+
+| Word | Stack effect | Meaning |
+|---|---|---|
+| `AT` | `( row col -- )` | puts the cursor there |
+| `EMIT` | `( char -- )` | prints one character and moves on |
+| `TYPE` | `( addr -- )` | prints the characters up to a zero byte |
+| `CR` | `( -- )` | goes to the start of the next row |
+| `SPACE` `SPACES` | `( -- )` `( n -- )` | prints one space, or n |
+| `.` `U.` | `( n -- )` | prints a number in decimal, signed or unsigned, and a space |
+| `INK` `PAPER` | `( colour -- )` | sets one of the two colours, 0 to 7 |
+| `CLS` | `( -- )` | wipes the screen to the colours that are set; the cursor goes to the top left |
+| `text.row` `text.col` | `( -- n )` | where the next character goes |
+| `text.attr` | value | the colour byte itself, bright and flash included; black on white at first |
+| `text.font` | value | character c is the eight bytes at `text.font` + 8 c; the ROM's at first |
+| `text.base` | value | the screen printed on, #4000 at first; the 128's other screen is at #C000 |
+
+```forth
+include text.zf
+
+: main ( -- row col )   2 paper 7 ink cls
+                        10 4 at ." SCORE " 1200 .
+                        text.row text.col ;
+\ main leaves 10 15
+```
 
 `ay.zf` drives the sound chip of the 128:
 
@@ -842,5 +876,4 @@ These are in the design and are not accepted today:
 - `CODE` words and dispatch tables.
 - A page chosen while the program runs, and moving data from one page
   to another (DESIGN.md, section 14.2).
-- Text output.
 - Expressions outside definitions, other than a literal before `CONSTANT`.

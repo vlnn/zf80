@@ -39,6 +39,7 @@ from zf80.syntax import (
     Is,
     Node,
     Number,
+    Print,
     Program,
     Signature,
     Text,
@@ -51,6 +52,7 @@ from zf80.syntax import (
 
 ENTRY = "main"
 MOST_VALUES_IN_A_CALL = 3
+PRINTER = "type"
 MAX_CELL = 0xFFFF
 VECTOR_PREFIX = vector_label("")
 Effect = tuple[int, int]
@@ -608,6 +610,8 @@ class _WordLowering:
                     self._push(self._const(value))
                 case Text(content):
                     self._push(self._const(data_label(self._lowering.text(content))))
+                case Print(content):
+                    self._print(node)
                 case Times() | Walk() | For():
                     self._loop(node)
                 case If():
@@ -671,6 +675,16 @@ class _WordLowering:
             self._push(*results)
         else:
             raise CompileError(self._lowering.unknown(name), token)
+
+    def _print(self, node: Print) -> None:
+        """Leaves the text's address and calls TYPE, the program's or a library's."""
+        printer = self._resolved(PRINTER)
+        if not (self._lowering.defines(printer) or self._lowering.is_vector(printer)):
+            raise CompileError(
+                "'.\"' needs a word TYPE to print with; INCLUDE text.zf has one", node.token
+            )
+        self._push(self._const(data_label(self._lowering.text(node.content))))
+        self._word(WordRef(PRINTER, node.token))
 
     def _resolved(self, name: str) -> str:
         """The full name of what a name means here: an index or an input

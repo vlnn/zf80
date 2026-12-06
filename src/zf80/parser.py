@@ -15,6 +15,7 @@ from zf80.syntax import (
     Is,
     Node,
     Number,
+    Print,
     Program,
     Signature,
     Text,
@@ -83,7 +84,7 @@ class _Tokens:
         return after < len(self._tokens) and self._tokens[after].word in words
 
     def next_is_string(self) -> bool:
-        return bool(self) and self._tokens[self._index].string is not None
+        return bool(self) and self._tokens[self._index].is_data
 
     def take(self) -> Token:
         token = self._tokens[self._index]
@@ -267,7 +268,7 @@ def _data(tokens: _Tokens, constants: dict[str, int]) -> Data:
     content = b""
     while _fills_data(tokens, constants):
         item = tokens.take()
-        if item.string is not None:
+        if item.is_data:
             content += item.string.encode("latin-1") + b"\0"
             continue
         expected = CompileError("expected ALLOT, C, or , after a number", item)
@@ -292,7 +293,7 @@ def _data_block(tokens: _Tokens, constants: dict[str, int]) -> Data:
 
 def _block_item(item: Token, opener: Token, constants: dict[str, int]) -> bytes:
     block = opener.word.upper()
-    if item.string is not None:
+    if item.is_data:
         if opener.word != "bytes:":
             raise CompileError(f"a string goes in BYTES:, not in {block}", item)
         return item.string.encode("latin-1") + b"\0"
@@ -538,7 +539,8 @@ def _node(token: Token, tokens: _Tokens) -> Node:
     if token.word in STORES_IN_A_VALUE:
         return _store_in_a_value(token, tokens)
     if token.string is not None:
-        return Text(token.string.encode("latin-1") + b"\0", token)
+        text = token.string.encode("latin-1") + b"\0"
+        return Text(text, token) if token.is_data else Print(text, token)
     value = _literal_value(token.text)
     if value is not None:
         return Number(_as_cell(value, token), token)

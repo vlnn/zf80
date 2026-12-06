@@ -85,6 +85,14 @@ class Text:
 
 
 @dataclass(frozen=True)
+class Print:
+    """." text": the string, handed to the word TYPE."""
+
+    content: bytes
+    token: Token = _position()
+
+
+@dataclass(frozen=True)
 class To:
     """TO value, or +TO value when `adding`: stores in the value, or adds to it."""
 
@@ -93,7 +101,7 @@ class To:
     token: Token = _position()
 
 
-Node = Number | WordRef | Text | Times | Walk | For | If | Begin | Is | To
+Node = Number | WordRef | Text | Print | Times | Walk | For | If | Begin | Is | To
 
 
 @dataclass(frozen=True)
