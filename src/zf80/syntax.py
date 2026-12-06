@@ -77,6 +77,14 @@ class Is:
 
 
 @dataclass(frozen=True)
+class Text:
+    """A string written in a word: its characters and the zero byte after them."""
+
+    content: bytes
+    token: Token = _position()
+
+
+@dataclass(frozen=True)
 class To:
     """TO value, or +TO value when `adding`: stores in the value, or adds to it."""
 
@@ -85,7 +93,7 @@ class To:
     token: Token = _position()
 
 
-Node = Number | WordRef | Times | Walk | For | If | Begin | Is | To
+Node = Number | WordRef | Text | Times | Walk | For | If | Begin | Is | To
 
 
 @dataclass(frozen=True)

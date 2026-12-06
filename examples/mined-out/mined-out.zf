@@ -135,53 +135,9 @@ bytes: glyphs
 : fences ( n -- )                times  g-fence show  next ; noinline
 
 create s-near       z" MINES NEAR "
-create s-no         z" NO."
 create s-score      z"  SCORE "
-create s-points     z" SCORE "
-create s-hiding     z" HIDING MINES"
-create s-level      z" LEVEL "
 create s-safe       z"                                   < SAFE AREA >                                  "
-create s-more       z" MORE MINES"
-create s-damsels    z"  A DAMSEL SAVED IS WORTH 120 !  "
-create s-shut       z"  STAND AMONG 3 MINES TO OPEN IT "
-create s-closed     z" GAP CLOSED"
-create s-open       z" GAP OPEN"
-create s-go         z" GO!"
-create s-dead-0     z"  THAT WAS A MINE "
-create s-dead-1     z"  ONE STEP TOO FAR"
-create s-dead-2     z"  BLOWN SKY HIGH  "
-create s-again      z"  TRY AGAIN ?  LEVEL "
-create s-any        z"  PRESS ANY KEY - I FOR INFO   "
-create s-over       z"   GAME  OVER  "
-create s-highest    z"   HIGHEST SCORE IS "
-create s-by         z"  BY "
-create s-replay     z" ACTION REPLAY"
-create s-speed      z" HOLD S FOR SPEED OR E TO END    "
-create s-out-1      z"   LEVEL "
-create s-out-2      z"    SPEED SCORE = "
-create s-bonus      z" INITIAL BONUS = "
 create s-new-high   z" A NEW HIGH SCORE !"
-create s-initials   z"  ENTER YOUR INITIALS NOW "
-create s-well       z"          WELL DONE "
-create s-which      z"     WHICH LEVEL TO START AT ?   "
-create s-to         z"  TO "
-create s-blown      z" THE WIND HAS TAKEN YOUR MAP !   "
-create s-extra      z"   2000 POINTS FOR THE RESCUE !  "
-create s-done       z" WELL DONE !"
-create s-free       z" THE WORM IS FREE AT LAST"
-create s-your       z" YOUR SCORE = "
-create s-name       z" MINED OUT"
-create s-info       z" PRESS I FOR INSTRUCTIONS"
-create s-begin      z" ANY OTHER KEY TO BEGIN"
-create s-key        z" PRESS A KEY"
-create s-how-1      z" CROSS THE FIELD TO THE GAP AT"
-create s-how-2      z" THE TOP WITHOUT TOUCHING A MINE"
-create s-how-3      z" 6 LEFT  7 RIGHT  8 UP  9 DOWN"
-create s-how-4      z" THE COUNT AT THE TOP LEFT IS OF"
-create s-how-5      z" MINES ABOVE, BELOW AND BESIDE"
-create s-how-6      z" YOU. THE FENCE COUNTS AS A MINE"
-create s-how-7      z" AND SO DOES A DAMSEL"
-create s-how-8      z" YOU HAVE ONE LIFE"
 
 \ ---------------------------------------------------------------------------
 \ Random numbers, sound, time and keys
@@ -281,7 +237,7 @@ create trail 4000 allot
 
 : status ( -- )                                                      \ 302
     0 0 at  0 7 colours  s-near type  '0' emit-char
-    0 17 at  s-no type  level number  s-score type  score number ; noinline
+    0 17 at  z" NO." type  level number  s-score type  score number ; noinline
 
 : fresh-level ( -- )                                                 \ 10-36
     border-colour border  plain cls  9 wait
@@ -308,9 +264,9 @@ create trail 4000 allot
 \ A mine is drawn in the paper's own colour. Two can fall on one cell.
 
 : hide-mines ( -- )                                                  \ 400-442
-    21 19 at  2 7 colours flashing  s-hiding type
+    21 19 at  2 7 colours flashing  z" HIDING MINES" type
     level 9 = if  42 score 1000 u/ -  +to mines  then
-    21 3 at  2 7 colours flashing inverse  s-level type  level number
+    21 3 at  2 7 colours flashing inverse  z" LEVEL " type  level number
     mines times
       16 rnd* 3 +  30 rnd* 1+  at  unseen  g-mine show
       15 35 beep
@@ -323,7 +279,7 @@ create trail 4000 allot
     21 0 at  plain  31 spaces ; noinline
 
 : damsels ( -- )                                                     \ 448-475
-    21 0 at  plain bright inverse  s-damsels type
+    21 0 at  plain bright inverse  z"  A DAMSEL SAVED IS WORTH 120 !  " type
     12 rnd* 4 + to cc  6 rnd* 6 + to dd  6 rnd* 19 + to ee
     plain
     7 times
@@ -334,9 +290,9 @@ create trail 4000 allot
     next ; noinline
 
 : close-gap ( -- )                                                   \ 482-488
-    21 0 at  0 7 colours bright flashing  s-shut type
+    21 0 at  0 7 colours bright flashing  z"  STAND AMONG 3 MINES TO OPEN IT " type
     1 15 at  plain  2 fences
-    8 11 at  7 1 colours bright  s-closed type
+    8 11 at  7 1 colours bright  z" GAP CLOSED" type
     21 times  1250  i 5 * 2 u/ 10 +  beep  6 wait  next
     21 0 at  plain  32 spaces
     8 11 at  10 spaces ; noinline
@@ -379,7 +335,7 @@ create trail 4000 allot
     875 10 beep
     21 0 at  plain  15 spaces  g-man show  16 spaces
     21 31 at  unseen  g-bug show
-    21 10 at  plain inverse  s-go type
+    21 10 at  plain inverse  z" GO!" type
     21 20 for pitch  20 pitch beep  2 wait  next
     21 10 at  plain  3 spaces
     500 37 beep ; noinline
@@ -400,7 +356,7 @@ create trail 4000 allot
     0 0 at  4 o - 9 colours  s-near type  o number ; noinline
 
 : open-gap ( -- )                                                    \ 604
-    8 12 at  plain flashing  s-open type
+    8 12 at  plain flashing  z" GAP OPEN" type
     1 40 for n  10  n 4 u/ 30 +  beep  0 border  7 border  2 wait  n 1 and wait  next
     1 15 at  plain  2 spaces
     8 12 at  8 spaces
@@ -413,7 +369,7 @@ create trail 4000 allot
 56 constant trail-attr
 
 : spread-column ( a -- )                                             \ 105-140
-    21 19 at  plain  s-more type
+    21 19 at  plain  z" MORE MINES" type
     rn a colour-of c@ trail-attr = 0= if  rn a at  g-spreader show  then
     rn 1-  3 rnd* +
     dup a 1- colour-of c@ trail-attr = 0= if  dup a 1- at  g-mine show  then  drop
@@ -528,7 +484,7 @@ create trail 4000 allot
 
 : blow-map ( -- )                                                    \ 8000-8020
     paper to pa
-    21 0 at  1 7 colours bright flashing  s-blown type
+    21 0 at  1 7 colours bright flashing  z" THE WIND HAS TAKEN YOUR MAP !   " type
     20 14 at  plain  3 spaces
     35 times
       34 i -
@@ -548,7 +504,7 @@ create trail 4000 allot
 : replay-step ( n -- )
     5 times  s-down? 0= if  1 wait  then  next
     xx yy at  7 9 colours  32 emit-char
-    level 1 >  n 10 =  and if  21 0 at  0 7 colours  s-speed type  then
+    level 1 >  n 10 =  and if  21 0 at  0 7 colours  z" HOLD S FOR SPEED OR E TO END    " type  then
     n trail-row to xx  n trail-col to yy
     xx yy at  7 9 colours  man show
     50  n 40 * trail-length u/ 5 +  beep
@@ -563,7 +519,7 @@ create trail 4000 allot
 : replay ( -- )
     4 wait
     plain  21 times  i 1+ 0 32 recolour  4 wait  next
-    21 1 at  7 0 colours flashing  s-replay type
+    21 1 at  7 0 colours flashing  z" ACTION REPLAY" type
     21 wait
     walk-again
     21 0 at  plain  32 spaces ; noinline
@@ -585,7 +541,7 @@ bytes: out-papers  1 1 2 3 3 4 5 5 ;
 
 : pay-bonus ( -- )                                                   \ 3015
     bonus +to score
-    21 0 at  7 9 colours bright  s-bonus type  bonus number
+    21 0 at  7 9 colours bright  z" INITIAL BONUS = " type  bonus number
     0 to bonus
     0 32 for n  250  n 3 * 5 u/ 6 +  beep  1 wait  next
     21 0 at  plain  32 spaces ;
@@ -593,7 +549,7 @@ bytes: out-papers  1 1 2 3 3 4 5 5 ;
 : leave-level ( -- )
     speed-score to ss
     0 0 at  level 1- out-papers + c@  9 colours
-    s-out-1 type  level number  s-out-2 type  ss number  3 spaces
+    z"   LEVEL " type  level number  z"    SPEED SCORE = " type  ss number  3 spaces
     level 1 =  ss 100 <  and if  0 31 at  1 9 colours  32 emit-char  then
     1 0 at  plain  g-fence show
     15 36 for n  110  n 5 * 14 u/ 50 +  beep  2 border  7 border  0 border  3 wait  next
@@ -618,8 +574,8 @@ bytes: out-papers  1 1 2 3 3 4 5 5 ;
 \ The end of a game                                       1002-1650, 4500-5200
 \ ---------------------------------------------------------------------------
 
-: epitaph ( -- addr )           over-80? if  over-70? if  s-dead-2  else  s-dead-1  then
-                                else  s-dead-0  then ;
+: epitaph ( -- addr )           over-80? if  over-70? if  z"  BLOWN SKY HIGH  "  else  z"  ONE STEP TOO FAR"  then
+                                else  z"  THAT WAS A MINE "  then ;
 
 : box ( -- )                    14 times
                                   $FF  9 i 9 + pixels 1792 +  c!
@@ -628,7 +584,7 @@ bytes: out-papers  1 1 2 3 3 4 5 5 ;
 
 : hi-line ( -- )                                                     \ 1200
     21 29 at  border-colour 9 colours  3 spaces
-    21 0 at  s-highest type  hi-score number  s-by type  hi-name 3 type-n ;
+    21 0 at  z"   HIGHEST SCORE IS " type  hi-score number  z"  BY " type  hi-name 3 type-n ;
 
 : dancers ( left right -- )     score hi-score = if
                                   border-colour 9 colours
@@ -662,7 +618,7 @@ bytes: out-papers  1 1 2 3 3 4 5 5 ;
       0 15 at  plain  g-damsel-a show  g-damsel-b show  5 wait  60 13 beep
       0 15 at  g-damsel-b show  g-damsel-a show  5 wait  60 16 beep
     next
-    21 0 at  1 7 colours flashing  s-initials type  1 7 colours  7 spaces
+    21 0 at  1 7 colours flashing  z"  ENTER YOUR INITIALS NOW " type  1 7 colours  7 spaces
     3 times
       at-initials answer  2 i - hi-name +  c!
       21  30 i 2* -  at  1 7 colours  key-got emit-char
@@ -670,7 +626,7 @@ bytes: out-papers  1 1 2 3 3 4 5 5 ;
       1 wait
     next
     score to hi-score
-    21 0 at  7 0 colours  s-well type  hi-name 3 type-n  10 spaces
+    21 0 at  7 0 colours  z"          WELL DONE " type  hi-name 3 type-n  10 spaces
     fanfare
     border-colour border
     10 7 at  plain  18 spaces  40 wait ; noinline
@@ -689,10 +645,10 @@ bytes: out-papers  1 1 2 3 3 4 5 5 ;
     10000 -35 beep
     hi-score score u< if  new-high  then
     0 28 at  0 7 colours  2 spaces
-    0 0 at  s-again type  level number  32 emit-char
-    0 22 at  0 7 colours flashing  s-points type  score number
-    2 1 at  0 7 colours  s-any type
-    10 9 at  2 7 colours bright  s-over type
+    0 0 at  z"  TRY AGAIN ?  LEVEL " type  level number  32 emit-char
+    0 22 at  0 7 colours flashing  z" SCORE " type  score number
+    2 1 at  0 7 colours  z"  PRESS ANY KEY - I FOR INFO   " type
+    10 9 at  2 7 colours bright  z"   GAME  OVER  " type
     box  90 wait
     hi-line
     await-key
@@ -721,11 +677,11 @@ cells: start-bonuses  0 250 750 1500 2200 2700 3500 4200 ;
     32 times
       unseen  31 i - hide-column
       15 64 beep  15 59 beep
-      10 31 i - at  6 rnd* 9 colours  31 i - s-which + c@ emit-char
+      10 31 i - at  6 rnd* 9 colours  31 i - z"     WHICH LEVEL TO START AT ?   " + c@ emit-char
       11 wait
     next
     13 13 at  plain flashing  '1' emit-char
-    13 14 at  plain  s-to type
+    13 14 at  plain  z"  TO " type
     13 18 at  plain flashing  limit number
     1000 30 beep  5 wait
     at-select answer  '0' -
@@ -773,7 +729,7 @@ cells: start-bonuses  0 250 750 1500 2200 2700 3500 4200 ;
     0 0 at  7 9 colours  32 emit-char
     3 times  paper 0 colours  burst  45 wait  paper 7 colours  burst  45 wait  next
     paper 0 colours  walls  30 wait
-    0 0 at  0 7 colours  s-extra type
+    0 0 at  0 7 colours  z"   2000 POINTS FOR THE RESCUE !  " type
     2000 +to score
     8 times
       x y at  7 i - 9 colours  man show
@@ -782,9 +738,9 @@ cells: start-bonuses  0 250 750 1500 2200 2700 3500 4200 ;
     0 to border-now  0 border
     0 7 colours  cls
     1 60 for n  80  n 2 u/ beep  next
-    3 11 at  6 2 colours bright flashing  s-done type
-    6 4 at   0 7 colours  s-free type
-    12 4 at  s-your type  score number
+    3 11 at  6 2 colours bright flashing  z" WELL DONE !" type
+    6 4 at   0 7 colours  z" THE WORM IS FREE AT LAST" type
+    12 4 at  z" YOUR SCORE = " type  score number
     190 wait
     hi-score score u< if  new-high  then
     hi-line
@@ -800,12 +756,12 @@ cells: start-bonuses  0 250 750 1500 2200 2700 3500 4200 ;
 
 : instructions ( -- )
     1 page
-    2 1 at  s-how-1 type   3 1 at  s-how-2 type
-    6 1 at  s-how-3 type
-    9 1 at  s-how-4 type   10 1 at  s-how-5 type
-    11 1 at  s-how-6 type  12 1 at  s-how-7 type
-    15 1 at  s-how-8 type
-    21 21 at  inverse  s-key type
+    2 1 at  z" CROSS THE FIELD TO THE GAP AT" type   3 1 at  z" THE TOP WITHOUT TOUCHING A MINE" type
+    6 1 at  z" 6 LEFT  7 RIGHT  8 UP  9 DOWN" type
+    9 1 at  z" THE COUNT AT THE TOP LEFT IS OF" type   10 1 at  z" MINES ABOVE, BELOW AND BESIDE" type
+    11 1 at  z" YOU. THE FENCE COUNTS AS A MINE" type  12 1 at  z" AND SO DOES A DAMSEL" type
+    15 1 at  z" YOU HAVE ONE LIFE" type
+    21 21 at  inverse  z" PRESS A KEY" type
     10 wait
     begin  sync  inkey 0=  until
     begin  sync  inkey  until ; noinline
@@ -813,9 +769,9 @@ cells: start-bonuses  0 250 750 1500 2200 2700 3500 4200 ;
 : title ( -- )
     begin
       3 page
-      6 11 at  7 0 colours flashing  s-name type
-      10 4 at  0 7 colours  s-info type
-      11 5 at  s-begin type
+      6 11 at  7 0 colours flashing  z" MINED OUT" type
+      10 4 at  0 7 colours  z" PRESS I FOR INSTRUCTIONS" type
+      11 5 at  z" ANY OTHER KEY TO BEGIN" type
       at-title answer  'I' =
     while
       instructions

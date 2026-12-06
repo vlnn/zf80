@@ -41,6 +41,7 @@ from zf80.syntax import (
     Number,
     Program,
     Signature,
+    Text,
     Times,
     To,
     Vector,
@@ -428,6 +429,7 @@ class _Lowering:
         values: frozenset[str] = frozenset(),
     ) -> None:
         self._values = values
+        self._texts: dict[bytes, str] = {}
         self._definitions = definitions
         self._data = data
         self._vectors = vectors
@@ -444,6 +446,13 @@ class _Lowering:
 
     def is_value(self, name: str) -> bool:
         return name in self._values
+
+    def text(self, content: bytes) -> str:
+        """The name of the data that holds a string written in a word. One
+        text is held once; the space in the name keeps it from being a word."""
+        name = self._texts.setdefault(content, f'z" {len(self._texts)}')
+        self._data[name] = content
+        return name
 
     def constant(self, name: str) -> int | None:
         """The number a word stands for, if all it does is leave one."""
@@ -576,6 +585,8 @@ class _WordLowering:
             match node:
                 case Number(value):
                     self._push(self._const(value))
+                case Text(content):
+                    self._push(self._const(data_label(self._lowering.text(content))))
                 case Times() | Walk() | For():
                     self._loop(node)
                 case If():

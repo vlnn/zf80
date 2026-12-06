@@ -15,6 +15,7 @@ from zf80.syntax import (
     Number,
     Program,
     Signature,
+    Text,
     Times,
     To,
     Vector,
@@ -395,6 +396,8 @@ def _node(token: Token, tokens: _Tokens) -> Node:
         raise CompileError("IS needs a word before it", token)
     if token.word in STORES_IN_A_VALUE:
         return _store_in_a_value(token, tokens)
+    if token.string is not None:
+        return Text(token.string.encode("latin-1") + b"\0", token)
     value = _literal_value(token.text)
     if value is not None:
         return Number(_as_cell(value, token), token)

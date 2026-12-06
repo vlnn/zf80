@@ -1422,6 +1422,18 @@ kernels go from 1 220 257 to 1 197 551 T-states at `-O2` (0.935× to
   for the Tetris, 5 962 to 4 839 for Mined Out and 1 905 to 1 234 for
   the plasma, comments not counted.
 
+**After milestone 7: a string where it is used.**
+
+- **`Z" text"` inside a definition** leaves the address of the characters
+  and their zero byte. It is data without a name a program could type, one
+  piece for each different text, resident, and dropped with the words
+  that use it when `main` cannot reach them.
+- **Why:** Mined Out named 48 strings to use 44 of them once, eighty lines
+  away, and the Tetris eight. `z" GAME OVER" 12 10 text` says what is
+  shown where it is shown. The compiled programs are the same size.
+- **Not done:** `."`, which needs a word that prints, and that is the text
+  library of 4.10; a string placed in the page of the word that uses it.
+
 ### What comes next
 
 **Where the par gate stands.** The suite is at 0.918× of x80cc at `-O2`

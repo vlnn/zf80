@@ -359,6 +359,7 @@ create scores  30 ,  10 ,  20 ,
 | n `C,` | after `CREATE`: one byte |
 | n `,` | after `CREATE`: one cell |
 | `Z" text"` | after `CREATE`, or in `BYTES:`: the characters and a zero byte |
+| `Z" text"` | inside a definition: leaves the address of the characters, which a zero byte ends |
 | `BYTES:` name n n … `;` | data of one byte for each number; the name leaves its address |
 | `CELLS:` name n n … `;` | data of one cell for each number; the name leaves its address |
 | `VECTOR` name `(` inputs `--` results `)` | a word whose meaning is chosen while the program runs |
@@ -402,6 +403,23 @@ bytes: start     lives 'A' z" GO" ;
 
 : main ( -- a b c d )   speeds 2 + c@   points 6 + @   start c@   start 2 + c@ ;
 \ main leaves 32 300 3 71
+```
+
+### Strings
+
+A string can be written where it is used. Inside a definition `Z" text"`
+leaves the address of its characters, and a zero byte follows the last.
+The text starts after the one space behind `Z"` and runs to the next `"`
+on the line. A text written in several places is stored once, and the
+text of a word `main` cannot reach is not stored at all. A string in a
+word is for reading: give data a name with `CREATE` to write to it.
+
+```forth
+: length ( addr -- n )   0 swap  begin  dup c@  while  1+ swap 1+ swap  repeat  drop ;
+: greeting ( flag -- addr )   if  z" hello"  else  z" goodbye"  then ;
+
+: main ( -- a b c )   1 greeting length   0 greeting length   z" abc" 1+ c@ ;
+\ main leaves 5 7 98
 ```
 
 ### Values

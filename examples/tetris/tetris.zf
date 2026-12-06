@@ -88,14 +88,6 @@ bytes: floor   $00 $FF $FF $FF $00 $00 $00 $00 ;
 bytes: piece-inks   $40 $45 $46 $43 $44 $42 $41 $47 ;
 bytes: title-inks   $42 $46 $44 $45 $41 $43 ;
 
-create s-title  z" TETRIS"
-create s-info   z" ZF80"
-create s-demo   z" DEMO"
-create s-next   z" NEXT"
-create s-score  z" SCORE"
-create s-lines  z" LINES"
-create s-level  z" LEVEL"
-create s-over   z" GAME OVER"
 
 : pixels ( cx cy -- addr )        cy 24 and 256 *  cy 7 and 32 * +  cx +  screen + ;
 : attribute ( cx cy -- addr )     cy 32 * cx + attributes + ;
@@ -123,12 +115,12 @@ create s-over   z" GAME OVER"
                                   width times  cap i 12 + 1 glyph  floor i 12 + 22 glyph  next ;
 : title ( -- )                    6 times
                                     5 i - title-inks + c@ to paint
-                                    5 i - s-title + c@ letter  7 i -  2  glyph
+                                    5 i - z" TETRIS" + c@ letter  7 i -  2  glyph
                                   next ;
-: labels ( -- )                   white to paint  s-info 0 4 text
-                                  red to paint    s-demo 0 21 text
-                                  cyan to paint   s-next panel-x 2 text  s-score panel-x 8 text
-                                  s-lines panel-x 11 text  s-level panel-x 14 text ;
+: labels ( -- )                   white to paint  z" ZF80" 0 4 text
+                                  red to paint    z" DEMO" 0 21 text
+                                  cyan to paint   z" NEXT" panel-x 2 text  z" SCORE" panel-x 8 text
+                                  z" LINES" panel-x 11 text  z" LEVEL" panel-x 14 text ;
 : clear-screen ( -- )             screen 6912 walk  0 swap c!  next ;
 : forget-shown ( -- )             shown 200 walk  $FF swap c!  next  -1 to next-shown ;
 : frame ( -- )                    clear-screen walls title labels forget-shown
@@ -331,7 +323,7 @@ create s-over   z" GAME OVER"
                             0 to bag-left  0 to fall  0 to pace ;
 : play ( -- )               reset frame  take to next-piece  spawn drop  ai-plan  begin  step  until ;
 : game-over ( -- )          0 to piece-visible  render  show-stats
-                            red to paint  s-over 12 10 text
+                            red to paint  z" GAME OVER" 12 10 text
                             150 times  pause  next ;
 
 : main ( -- )               $2C4D to seed  make-blocks
