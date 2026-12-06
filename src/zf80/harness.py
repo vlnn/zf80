@@ -1,4 +1,3 @@
-from collections import Counter
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field, fields
 
@@ -266,6 +265,21 @@ def _registers(machine: Z80Machine) -> Registers:
     )
 
 
+class Ran(dict[int, int]):
+    """How often the instruction at each location ran. `ticks` has the
+    T-states spent at each, which the count alone does not give: a jump on
+    a condition can take one time when it jumps and another when it does
+    not."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.ticks: dict[int, int] = {}
+
+    def note(self, location: int, ticks: int) -> None:
+        self[location] = self.get(location, 0) + 1
+        self.ticks[location] = self.ticks.get(location, 0) + ticks
+
+
 def executed(
     image: bytes,
     org: int,
@@ -274,22 +288,24 @@ def executed(
     most_instructions: int = DEFAULT_INSTRUCTION_BUDGET,
     machine: Machine = SPECTRUM_48K,
     banks: Mapping[int, bytes] | None = None,
-) -> dict[int, int]:
+) -> Ran:
     """How often the instruction at each location ran before the program
-    returned, stepping one instruction at a time."""
+    returned, and what it took, stepping one instruction at a time."""
     cpu = _machine_with_image(image, org)
     paging = _Paging(cpu, machine, banks or {})
     if stack_top is None:
         stack_top = WINDOW if machine.is_paged else DEFAULT_STACK_TOP
     _call_from_exit_trap(cpu, org, stack_top)
     cpu.set_output_callback(paging.written)
-    counts: Counter[int] = Counter()
+    ran, steps = Ran(), 0
     while cpu.pc != EXIT_TRAP:
-        if counts.total() == most_instructions:
+        if steps == most_instructions:
             raise TickBudgetExceeded(
                 f"program did not return within {most_instructions} instructions"
             )
-        counts[paging.location(cpu.pc)] += 1
+        location, before = paging.location(cpu.pc), cpu.frame_tick
         cpu.ticks_to_stop = 1
         cpu.run()
-    return dict(counts)
+        ran.note(location, (cpu.frame_tick - before) % EMULATOR_FRAME)
+        steps += 1
+    return ran

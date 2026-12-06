@@ -19,6 +19,8 @@ class Level:
     spelling out each step.
     `ticks_per_byte`: T-states a rewrite that makes a word longer has to
     save, by the estimate, for each byte it adds.
+    `short_jump_loss`: T-states a relative jump may be estimated to lose,
+    over a run of its word, for the byte it saves; None takes every one.
     """
 
     name: str
@@ -27,6 +29,7 @@ class Level:
     unroll_limit: int
     compact_routines: bool
     ticks_per_byte: int
+    short_jump_loss: int | None
 
 
 SMALL = Level(
@@ -36,6 +39,7 @@ SMALL = Level(
     unroll_limit=0,
     compact_routines=True,
     ticks_per_byte=0,
+    short_jump_loss=None,
 )
 DEFAULT = Level(
     "2",
@@ -44,6 +48,7 @@ DEFAULT = Level(
     unroll_limit=128,
     compact_routines=False,
     ticks_per_byte=32,
+    short_jump_loss=32,
 )
 FAST = Level(
     "3",
@@ -52,5 +57,6 @@ FAST = Level(
     unroll_limit=256,
     compact_routines=False,
     ticks_per_byte=0,
+    short_jump_loss=0,
 )
 LEVELS = {level.name: level for level in (SMALL, DEFAULT, FAST)}

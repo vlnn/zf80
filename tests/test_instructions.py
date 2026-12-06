@@ -22,7 +22,13 @@ RET_TICKS = OPCODES["RET"].ticks
 NEEDS_SPECIAL_SETUP = {"RET", "HALT", "EX (SP),HL"} | {
     name for name in OPCODES if name.startswith(("PUSH", "POP"))
 }
-TRANSFERS_CONTROL = {name for name in OPCODES if name.startswith(("JP", "CALL"))}
+TRANSFERS_CONTROL = {
+    name for name in OPCODES if name.startswith(("JP", "CALL", "JR", "DJNZ", "RET "))
+}
+RELATIVE = sorted(name for name, opcode in OPCODES.items() if opcode.operand is Operand.RELATIVE)
+TAKE_TWO_TIMES = sorted(name for name, opcode in OPCODES.items() if opcode.ticks_passing is not None)
+ZERO_AND_NO_CARRY = (("XOR A",), ("Z", "NC", "PE", "P"))
+CARRY_AND_NOT_ZERO = (("XOR A", ("SUB n", 1)), ("NZ", "C", "PO", "M"))
 
 OPERAND_SAMPLES = {Operand.NONE: None, Operand.BYTE: 0x12, Operand.WORD: SCRATCH}
 PLACEHOLDERS = {Operand.NONE: "", Operand.BYTE: "n", Operand.WORD: "nn"}
@@ -49,14 +55,76 @@ def disassemble(code, placeholder="nn"):
     text = re.sub(r"Const\(\d+\)", placeholder, text)
     name, _, operands = text.partition("(")
     mnemonic = f"{name} {operands[:-1].replace(', ', ',')}".strip()
-    mnemonic = mnemonic.replace("JP CF,", "JP C,")  # the carry condition, not register C
+    mnemonic = re.sub(r"\bCF\b", "C", mnemonic)  # the carry condition, not register C
     mnemonic = mnemonic.replace("IReg", "I")
     if name == "IM":  # the mode is part of the instruction's name, not an operand
         return f"IM {constants.pop()}", size, constants
     return mnemonic, size, constants
 
 
-@pytest.mark.parametrize("mnemonic", sorted(OPCODES))
+@pytest.mark.parametrize("mnemonic", RELATIVE)
+def test_relative_opcode_encodes_the_distance_to_its_label(mnemonic):
+    distance = 0x12
+    code = image_of(instruction(mnemonic, "there"), Space(distance), Label("there"))
+
+    assert disassemble(code[:2], "e") == (mnemonic, 2, [ORG + 2 + distance]), (
+        f"{mnemonic} should hold how far its label is from the instruction after it"
+    )
+
+
+def condition_of(mnemonic):
+    found = re.search(r" (NZ|Z|NC|C|PO|PE|P|M)\b", mnemonic)
+    return found.group(1) if found else None
+
+
+@pytest.mark.parametrize("mnemonic", [name for name in TAKE_TWO_TIMES if condition_of(name)])
+@pytest.mark.parametrize(
+    ("setup", "holding"), [ZERO_AND_NO_CARRY, CARRY_AND_NOT_ZERO], ids=["zero", "carry"]
+)
+def test_conditional_opcode_costs_one_time_when_it_jumps_and_another_when_not(
+    mnemonic, setup, holding
+):
+    opcode = OPCODES[mnemonic]
+    before = [instruction(*line) if isinstance(line, tuple) else instruction(line) for line in setup]
+    operand = "after" if opcode.operand is Operand.RELATIVE else None
+    program = [*before, instruction(mnemonic, operand), Label("after"), instruction("RET")]
+    jumps = condition_of(mnemonic) in holding
+    returns_itself = jumps and mnemonic.startswith("RET")
+    expected = (
+        sum(item.opcode.ticks for item in before)
+        + (opcode.ticks if jumps else opcode.ticks_passing)
+        + (0 if returns_itself else RET_TICKS)
+    )
+
+    assert run_image(image_of(*program), ORG).ticks == expected, (
+        f"{mnemonic} should take {opcode.ticks} T-states when its condition holds "
+        f"and {opcode.ticks_passing} when it does not"
+    )
+
+
+def test_djnz_costs_one_time_while_it_loops_and_another_when_b_runs_out():
+    program = [
+        instruction("LD B,n", 2),
+        Label("again"),
+        instruction("DJNZ e", "again"),
+        instruction("RET"),
+    ]
+    djnz = OPCODES["DJNZ e"]
+
+    assert run_image(image_of(*program), ORG).ticks == (
+        OPCODES["LD B,n"].ticks + djnz.ticks + djnz.ticks_passing + RET_TICKS
+    ), "DJNZ should take 13 T-states when it jumps back and 8 when B has reached zero"
+
+
+def test_plain_relative_jump_costs_its_listed_ticks():
+    program = [instruction("JR e", "next"), Label("next"), instruction("RET")]
+
+    assert run_image(image_of(*program), ORG).ticks == OPCODES["JR e"].ticks + RET_TICKS, (
+        "JR should take the 12 T-states the opcode table lists"
+    )
+
+
+@pytest.mark.parametrize("mnemonic", sorted(set(OPCODES) - set(RELATIVE)))
 def test_every_opcode_encodes_the_instruction_it_names(mnemonic):
     item = sample(mnemonic)
     expected_constants = [] if item.operand is None else [item.operand]
@@ -161,6 +229,16 @@ def test_control_and_stack_opcodes_cost_their_listed_ticks(items, mnemonics):
             b"\x2a\x03\x80\x00\x00",
             id="space-is-zero-filled",
         ),
+        pytest.param(
+            (instruction("JR e", "end"), Space(127), Label("end")),
+            b"\x18\x7f" + bytes(127),
+            id="relative-jump-as-far-forward-as-it-reaches",
+        ),
+        pytest.param(
+            (Label("top"), Space(126), instruction("JR NZ,e", "top")),
+            bytes(126) + b"\x20\x80",
+            id="relative-jump-as-far-back-as-it-reaches",
+        ),
     ],
 )
 def test_assemble_encodes_items(items, expected):
@@ -192,6 +270,21 @@ def test_assemble_reports_symbol_addresses():
             lambda: assemble((Label("twice"), Label("twice")), ORG),
             "label 'twice' is defined twice",
             id="duplicate-label",
+        ),
+        pytest.param(
+            lambda: assemble((instruction("JR e", "end"), Space(128), Label("end")), ORG),
+            "'end' is 128 bytes from JR e, which reaches from -128 to 127",
+            id="relative-jump-too-far-forward",
+        ),
+        pytest.param(
+            lambda: assemble((Label("top"), Space(127), instruction("DJNZ e", "top")), ORG),
+            "'top' is -129 bytes from DJNZ e, which reaches from -128 to 127",
+            id="relative-jump-too-far-back",
+        ),
+        pytest.param(
+            lambda: instruction("JR e", 0x8000),
+            "JR e needs a label to measure the distance to",
+            id="relative-jump-to-a-number",
         ),
         pytest.param(
             lambda: assemble((Space(2),), 0xFFFF),

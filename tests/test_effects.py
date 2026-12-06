@@ -9,7 +9,7 @@ SCRATCH = 0x5000
 STATE = {"A": 0x41, "B": 0x52, "C": 0x63, "D": 0x54, "E": 0x75, "H": 0x66, "L": 0x47}
 OTHER_VALUE = 0x58
 OPERANDS = {Operand.NONE: None, Operand.BYTE: 0x2D, Operand.WORD: SCRATCH}
-LEAVES_THE_LINE = ("JP", "CALL", "RET", "HALT")
+LEAVES_THE_LINE = ("JP", "JR", "DJNZ", "CALL", "RET", "HALT")
 USES_THE_STACK = ("PUSH", "POP", "EX (SP)")
 STRAIGHT_LINE = sorted(
     mnemonic
@@ -81,6 +81,8 @@ def test_effect_names_every_register_an_instruction_depends_on(mnemonic):
         pytest.param("EX (SP),HL", "HL", "HL", id="exchange-with-the-stack"),
         pytest.param("JP nn", "", "", id="jump-touches-nothing"),
         pytest.param("JP C,nn", "", "", id="condition-is-not-a-register"),
+        pytest.param("JR NC,e", "", "", id="relative-jump-touches-nothing"),
+        pytest.param("DJNZ e", "B", "B", id="djnz-counts-in-b"),
         pytest.param("CP n", "A", "", id="compare-keeps-a"),
         pytest.param("OR A", "A", "", id="or-with-itself-keeps-a"),
         pytest.param("LD (HL),E", "EHL", "", id="store-reads-address-and-value"),
@@ -94,7 +96,7 @@ def test_effect_of_instructions_the_emulator_check_leaves_out(mnemonic, reads, w
     )
 
 
-@pytest.mark.parametrize("mnemonic", ["CALL nn", "RET", "HALT"])
+@pytest.mark.parametrize("mnemonic", ["CALL nn", "RET", "RET NZ", "HALT"])
 def test_effect_assumes_everything_where_control_leaves(mnemonic):
     assert effect(mnemonic) == (ALL, ALL), (
         f"{mnemonic} should count as reading and writing every register"

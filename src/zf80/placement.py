@@ -69,22 +69,26 @@ def weighted_ticks(allocation: Allocation, level: Level = DEFAULT) -> int:
 
 def estimate(allocation: Allocation, level: Level = DEFAULT) -> Estimate:
     """The weighted T-states of the generated code and its bytes."""
-    function = allocation.function
-    weights = {
-        block_label(function.name, block): weight
-        for block, weight in (function.passes or block_weights(function)).items()
-    }
+    weights = label_weights(allocation.function)
     code = register_code(allocation, level)
     weight, total = 1, 0
     for item in code:
         if isinstance(item, Label):
-            weight = _weight_from(item.name, weights, weight)
+            weight = weight_from(item.name, weights, weight)
         elif isinstance(item, Instruction):
             total += item.opcode.ticks * weight
     return Estimate(total, size_of(code))
 
 
-def _weight_from(label: str, weights: dict[str, int], so_far: int) -> int:
+def label_weights(function: Function) -> dict[str, int]:
+    """How often the code under each block's label runs for one run of the word."""
+    return {
+        block_label(function.name, block): weight
+        for block, weight in (function.passes or block_weights(function)).items()
+    }
+
+
+def weight_from(label: str, weights: dict[str, int], so_far: int) -> int:
     """What code weighs from a label on. A label that is no block's keeps the
     weight before it, unless it marks code that is seldom reached."""
     if is_seldom(label):

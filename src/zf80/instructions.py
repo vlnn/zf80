@@ -9,21 +9,39 @@ WORD_MASK = 0xFFFF
 
 
 class Operand(Enum):
-    NONE = 0
-    BYTE = 1
-    WORD = 2
+    """RELATIVE is one byte, the distance from the instruction after this
+    one to a label."""
+
+    NONE = "none"
+    BYTE = "byte"
+    WORD = "word"
+    RELATIVE = "relative"
+
+    @property
+    def size(self) -> int:
+        return OPERAND_SIZES[self]
+
+
+OPERAND_SIZES = {Operand.NONE: 0, Operand.BYTE: 1, Operand.WORD: 2, Operand.RELATIVE: 1}
+REACH = range(-128, 128)
 
 
 @dataclass(frozen=True)
 class Opcode:
+    """`ticks` is what the instruction takes, and for one that jumps only
+    on a condition what it takes when it jumps. `ticks_passing` is what
+    such a one takes when it goes on to the next instruction instead, where
+    that differs."""
+
     mnemonic: str
     encoding: bytes
     operand: Operand
     ticks: int
+    ticks_passing: int | None = None
 
     @property
     def size(self) -> int:
-        return len(self.encoding) + self.operand.value
+        return len(self.encoding) + self.operand.size
 
 
 REGISTER_CODES = {"B": 0, "C": 1, "D": 2, "E": 3, "H": 4, "L": 5, "A": 7}
@@ -52,6 +70,7 @@ def _fixed_rows() -> list[Row]:
         ("JP PE,nn", "ea", Operand.WORD, 10),
         ("JP P,nn", "f2", Operand.WORD, 10),
         ("JP M,nn", "fa", Operand.WORD, 10),
+        ("JR e", "18", Operand.RELATIVE, 12),
         ("SBC A,n", "de", Operand.BYTE, 7),
         ("ADC A,n", "ce", Operand.BYTE, 7),
         ("CALL nn", "cd", Operand.WORD, 17),
@@ -139,6 +158,23 @@ def _memory_rows() -> list[Row]:
     return rows
 
 
+CONDITION_CODES = {"NZ": 0, "Z": 1, "NC": 2, "C": 3, "PO": 4, "PE": 5, "P": 6, "M": 7}
+RELATIVE_CONDITIONS = ("NZ", "Z", "NC", "C")
+
+
+def _two_timed() -> list[Opcode]:
+    """The jumps and returns that take less time when they do not happen."""
+    relative = [
+        Opcode(f"JR {condition},e", bytes([0x20 | CONDITION_CODES[condition] << 3]), Operand.RELATIVE, 12, 7)
+        for condition in RELATIVE_CONDITIONS
+    ]
+    returns = [
+        Opcode(f"RET {condition}", bytes([0xC0 | code << 3]), Operand.NONE, 11, 5)
+        for condition, code in CONDITION_CODES.items()
+    ]
+    return [*relative, *returns, Opcode("DJNZ e", b"\x10", Operand.RELATIVE, 13, 8)]
+
+
 def _pair_rows() -> list[Row]:
     rows: list[Row] = []
     for pair, code in PAIR_CODES.items():
@@ -165,7 +201,7 @@ OPCODES = {
         *_shift_rows(),
         *_pair_rows(),
     )
-}
+} | {opcode.mnemonic: opcode for opcode in _two_timed()}
 
 
 OperandValue = int | str | Offset | Half | None
@@ -270,8 +306,8 @@ def assemble(items: Iterable[Item], org: int) -> Assembly:
     placed = tuple(_placed(items, org))
     symbols = _symbols(placed)
     sections: dict[int | None, bytearray] = {None: bytearray()}
-    for page, _, item in placed:
-        sections.setdefault(page, bytearray()).extend(_encoded(item, symbols))
+    for page, address, item in placed:
+        sections.setdefault(page, bytearray()).extend(_encoded(item, symbols, address))
     image = bytes(sections.pop(None))
     _check_fits(image, org, MEMORY_SIZE, "memory")
     for page, content in sections.items():
@@ -329,7 +365,9 @@ def _check_operand(opcode: Opcode, operand: OperandValue) -> None:
         raise ValueError(f"{opcode.mnemonic} takes no operand")
     if opcode.operand is not Operand.NONE and operand is None:
         raise ValueError(f"{opcode.mnemonic} needs an operand")
-    bits = 8 * opcode.operand.value
+    if opcode.operand is Operand.RELATIVE and not isinstance(operand, str):
+        raise ValueError(f"{opcode.mnemonic} needs a label to measure the distance to")
+    bits = 8 * opcode.operand.size
     if isinstance(operand, int) and not 0 <= operand < 1 << bits:
         raise ValueError(f"operand {operand} does not fit in {bits} bits")
     if is_place(operand) and opcode.operand is Operand.BYTE:
@@ -366,8 +404,11 @@ def _size(item: Item) -> int:
             return 0
 
 
-def _encoded(item: Item, symbols: dict[str, int]) -> bytes:
+def _encoded(item: Item, symbols: dict[str, int], address: int = 0) -> bytes:
+    """`address` is where the item goes, which a relative jump measures from."""
     match item:
+        case Instruction(opcode, operand) if opcode.operand is Operand.RELATIVE:
+            return opcode.encoding + _distance(item, address, symbols)
         case Instruction(opcode, operand):
             return opcode.encoding + _operand_bytes(opcode, operand, symbols)
         case Space(size):
@@ -383,7 +424,18 @@ def _encoded(item: Item, symbols: dict[str, int]) -> bytes:
 def _operand_bytes(opcode: Opcode, operand: OperandValue, symbols: dict[str, int]) -> bytes:
     if operand is None:
         return b""
-    return _number(operand, symbols).to_bytes(opcode.operand.value, "little")
+    return _number(operand, symbols).to_bytes(opcode.operand.size, "little")
+
+
+def _distance(item: Instruction, address: int, symbols: dict[str, int]) -> bytes:
+    """From the instruction after a relative jump to its label, in one signed byte."""
+    distance = _resolved(item.operand, symbols) - (address + item.opcode.size)
+    if distance not in REACH:
+        raise ValueError(
+            f"'{item.operand}' is {distance} bytes from {item.opcode.mnemonic}, "
+            f"which reaches from {REACH.start} to {REACH.stop - 1}"
+        )
+    return distance.to_bytes(1, "little", signed=True)
 
 
 def _number(operand: int | str | Offset | Half, symbols: dict[str, int]) -> int:

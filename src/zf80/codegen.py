@@ -55,7 +55,8 @@ from zf80.levels import DEFAULT, Level
 from zf80.machines import PAGE_AT_START, SPECTRUM_48K, Machine
 from zf80.lower import ENTRY, words_referred_to
 from zf80.errors import CompileError
-from zf80.placement import placed
+from zf80.jumps import shortened
+from zf80.placement import label_weights, placed
 from zf80.regalloc import ABI_REGISTERS
 from zf80.regcode import register_code
 from zf80.runtime import (
@@ -69,7 +70,7 @@ from zf80.runtime import (
 SLOT_SIZE = 2
 JUMP = OPCODES["JP nn"].encoding
 CALL = "CALL nn"
-GOING_TO_A_WORD = (CALL, "JP nn")
+GOING_TO_A_WORD = (CALL, "JP nn", "JR e")
 FILLING_THE_TABLE = "interrupt table fill"
 BYTE_MASK = 0xFF
 
@@ -107,7 +108,8 @@ def generate(
     seen = {**module.windows, **homes}
     in_frames = _needs_the_frame_interrupt(module)
     installing = _frame_interrupt_installed(machine) if in_frames else ()
-    startup = _switching_pages(_startup(module.functions[ENTRY], installing), None, seen)
+    starting = _switching_pages(_startup(module.functions[ENTRY], installing), None, seen)
+    startup = shortened(starting, {}, level)
     resident: list[Item] = []
     paged: dict[int, list[Item]] = {}
     for name, code in codes.items():
@@ -122,9 +124,7 @@ def generate(
         *startup,
         *_assumed(module),
         *resident,
-        *_routines_called(
-            [*resident, *in_pages], COMPACT if level.compact_routines else ROUTINES
-        ),
+        *_routines_called([*resident, *in_pages], level),
         *_vectors(module),
         *(_frame_interrupt() if in_frames else ()),
         *_far_entries(entered, machine),
@@ -193,7 +193,8 @@ def _function_code(
     slots = list(_result_slots(function))
     for slot in allocation.spill_slots:
         slots += [Label(slot), Space(SLOT_SIZE)]
-    return register_code(allocation, level), slots
+    code = shortened(register_code(allocation, level), label_weights(function), level)
+    return code, slots
 
 
 def _switching_pages(
@@ -257,13 +258,17 @@ def _vectors(module: Module) -> Iterator[Item]:
         yield instruction("RET")
 
 
-def _routines_called(code: Iterable[Item], routines: dict[str, Routine]) -> Iterator[Item]:
+def _routines_called(code: Iterable[Item], level: Level) -> Iterator[Item]:
     """The routines some instruction of `code` refers to. One that is
-    written in place everywhere is referred to by none."""
+    written in place everywhere is referred to by none. Their jumps are
+    made short only where size is all that counts: which way a routine's
+    jumps go depends on the numbers it is given."""
+    routines = COMPACT if level.compact_routines else ROUTINES
     used = {item.operand for item in code if isinstance(item, Instruction)}
     for name in sorted(routines):
         if word_label(name) in used:
-            yield from routines[name].items
+            items = list(routines[name].items)
+            yield from shortened(items, {}, level) if level.short_jump_loss is None else items
 
 
 def _data(module: Module) -> Iterator[Item]:

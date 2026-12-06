@@ -11,7 +11,8 @@ ARITHMETIC = ("ADD", "ADC", "SUB", "SBC", "AND", "OR", "XOR")
 IN_PLACE = ("INC", "DEC", "RL", "RR", "SLA", "SRL")
 ROTATE_A = ("RLCA", "RLA")
 LEAVE_A_AS_IT_IS = ("OR A", "AND A")
-TOUCH_NOTHING = ("NOP", "DI", "JP")
+TOUCH_NOTHING = ("NOP", "DI", "JP", "JR")
+COUNT_IN_B = ("DJNZ",)
 PORT = frozenset("BC")
 PORT_ACCESS = {
     "IN A,(C)": (PORT, ACCUMULATOR),
@@ -44,6 +45,8 @@ def effect(mnemonic: str) -> Effect:
         return Effect(ACCUMULATOR | _named(operands[0]), NONE)
     if name in IN_PLACE:
         return Effect(_named(operands[0]), _named(operands[0]))
+    if name in COUNT_IN_B:
+        return Effect(frozenset("B"), frozenset("B"))
     if name in ROTATE_A:
         return Effect(ACCUMULATOR, ACCUMULATOR)
     if name == "PUSH":
