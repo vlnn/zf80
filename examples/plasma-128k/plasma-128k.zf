@@ -79,9 +79,7 @@ bytes: wave
 \ A growing phase moves the picture toward column 0 or row 0, so left and
 \ up are +1.
 
-$FBFE constant row-qwert
-$FDFE constant row-asdfg
-$DFFE constant row-poiuy
+include io.zf
 
 1 constant key-q
 1 constant key-a
@@ -91,15 +89,14 @@ $DFFE constant row-poiuy
 0 value heading-x
 0 value heading-y
 
-: keys-down ( row -- keys )         p@ $FF xor ;
 : down? ( keys key -- 0|1 )         and 0= 1+ ;
 
 : wanted-x ( -- dx )
-    row-poiuy keys-down  dup key-o down?  swap key-p down?  - ;
+    io.row-poiuy io.keys  dup key-o down?  swap key-p down?  - ;
 
 : wanted-y ( -- dy )
-    row-qwert keys-down key-q down?
-    row-asdfg keys-down key-a down?  - ;
+    io.row-qwert io.keys key-q down?
+    io.row-asdfg io.keys key-a down?  - ;
 
 : head ( dx dy -- )                 to heading-y  to heading-x ;
 

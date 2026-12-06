@@ -1,0 +1,51 @@
+\ The beeper: the speaker behind bit 4 of port #FE.
+\
+\   include sound.zf
+\   2000 0 sound.beep        middle C for a fifth of a second
+\
+\ BEEP takes a duration in tenths of a millisecond and a pitch in semitones
+\ from middle C, -35 to 69. The program does nothing else while it sounds.
+
+include io.zf
+
+module sound
+
+\ A half wave takes 310 T-states and 41 for each count of its delay, so the
+\ highest notes come out lower than asked. The second table is the half
+\ waves in 409.6 ms. That is how TONE compiles at -O2 and -O3; at -Os a
+\ half wave takes 27 T-states more and the notes above the treble stave
+\ are up to 4% flat.
+
+cells: delays
+  1224 1155 1090 1028 970 915 864 815 768 725 684 645
+  608 574 541 510 481 454 428 404 380 359 338 319
+  300 283 267 251 237 223 210 198 186 176 165 156
+  146 138 130 122 115 108 101 95 89 84 79 74
+  69 65 61 57 54 50 47 44 41 38 36 33
+  31 29 27 25 23 21 20 18 17 15 14 13
+  12 11 10 9 8 7 6 5 5 4 3 3
+  2 2 1 1 0 0 0 0 0 0 0 0
+  0 0 0 0 0 0 0 0 0 ;
+
+cells: counts
+  28 30 32 34 36 38 40 43 45 48 51 54
+  57 60 64 68 72 76 80 85 90 95 101 107
+  114 120 127 135 143 152 161 170 181 190 203 214
+  228 240 254 270 285 303 322 341 362 382 404 429
+  457 482 510 542 568 607 641 678 720 767 803 862
+  907 956 1012 1074 1144 1224 1269 1368 1424 1550 1622 1701
+  1788 1884 1991 2111 2247 2401 2578 2784 2784 3024 3311 3311
+  3657 3657 4084 4084 4625 4625 4625 4625 4625 4625 4625 4625
+  4625 4625 4625 4625 4625 4625 4625 4625 4625 ;
+
+variable filler
+
+: flip ( -- )                   io.speaker 16 xor  dup to io.speaker  io.border-colour or  $FE p! ;
+: tone ( count delay -- )       count times  flip  delay times  i filler c!  next  next ; noinline
+: beep ( duration pitch -- )
+    35 + 2*
+    dup counts + @  rot um*  16 * swap 4096 u/ +
+    dup 0= if  1+  then
+    swap delays + @  tone ; noinline
+
+end

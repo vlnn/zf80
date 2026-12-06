@@ -44,9 +44,10 @@ bytes: hi-name  'I' 'A' 'N' ;
 \ clear to walk on, and anything else is a mine to the player.
 
 include screen.zf
+include io.zf
+include sound.zf
 
 0 value attr           0 value at-row         0 value at-col
-0 value speaker        0 value border-now     variable scratch
 0 value key-got        0 value chosen         0 value reach
 
 : at ( row col -- )              to at-col  to at-row ; noinline
@@ -84,7 +85,6 @@ create digits 6 allot
 : flashing ( -- )               attr $80 or to attr ;
 : inverse ( -- )                attr  dup $C0 and  over 7 and 8 * or  swap 8 u/ 7 and or  to attr ;
 
-: border ( colour -- )           dup to border-now  speaker or  $FE p! ; noinline
 : recolour ( row col n -- )     row col screen.colour  n walk  attr swap c!  next ; noinline
 : cls ( -- )
     screen.start 6144 walk  0 swap c!  next
@@ -154,62 +154,16 @@ create s-new-high   z" A NEW HIGH SCORE !"
 : over-80? ( -- flag )          rnd 52429 u< 0= ;
 : over-70? ( -- flag )          rnd 45876 u< 0= ;
 
-\ BEEP: a duration in tenths of a millisecond and a pitch in semitones from
-\ middle C, -35 to 69. A half wave takes 310 T-states and 41 for each count
-\ of its delay; the second table is the half waves in 409.6 ms.
-
-cells: tone-delays
-  1224 1155 1090 1028 970 915 864 815 768 725 684 645
-  608 574 541 510 481 454 428 404 380 359 338 319
-  300 283 267 251 237 223 210 198 186 176 165 156
-  146 138 130 122 115 108 101 95 89 84 79 74
-  69 65 61 57 54 50 47 44 41 38 36 33
-  31 29 27 25 23 21 20 18 17 15 14 13
-  12 11 10 9 8 7 6 5 5 4 3 3
-  2 2 1 1 0 0 0 0 0 0 0 0
-  0 0 0 0 0 0 0 0 0 ;
-
-cells: tone-counts
-  28 30 32 34 36 38 40 43 45 48 51 54
-  57 60 64 68 72 76 80 85 90 95 101 107
-  114 120 127 135 143 152 161 170 181 190 203 214
-  228 240 254 270 285 303 322 341 362 382 404 429
-  457 482 510 542 568 607 641 678 720 767 803 862
-  907 956 1012 1074 1144 1224 1269 1368 1424 1550 1622 1701
-  1788 1884 1991 2111 2247 2401 2578 2784 2784 3024 3311 3311
-  3657 3657 4084 4084 4625 4625 4625 4625 4625 4625 4625 4625
-  4625 4625 4625 4625 4625 4625 4625 4625 4625 ;
-
-: flip ( -- )                   speaker 16 xor  dup to speaker  border-now or  $FE p! ;
-: tone ( count delay -- )       count times  flip  delay times  i scratch c!  next  next ; noinline
 : beep ( duration pitch -- )
-    unhurried @ 0= if  2drop exit  then
-    35 + 2*
-    dup tone-counts + @  rot um*  16 * swap 4096 u/ +
-    dup 0= if  1+  then
-    swap tone-delays + @  tone ; noinline
+    unhurried @ if  sound.beep  else  2drop  then ; noinline
 
 : wait ( n -- )                  unhurried @ if  times  sync  next  else  drop  then ; noinline
-: stripe ( colour -- )           border  130 lines pause ; noinline
+: stripe ( colour -- )           io.border  130 lines pause ; noinline
 
-bytes: key-chars
-  0 'Z' 'X' 'C' 'V'      'A' 'S' 'D' 'F' 'G'
-  'Q' 'W' 'E' 'R' 'T'    '1' '2' '3' '4' '5'
-  '0' '9' '8' '7' '6'    'P' 'O' 'I' 'U' 'Y'
-  0 'L' 'K' 'J' 'H'      0 0 'M' 'N' 'B' ;
-cells: key-rows  $FEFE $FDFE $FBFE $F7FE $EFFE $DFFE $BFFE $7FFE ;
-
-: row-down ( row -- keys )      p@ $FF xor $1F and ;
-: bit ( n -- mask )             1 swap times  2*  next ;
-: row-char ( r -- char )
-    dup 2* key-rows + @ row-down  0
-    5 times  over i bit and if  drop  over 5 * i + key-chars + c@  then  next
-    nip nip ;
-: inkey ( -- char )             0  8 times  i row-char  dup if  nip  else  drop  then  next ; noinline
-: answer ( prompt -- char )      to stage  begin  sync  inkey  dup to key-got  until
+: answer ( prompt -- char )      to stage  begin  sync  io.pressed  dup to key-got  until
                                 0 to stage  1 +to answers  key-got ; noinline
-: s-down? ( -- flag )           $FDFE row-down 2 and ;
-: e-down? ( -- flag )           $FBFE row-down 4 and ;
+: s-down? ( -- flag )           io.row-asdfg io.keys 2 and ;
+: e-down? ( -- flag )           io.row-qwert io.keys 4 and ;
 
 \ ---------------------------------------------------------------------------
 \ The player's steps, kept for the bug and the replay                14, 537
@@ -235,7 +189,7 @@ create trail 4000 allot
     0 17 at  z" NO." type  level number  s-score type  score number ; noinline
 
 : fresh-level ( -- )                                                 \ 10-36
-    border-colour border  plain cls  9 wait
+    border-colour io.border  plain cls  9 wait
     21 to x  15 to y  0 to trail-length  record
     21 to xx  15 to yy  0 to ti  21 to oldx  15 to oldy
     g-man to man
@@ -310,8 +264,8 @@ create trail 4000 allot
     0 15 at  plain  g-bug show  g-bug show
     1 15 at  2 fences
     3000 -12 beep
-    14 times  i 2 u/ border  30 i beep  20 30 i + beep  2 wait  next
-    2 border
+    14 times  i 2 u/ io.border  30 i beep  20 30 i + beep  2 wait  next
+    2 io.border
     3 10 for row  row ss 1+ at  unseen flashing  9 spaces  next
     paper 2 colours  walls  30 wait
     paper 1 colours  walls  30 wait
@@ -352,10 +306,10 @@ create trail 4000 allot
 
 : open-gap ( -- )                                                    \ 604
     8 12 at  plain flashing  z" GAP OPEN" type
-    1 40 for n  10  n 4 u/ 30 +  beep  0 border  7 border  2 wait  n 1 and wait  next
+    1 40 for n  10  n 4 u/ 30 +  beep  0 io.border  7 io.border  2 wait  n 1 and wait  next
     1 15 at  plain  2 spaces
     8 12 at  8 spaces
-    2 border ; noinline
+    2 io.border ; noinline
 
 \ The spreader crosses one row. It clears the cell it is on, hidden mine
 \ or not, and lays a mine that shows behind it, a row up or down or on its
@@ -407,7 +361,7 @@ create trail 4000 allot
 \ 6 is left, 7 right, 8 up and 9 down, and only one of them at a time.
 
 : steer ( -- )                                                        \ 520-522
-    $EFFE row-down
+    io.row-09876 io.keys
     dup 2 = if  1 +to x  then
     dup 4 = if  -1 +to x  then
     x 22 = if  21 to x  then
@@ -532,7 +486,7 @@ bytes: out-papers  1 1 2 3 3 4 5 5 ;
 
 : stripes ( -- )                unhurried @ if
                                   80 times  1 stripe 2 stripe 3 stripe 4 stripe 5 stripe 6 stripe  next
-                                else  6 border  then ;
+                                else  6 io.border  then ;
 
 : pay-bonus ( -- )                                                   \ 3015
     bonus +to score
@@ -547,8 +501,8 @@ bytes: out-papers  1 1 2 3 3 4 5 5 ;
     z"   LEVEL " type  level number  z"    SPEED SCORE = " type  ss number  3 spaces
     level 1 =  ss 100 <  and if  0 31 at  1 9 colours  32 emit-char  then
     1 0 at  plain  g-fence show
-    15 36 for n  110  n 5 * 14 u/ 50 +  beep  2 border  7 border  0 border  3 wait  next
-    border-colour border
+    15 36 for n  110  n 5 * 14 u/ 50 +  beep  2 io.border  7 io.border  0 io.border  3 wait  next
+    border-colour io.border
     bonus if  pay-bonus  then
     replay
     28 4 for pitch by 6  50 pitch beep  next
@@ -592,20 +546,20 @@ bytes: out-papers  1 1 2 3 3 4 5 5 ;
     begin
       g-damsel-a g-damsel-b dancers  sync  3 wait
       g-damsel-b g-damsel-a dancers  sync  3 wait
-      inkey  dup to key-got
+      io.pressed  dup to key-got
     until
     0 to stage  1 +to answers
     key-got 'I' = if  instructions  then
     2 1 at  plain  30 spaces ; noinline
 
-: fanfare ( -- )                12 times  45 -10 beep  i 3 and 1+ border  1 wait  next
+: fanfare ( -- )                12 times  45 -10 beep  i 3 and 1+ io.border  1 wait  next
                                 1500 12 beep  1500 16 beep  1500 19 beep  1500 24 beep
                                 1500 19 beep  1500 24 beep  1500 28 beep  3000 31 beep ;
 
 : new-high ( -- )
     unhurried @ if
       50 times  1 stripe  2 stripe  3 stripe  4 stripe  next
-      50 times  6 border  2 border  20  45 i 10 u/ -  beep  6 border  4 wait  next
+      50 times  6 io.border  2 io.border  20  45 i 10 u/ -  beep  6 io.border  4 wait  next
     then
     4 times  8 times  10 7 at  paper i colours  s-new-high type  40  50 i -  beep  3 wait  next  next
     10 7 at  plain  s-new-high type
@@ -623,7 +577,7 @@ bytes: out-papers  1 1 2 3 3 4 5 5 ;
     score to hi-score
     21 0 at  7 0 colours  z"          WELL DONE " type  hi-name 3 type-n  10 spaces
     fanfare
-    border-colour border
+    border-colour io.border
     10 7 at  plain  18 spaces  40 wait ; noinline
 
 : die ( -- )
@@ -715,11 +669,11 @@ cells: start-bonuses  0 250 750 1500 2200 2700 3500 4200 ;
     30  15 times
       dup worm-at  1-
       i 100 * 150 +  dup 8 beep  dup 12 beep  16 beep
-      7 rnd* border  10 wait
+      7 rnd* io.border  10 wait
     next
     16 times
       dup worm-at  dup if  1-  then
-      100 8 beep  7 rnd* border  100 12 beep  50 16 beep  12 wait
+      100 8 beep  7 rnd* io.border  100 12 beep  50 16 beep  12 wait
     next  drop
     0 0 at  7 9 colours  32 emit-char
     3 times  paper 0 colours  burst  45 wait  paper 7 colours  burst  45 wait  next
@@ -728,9 +682,9 @@ cells: start-bonuses  0 250 750 1500 2200 2700 3500 4200 ;
     2000 +to score
     8 times
       x y at  7 i - 9 colours  man show
-      14 times  20  57 i - beep  i 7 and border  4 wait  next
+      14 times  20  57 i - beep  i 7 and io.border  4 wait  next
     next
-    0 to border-now  0 border
+    0 io.border
     0 7 colours  cls
     1 60 for n  80  n 2 u/ beep  next
     3 11 at  6 2 colours bright flashing  z" WELL DONE !" type
@@ -747,7 +701,7 @@ cells: start-bonuses  0 250 750 1500 2200 2700 3500 4200 ;
 \ The title and the instructions, which are this program's own words
 \ ---------------------------------------------------------------------------
 
-: page ( p -- )                 dup border  7 colours  cls ;
+: page ( p -- )                 dup io.border  7 colours  cls ;
 
 : instructions ( -- )
     1 page
@@ -758,8 +712,8 @@ cells: start-bonuses  0 250 750 1500 2200 2700 3500 4200 ;
     15 1 at  z" YOU HAVE ONE LIFE" type
     21 21 at  inverse  z" PRESS A KEY" type
     10 wait
-    begin  sync  inkey 0=  until
-    begin  sync  inkey  until ; noinline
+    begin  sync  io.pressed 0=  until
+    begin  sync  io.pressed  until ; noinline
 
 : title ( -- )
     begin

@@ -1,0 +1,50 @@
+\ Port #FE of the Spectrum: the keyboard is read from it, and the border
+\ and the speaker are written to it.
+\
+\   include io.zf
+\   io.row-qwert io.keys 1 and if  ...  then      Q is held
+\   io.pressed                                     the character of a key held now, or 0
+\   2 io.border
+
+module io
+
+\ The eight half rows, each named by its keys from bit 0 to bit 4.
+
+$FEFE constant row-caps-zxcv
+$FDFE constant row-asdfg
+$FBFE constant row-qwert
+$F7FE constant row-12345
+$EFFE constant row-09876
+$DFFE constant row-poiuy
+$BFFE constant row-enter-lkjh
+$7FFE constant row-space-sym-mnb
+
+cells: rows
+  row-caps-zxcv  row-asdfg  row-qwert  row-12345
+  row-09876  row-poiuy  row-enter-lkjh  row-space-sym-mnb ;
+
+\ ENTER is 13 and SPACE 32. The two shifts are 0: alone they are no key.
+
+bytes: chars
+  0 'Z' 'X' 'C' 'V'       'A' 'S' 'D' 'F' 'G'
+  'Q' 'W' 'E' 'R' 'T'     '1' '2' '3' '4' '5'
+  '0' '9' '8' '7' '6'     'P' 'O' 'I' 'U' 'Y'
+  13 'L' 'K' 'J' 'H'      32 0 'M' 'N' 'B' ;
+
+: keys ( row -- bits )          p@ $FF xor $1F and ;
+: bit ( n -- mask )             1 swap times  2*  next ;
+: char-in ( r -- char )
+    r 2* rows + @ keys  0
+    5 times  over i bit and if  r 5 * i + chars + c@  dup if  nip  else  drop  then  then  next
+    nip ;
+: pressed ( -- char )           0  8 times  i char-in  dup if  nip  else  drop  then  next ; noinline
+
+\ Bits 0 to 2 written to the port are the border and bit 4 is the speaker,
+\ so each is written with the other as it was.
+
+0 value border-colour
+0 value speaker
+
+: border ( colour -- )          dup to border-colour  speaker or  $FE p! ; noinline
+
+end

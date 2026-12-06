@@ -674,6 +674,41 @@ bytes: box   $FF $81 $81 $81 $81 $81 $81 $FF ;
 \ main leaves 255 129 71
 ```
 
+`io.zf` is port #FE: the keyboard read from it, the border written to it.
+A row is one of the keyboard's eight half rows, named by its keys from
+bit 0 to bit 4.
+
+| Word | Stack effect | Meaning |
+|---|---|---|
+| `io.keys` | `( row -- bits )` | the keys of a row held now, a 1 for each, in bits 0 to 4 |
+| `io.pressed` | `( -- char )` | the character of a key held now, or 0; ENTER is 13, SPACE 32, a shift alone is no key |
+| `io.border` | `( colour -- )` | sets the border, 0 to 7, and leaves the speaker as it was |
+| `io.row-caps-zxcv` `io.row-asdfg` `io.row-qwert` `io.row-12345` | `( -- row )` | the left half rows, bottom to top |
+| `io.row-09876` `io.row-poiuy` `io.row-enter-lkjh` `io.row-space-sym-mnb` | `( -- row )` | the right half rows, top to bottom |
+
+```forth
+include io.zf
+
+: q-held? ( -- flag )   io.row-qwert io.keys 1 and ;
+
+: main ( -- a b )   2 io.border  q-held?  io.pressed ;
+\ main leaves 0 0
+```
+
+`sound.zf` is the beeper, the speaker behind bit 4 of the same port. It
+includes `io.zf`, so that a beep keeps the border and a new border keeps
+the speaker.
+
+| Word | Stack effect | Meaning |
+|---|---|---|
+| `sound.beep` | `( duration pitch -- )` | a note: tenths of a millisecond, and semitones from middle C, −35 to 69 |
+| `sound.tone` | `( count delay -- )` | count half waves, each 310 T-states and 41 more for each count of delay |
+| `sound.flip` | `( -- )` | moves the speaker the other way |
+
+The program does nothing else while a beep sounds. The beeper is timed
+for the code of `-O2` and `-O3`; at `-Os` a half wave is 27 T-states
+longer and the highest notes are up to 4% flat.
+
 `ay.zf` drives the sound chip of the 128:
 
 | Word | Stack effect | Meaning |

@@ -115,9 +115,18 @@ begun at levels 3 to 8.
 
 ## Why so many words say NOINLINE
 
-As in the Tetris, `; noinline` keeps a word a call, and 62 words here end
-in it. With the eighteen small ones among them inlined, such as `at`,
-`show` and `wait`, the build took a minute and a half and came to 26 700
-bytes. Each of the 62 was behind a vector before the language had
-`NOINLINE`; without the vectors the program is 19 418 bytes where it was
-20 039.
+As in the Tetris, `; noinline` keeps a word a call. 59 words here end in
+it, and so do four of the library's that the game uses. With the eighteen
+small ones among them inlined, such as `at`, `show` and `wait`, the build
+took a minute and a half and came to 26 700 bytes. Each was behind a
+vector before the language had `NOINLINE`; without the vectors the
+program was 19 418 bytes where it had been 20 039.
+
+## What comes from the library
+
+The game includes three files of the compiler's library and has no words
+of its own for what they do: `screen.zf` for where a cell's pixels and
+colour are, `io.zf` for the keyboard and the border, and `sound.zf` for
+the beeper, which was written for this game and moved there. `io.pressed`
+also answers to ENTER and SPACE, as `INKEY$` does and the game's own
+table did not.
