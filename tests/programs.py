@@ -679,6 +679,13 @@ PROGRAMS = [
         id="constant-sizes-data",
     ),
     pytest.param("create b 2 allot : main 5 b ! b @ negate ;", (65531,), id="negate"),
+    pytest.param("create b 2 allot : main 5 b ! b @ cells  0 cells ;", (10, 0), id="cells"),
+    pytest.param("cells: t 7 8 9 ; : main t cell+ @  t cell+ cell+ @ ;", (8, 9), id="cell-plus"),
+    pytest.param("cells: t 7 8 9 ; : main t 2 cells + @ ;", (9,), id="cells-index-a-table"),
+    pytest.param("create b 2 allot : main 5 b ! b @ 3 min  b @ 9 min ;", (3, 5), id="min"),
+    pytest.param("create b 2 allot : main 5 b ! b @ 3 max  b @ 9 max ;", (5, 9), id="max"),
+    pytest.param("create b 2 allot : main -5 b ! b @ 3 min  b @ 3 max ;", (65531, 3), id="min-max-are-signed"),
+    pytest.param("create b 2 allot : main 4 b ! b @ dup min  b @ dup max ;", (4, 4), id="min-max-of-equals"),
     pytest.param(
         "create w 4 allot : pair ( a b -- a b ) w 2 + ! w ! w @ w 2 + @ ; : main -9 9 pair abs swap abs ;",
         (9, 9),

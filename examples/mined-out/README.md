@@ -122,6 +122,15 @@ took a minute and a half and came to 26 700 bytes. Each was behind a
 vector before the language had `NOINLINE`; without the vectors the
 program was 19 418 bytes where it had been 20 039.
 
+## Numbers and names
+
+The colours, the rows of the screen, the levels, the keys and the numbers
+of the rules have names: `red white colours`, `bottom-row`, `gap-level`,
+`mines-to-open`. Most numbers are numbers still, some 420 of them: where
+a thing is printed, how many cells it takes, how long a wait is and what
+a flourish plays, as in the listing, whose `PRINT AT 21,19` and `BEEP
+.002,35` they port line for line.
+
 ## What comes from the library
 
 The game includes three files of the compiler's library and has no words

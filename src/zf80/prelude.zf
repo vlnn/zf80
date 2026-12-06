@@ -11,6 +11,10 @@
 : umod  ( a b -- remainder ) u/mod drop ;
 : negate ( n -- n )          0 swap - ;
 : abs   ( n -- u )           dup 0 < if negate then ;
+: min   ( a b -- lesser )    2dup > if nip else drop then ;
+: max   ( a b -- greater )   2dup < if nip else drop then ;
+: cells ( n -- bytes )       2* ;
+: cell+ ( addr -- addr )     2 + ;
 : /mod  ( a b -- remainder quotient )
   a abs  b abs  u/mod
   a b xor 0 < if negate then

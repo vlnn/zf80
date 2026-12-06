@@ -1504,6 +1504,33 @@ checks on every push.**
   Ruff is not run
   there: `main` has 57 findings of its own to clear first.
 
+**After milestone 7: the examples read again for names and small words.**
+
+- **`MIN`, `MAX`, `CELLS` and `CELL+` are in the prelude,** because the
+  examples wanted them: `top-level min`, `k cells kicks + @`.
+- **The Tetris** has no word of more than a few lines left that does two
+  things. The walk over a piece's four blocks is a `FOR` with the block
+  named, where it juggled an offset on the stack; `note-column` is four
+  words; `lock`, `spawn`, `reset` and `game-over` are a line each. It plays
+  the same reference game and is 7 547 bytes where it was 7 462. The
+  game takes 228.6 million T-states where it took 211.1 million: the
+  machine's thinking is 8% slower for it.
+- **Mined Out** names its colours, rows, sizes, levels, keys and the
+  numbers of its rules, and its longest words are cut into scenes made of
+  their own lines: `die` is `explode`, `mark-the-spot` and `ask-again`;
+  `win` has `worm-crawls-out`, `celebrate`, `pay-the-rescue` and
+  `well-done-page`. Naming the numbers changed no compiled byte; after the
+  cuts the program is still 19 426 bytes and still matches the original at
+  every key.
+- **What Mined Out keeps as numbers:** some 420 of them, which is most.
+  They are where each thing is printed, how many cells it takes, how long
+  each wait is, and the notes and the arithmetic of each flourish: the
+  listing's own `PRINT AT 21,19` and `BEEP .002,35`, ported line for
+  line. A name for each would say little more than the number. Tables of
+  scenes would be the way to lift them out, and that is another program.
+- **The plasma** was in small words already; `wrapped`, `colour` and
+  `as-paper` replace `mod32`, the body of `plasma-attr` and `3lshift`.
+
 ### What comes next
 
 **Where the par gate stands.** The suite is at 0.918× of x80cc at `-O2`

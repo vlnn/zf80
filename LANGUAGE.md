@@ -151,6 +151,7 @@ Stack words generate no code. They only say which value is meant.
 | `U2/` | `( u -- u )` | shifts right, zero from the left |
 | `NEGATE` | `( n -- n )` | |
 | `ABS` | `( n -- u )` | |
+| `MIN` `MAX` | `( a b -- c )` | the lesser and the greater, signed |
 | `AND` `OR` `XOR` | `( a b -- c )` | bit by bit |
 | `ROL8` | `( b -- b )` | rotates the low byte left by one; result is a byte |
 | `U/MOD` | `( a b -- remainder quotient )` | unsigned |
@@ -196,6 +197,8 @@ How multiplication and division compile:
 | `!` | `( n addr -- )` | writes a cell |
 | `C@` | `( addr -- b )` | reads a byte |
 | `C!` | `( b addr -- )` | writes the low byte of b |
+| `CELLS` | `( n -- bytes )` | the bytes n cells take: `table i cells + @` reads cell i |
+| `CELL+` | `( addr -- addr )` | the address of the next cell |
 
 ```forth
 create pair 2 allot
