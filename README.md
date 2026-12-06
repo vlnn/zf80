@@ -1,5 +1,7 @@
 # zf80
 
+[![CI](https://github.com/vlnn/zf80/actions/workflows/ci.yml/badge.svg)](https://github.com/vlnn/zf80/actions/workflows/ci.yml)
+
 A minimal Forth-like language and an optimising whole-program cross-compiler
 for the Z80. The design is in [DESIGN.md](DESIGN.md).
 
@@ -87,6 +89,11 @@ takes minutes:
 ```sh
 ZF80_EXAMPLES=1 uv run pytest tests/test_examples.py
 ```
+
+Every pull request and every push to `main` runs the whole suite that
+way, then builds the package and compiles the examples; the wheel and
+the three snapshots are kept with the run. Pushing a tag that starts
+with `v` publishes them as a release.
 
 ## Reproducing x80cc's published figures
 
