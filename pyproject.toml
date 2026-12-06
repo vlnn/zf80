@@ -1,6 +1,6 @@
 [project]
 name = "zf80"
-version = "0.1.0"
+version = "0.2.0"
 description = "Minimal Forth-like language and optimising cross-compiler for the Z80"
 authors = [
     { name = "vlnn", email = "vlnn-github@proton.me" }
