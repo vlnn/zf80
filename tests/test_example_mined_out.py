@@ -226,6 +226,16 @@ def first_difference(run: str) -> str | None:
     return None
 
 
+def beeps_heard(run: str) -> list[list[int]]:
+    """How many beeps the port has asked for after each of the original's
+    keys, and its sum over their lengths and pitches in order."""
+    port, heard = Port(), []
+    for event in original(run):
+        port.follow(event)
+        heard.append([port.word("beeps"), port.word("beep-sum")])
+    return heard
+
+
 @cache
 def frames_of(run: str) -> tuple[int, ...]:
     """The frame the port is at after each of the original's keys, at its own pace."""
@@ -415,4 +425,20 @@ def test_snapshot_is_for_the_48k(tmp_path):
     assert status == 0, "zf80 should build the game for the 48k"
     assert snapshot.read_bytes()[Z80_HARDWARE_OFFSET] == Z80_HARDWARE_48K, (
         "the snapshot should name the 48K as its machine"
+    )
+
+
+@pytest.mark.parametrize("run", RUN_NAMES)
+def test_port_asks_for_the_beeps_it_was_heard_to_ask_for(run):
+    """tests/mined_out/beeps.json was written from the port when its
+    flourishes were still the listing's lines, with beeps_heard."""
+    wanted = json.loads((RUNS / "beeps.json").read_text())[run]
+    heard = beeps_heard(run)
+    events = original(run)
+    wrong = next((n for n, pair in enumerate(wanted) if heard[n] != pair), None)
+
+    assert wrong is None, (
+        f"after key {wrong} ({events[wrong].get('key', '')!r}, level {events[wrong]['after']['level']}) "
+        f"the port has asked for {heard[wrong][0]} beeps summing to {heard[wrong][1]}; "
+        f"it should be {wanted[wrong][0]} summing to {wanted[wrong][1]}"
     )

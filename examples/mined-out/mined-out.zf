@@ -270,8 +270,17 @@ bytes: msg-any-other-key-to          11 5  same-colours n/a n/a  z" ANY OTHER KE
 : over-80? ( -- flag )          rnd 80-in-100 u< 0= ;
 : over-70? ( -- flag )          rnd 70-in-100 u< 0= ;
 
+\ For whoever listens from outside. While the beeper is silent the beeps
+\ asked for are counted, and summed by length and pitch in their order.
+0 value beeps          0 value beep-sum
+20 constant blip                 \ two thousandths of a second, the length of most notes
+31 constant sum-step
+
+: overheard ( duration pitch -- )
+    swap  beep-sum sum-step * +  sum-step * +  to beep-sum
+    1 +to beeps ;
 : beep ( duration pitch -- )
-    unhurried @ if  sound.beep  else  2drop  then ; noinline
+    unhurried @ if  sound.beep  else  overheard  then ; noinline
 
 : wait ( n -- )                  unhurried @ if  times  sync  next  else  drop  then ; noinline
 : stripe ( colour -- )           io.border  130 lines pause ; noinline
@@ -362,16 +371,17 @@ create trail 4000 allot
     plain
     7 times
       cc dd at  g-damsel-a show  cc ee at  g-damsel-a show
-      9 wait  20 58 beep
+      9 wait  blip 58 beep
       cc dd at  g-damsel-b show  cc ee at  g-damsel-b show
-      10 wait  20 58 beep
+      10 wait  blip 58 beep
     next ; noinline
 
+: closing-knell ( -- )          21 times  1250  i 5 * 2 u/ 10 +  beep  6 wait  next ;
 : close-gap ( -- )                                                   \ 482-488
     msg-stand-among-3-mines say
     1 15 at  plain  2 fences
     msg-gap-closed say
-    21 times  1250  i 5 * 2 u/ 10 +  beep  6 wait  next
+    closing-knell
     clear-message
     8 11 at  10 spaces ; noinline
 
@@ -387,13 +397,14 @@ create trail 4000 allot
     9 ss 6 + at  g-high-left show  g-high show  g-high show  g-high show
     10 upright  11 upright  12 upright ; noinline
 
+: alarm ( -- )                  14 times  i 2 u/ io.border  30 i beep  blip 30 i + beep  2 wait  next ;
 : last-field ( -- )                                                  \ 9900-9490
     11 rnd* 6 + to ss
     3000 -12 beep
     top-row 15 at  plain  g-bug show  g-bug show
     1 15 at  2 fences
     3000 -12 beep
-    14 times  i 2 u/ io.border  30 i beep  20 30 i + beep  2 wait  next
+    alarm
     red io.border
     3 10 for row  row ss 1+ at  unseen flashing  9 spaces  next
     paper red colours  walls  30 wait
@@ -409,12 +420,13 @@ create trail 4000 allot
     damsels
     level gap-level = if  close-gap  then ;
 
+: count-in ( -- )               21 20 for pitch  blip pitch beep  2 wait  next ;
 : set-off ( -- )                                                     \ 490-493
     875 10 beep
     message  plain  15 spaces  g-man show  16 spaces
     bottom-row 31 at  unseen  g-bug show
     msg-go say
-    21 20 for pitch  20 pitch beep  2 wait  next
+    count-in
     bottom-row 10 at  plain  3 spaces
     500 37 beep ; noinline
 
@@ -433,9 +445,10 @@ create trail 4000 allot
     o if  400  o 10 *  beep  then
     status-line  4 o - contrasting colours  s-near type  o number ; noinline
 
+: opening-trill ( -- )          1 40 for n  10  n 4 u/ 30 +  beep  black io.border  white io.border  2 wait  n 1 and wait  next ;
 : open-gap ( -- )                                                    \ 604
     msg-gap-open say
-    1 40 for n  10  n 4 u/ 30 +  beep  black io.border  white io.border  2 wait  n 1 and wait  next
+    opening-trill
     1 15 at  plain  2 spaces
     8 12 at  8 spaces
     red io.border ; noinline
@@ -451,7 +464,7 @@ create trail 4000 allot
     rn a screen.colour c@ trail-attr = 0= if  rn a at  g-spreader show  then
     rn 1-  3 rnd* +
     dup a 1- screen.colour c@ trail-attr = 0= if  dup a 1- at  g-mine show  then  drop
-    20 55 beep
+    blip 55 beep
     bottom-row 19 at  10 spaces
     rn a screen.colour c@ trail-attr = 0= if  rn a at  blank  then
     8 wait  a 1 and wait ; noinline
@@ -557,9 +570,9 @@ create trail 4000 allot
     6 times
       50 i 5 * -
       x y at  white contrasting colours  g-carry show
-      1 4 for rise by 2  20  over rise +  beep  damsel-step +to score  rescue-score  3 wait  next
+      1 4 for rise by 2  blip  over rise +  beep  damsel-step +to score  rescue-score  3 wait  next
       x y at  white contrasting colours  g-damsel-a show
-      1 4 for rise by 2  20  over rise +  beep  3 wait  next
+      1 4 for rise by 2  blip  over rise +  beep  3 wait  next
       drop  4 wait
     next
     rescue-time +to ti ; noinline
@@ -603,7 +616,7 @@ create trail 4000 allot
 
 : replay ( -- )
     4 wait
-    plain  21 times  i 1+ 0 32 recolour  4 wait  next
+    plain  21 times  i 1+ 0 columns recolour  4 wait  next
     msg-action-replay say
     21 wait
     walk-again
@@ -624,11 +637,12 @@ bytes: out-papers  blue blue red magenta magenta green cyan cyan ;
                                   80 times  blue stripe red stripe magenta stripe green stripe cyan stripe yellow stripe  next
                                 else  yellow io.border  then ;
 
+: bonus-rise ( -- )             0 32 for n  250  n 3 * 5 u/ 6 +  beep  1 wait  next ;
 : pay-bonus ( -- )                                                   \ 3015
     bonus +to score
     msg-initial-bonus say  bonus number
     0 to bonus
-    0 32 for n  250  n 3 * 5 u/ 6 +  beep  1 wait  next
+    bonus-rise
     clear-message ;
 
 : speed-line ( -- )
@@ -636,15 +650,17 @@ bytes: out-papers  blue blue red magenta magenta green cyan cyan ;
     z"   LEVEL " type  level number  z"    SPEED SCORE = " type  ss number  3 spaces
     level first-level =  ss 100 <  and if  top-row 31 at  blue contrasting colours  blank  then ;
 
+: escape-rise ( -- )            15 36 for n  110  n 5 * 14 u/ 50 +  beep  red io.border  white io.border  black io.border  3 wait  next ;
+: escape-chord ( -- )           28 4 for pitch by 6  50 pitch beep  next ;
 : leave-level ( -- )
     speed-score to ss
     speed-line
     1 0 at  plain  g-fence show
-    15 36 for n  110  n 5 * 14 u/ 50 +  beep  red io.border  white io.border  black io.border  3 wait  next
+    escape-rise
     border-colour io.border
     bonus if  pay-bonus  then
     replay
-    28 4 for pitch by 6  50 pitch beep  next
+    escape-chord
     stripes
     ss +to score
     top-row 30 at  black white colours  2 spaces
@@ -698,7 +714,7 @@ bytes: out-papers  blue blue red magenta magenta green cyan cyan ;
 : flash-border ( -- )
     unhurried @ if
       50 times  blue stripe  red stripe  magenta stripe  green stripe  next
-      50 times  yellow io.border  red io.border  20  45 i 10 u/ -  beep  yellow io.border  4 wait  next
+      50 times  yellow io.border  red io.border  blip  45 i 10 u/ -  beep  yellow io.border  4 wait  next
     then ;
 : flash-the-news ( -- )
     4 times  8 times  10 7 at  paper i colours  s-new-high type  40  50 i -  beep  3 wait  next  next
@@ -729,7 +745,7 @@ bytes: out-papers  blue blue red magenta magenta green cyan cyan ;
     plain
     20 times
       30  i 1+  beep  x y at  g-bang show
-      20 10 beep      x y at  g-mine show
+      blip 10 beep      x y at  g-mine show
       4 wait
     next ;
 : mark-the-spot ( -- )
@@ -773,7 +789,7 @@ cells: start-bonuses  0 250 750 1500 2200 2700 3500 4200 ;
 : hide-column ( col -- )        22 times  attr  i col screen.colour  c!  next ;
 
 : ask-level ( -- )                                                   \ 5703-5751
-    plain  0 22 for row  20  row 5 + beep  row 0 32 recolour  1 wait  next
+    plain  0 22 for row  blip  row 5 + beep  row 0 columns recolour  1 wait  next
     4 wait
     32 times
       unseen  31 i - hide-column
@@ -789,12 +805,13 @@ cells: start-bonuses  0 250 750 1500 2200 2700 3500 4200 ;
     dup 1 <  over limit >  or if  drop 0  then
     to chosen ; noinline
 
+: chosen-chime ( -- )           30 5 for pitch  60 pitch beep  next ;
 : select ( -- )
     level 1- to limit
     begin  ask-level  chosen 0=  while  10000 -15 beep  repeat
     0 to score
     chosen start-at
-    30 5 for pitch  60 pitch beep  next
+    chosen-chime
     1 to limit ; noinline
 
 : begin-game ( -- )             level choice-level 1- > if  select  else  first-level start-at  0 to score  then ;
@@ -834,12 +851,13 @@ cells: start-bonuses  0 250 750 1500 2200 2700 3500 4200 ;
     rescue-points +to score
     8 times
       x y at  7 i - contrasting colours  man show
-      14 times  20  57 i - beep  i 7 and io.border  4 wait  next
+      14 times  blip  57 i - beep  i 7 and io.border  4 wait  next
     next ;
+: long-rise ( -- )              1 60 for n  80  n 2 u/ beep  next ;
 : well-done-page ( -- )
     black io.border
     black white colours  cls
-    1 60 for n  80  n 2 u/ beep  next
+    long-rise
     msg-well-done-page say
     6 4 at   black white colours  z" THE WORM IS FREE AT LAST" type
     msg-your-score say  score number ;

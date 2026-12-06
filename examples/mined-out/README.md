@@ -122,6 +122,16 @@ took a minute and a half and came to 26 700 bytes. Each was behind a
 vector before the language had `NOINLINE`; without the vectors the
 program was 19 418 bytes where it had been 20 039.
 
+## What is heard
+
+The original's beeps were not written down with its runs, so the port's
+beeps are checked against the port: `tests/mined_out/beeps.json` holds,
+after every key of both runs, how many beeps the game had asked for and a
+sum over their lengths and pitches in order. It was written when every
+flourish was still the listing's own line, and a test compares the game
+with it since. It does not show that the listing was ported right; it
+shows that nothing heard has changed.
+
 ## Numbers and names
 
 The colours, the rows of the screen, the levels, the keys and the numbers
@@ -133,10 +143,14 @@ name: the row and the column, the paper, the ink and the style, and the
 text. One word, `say`, prints any of them, so a notice in the code is
 `msg-hiding-mines say`.
 
-Most other numbers are numbers still, some 390 of them: where a picture
-is put, how many cells a thing takes, how long a wait is and what a
-flourish plays, as in the listing, whose `PRINT AT 21,19` and `BEEP
-.002,35` they port line for line.
+The flourishes that were a loop inside a longer word have names of their
+own, `count-in`, `alarm`, `escape-rise` and six more, and `blip` is the
+length of most notes.
+
+Most other numbers are numbers still: where a picture is put, how many
+cells a thing takes, how long a wait is and what a flourish plays, as in
+the listing, whose `PRINT AT 21,19` and `BEEP .002,35` they port line
+for line.
 
 ## What comes from the library
 

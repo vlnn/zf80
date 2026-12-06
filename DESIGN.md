@@ -1547,6 +1547,24 @@ checks on every push.**
   do not hear them: hurried runs are silent. Turning them into tables of
   notes wants a test that listens first.
 
+**After milestone 7: a test that listens to Mined Out.**
+
+- **The silent beeper counts.** In a hurried run `beep` plays nothing; it
+  now counts the beeps asked for and keeps a sum over their lengths and
+  pitches in order. `tests/mined_out/beeps.json` holds both after every
+  key of the two recorded runs, 2 718 beeps in one and 1 564 in the
+  other, written from the port while its flourishes were still the
+  listing's lines. A pitch changed by one semitone fails the test at the
+  key after which it sounds.
+- **Nine flourishes have names:** `count-in`, `alarm`, `closing-knell`,
+  `opening-trill`, `bonus-rise`, `escape-rise`, `escape-chord`,
+  `chosen-chime`, `long-rise`. Each was a loop on a line of its own inside
+  a longer word. `blip` is the two thousandths of a second most notes
+  last. The beeps are the same and so are the screens.
+- **Still numbers:** the notes and waits inside those words, and where
+  pictures are put. A flourish is a formula over a counter, so a table of
+  its notes would be longer and say less; its name is what was missing.
+
 ### What comes next
 
 **Where the par gate stands.** The suite is at 0.918× of x80cc at `-O2`
