@@ -69,7 +69,6 @@ create full-list shape-side allot
 4 constant digit-group
 10 constant ten
 10000 constant score-unit
-32 constant space
 create digits  number-width allot  0 c,
 
 \ El-Tetris weighs a board by these, in hundredths.
@@ -91,7 +90,7 @@ create digits  number-width allot  0 c,
 0 value ai-turn    0 value ai-x       0 value best
 0 value try-turn   0 value try-x
 0 value full-count
-0 value paint      0 value dirty      0 value stats-dirty
+0 value dirty      0 value stats-dirty
 0 value piece-visible
 0 value stamp      0 value stamp-y    0 value only-empty
 0 value next-shown 0 value next-top
@@ -102,6 +101,7 @@ create digits  number-width allot  0 c,
 \ ---------------------------------------------------------------------------
 
 include screen.zf
+include text.zf
 12 constant field-x
 2 constant field-y
 24 constant panel-x
@@ -144,11 +144,11 @@ bytes: piece-inks   black cyan yellow magenta green red blue white ;
 bytes: title-inks   red yellow green cyan blue magenta ;
 
 
-: glyph ( shape cx cy -- )        paint  cy cx screen.colour c!  shape cy cx screen.draw ; noinline
+\ Letters are the text library's, and so is the colour things are drawn in.
 
-: text ( addr cx cy -- )          cx addr  begin  dup c@  while
-                                    2dup c@ screen.letter swap cy glyph  1+ swap 1+ swap
-                                  repeat  2drop ; noinline
+: paint ( attr -- )               to text.attr ;
+: glyph ( shape cx cy -- )        text.attr  cy cx screen.colour c!  shape cy cx screen.draw ; noinline
+: text ( addr cx cy -- )          cy cx at  addr type ; noinline
 
 : picture ( value -- shape )      dup 0= if  drop empty exit  then
                                   dup flashing and if  drop flash exit  then
@@ -157,7 +157,7 @@ bytes: title-inks   red yellow green cyan blue magenta ;
 : colour ( value -- attr )        dup 0= if  drop blue exit  then
                                   dup flashing and if  drop white exit  then
                                   kind-bits and piece-inks + c@ ;
-: draw-cell ( value x y -- )      value colour to paint
+: draw-cell ( value x y -- )      value colour paint
                                   value picture  x field-x +  y field-y +  glyph ; noinline
 
 : wall-left ( -- cx )             field-x 1- ;
@@ -172,15 +172,15 @@ bytes: title-inks   red yellow green cyan blue magenta ;
 : lid-and-floor ( -- )            field-x width for cx
                                     cap cx wall-top glyph  floor cx wall-bottom glyph
                                   next ;
-: walls ( -- )                    magenta to paint  corners sides lid-and-floor ;
+: walls ( -- )                    magenta paint  corners sides lid-and-floor ;
 : title ( -- )                    0 title-length for n
-                                    n title-inks + c@ to paint
-                                    n z" TETRIS" + c@ screen.letter  n title-x +  title-y  glyph
+                                    n title-inks + c@ paint
+                                    title-y  n title-x +  at  n z" TETRIS" + c@ emit
                                   next ;
-: credits ( -- )                  white to paint  z" ZF80" margin credit-row text
-                                  red to paint    z" DEMO" margin demo-row text ;
+: credits ( -- )                  white paint  z" ZF80" margin credit-row text
+                                  red paint    z" DEMO" margin demo-row text ;
 : panel-label ( addr cy -- )      panel-x swap text ;
-: panel-labels ( -- )             cyan to paint
+: panel-labels ( -- )             cyan paint
                                   z" NEXT" next-row panel-label    z" SCORE" score-row panel-label
                                   z" LINES" lines-row panel-label  z" LEVEL" level-row panel-label ;
 : clear-screen ( -- )             screen.start screen-bytes walk  0 swap c!  next ;
@@ -200,12 +200,12 @@ bytes: title-inks   red yellow green cyan blue magenta ;
 : group ( n addr -- )             digit-group 1- +  digit-group times  tuck digit  swap 1-  next  2drop ;
 : blank-zeros ( -- )              true  digits number-width 1- walk
                                     over if
-                                      dup c@ '0' = if  space swap c!  else  2drop false  then
+                                      dup c@ '0' = if  text.blank swap c!  else  2drop false  then
                                     else  drop  then
                                   next  drop ;
 : spell ( high low -- )           digits digit-group + group  digits group  blank-zeros ;
 : show-number ( high low cy -- )  high low spell  digits panel-x cy text ;
-: show-stats ( -- )               white to paint
+: show-stats ( -- )               white paint
                                   score-high score-low score-row 1+ show-number
                                   0 lines lines-row 1+ show-number
                                   0 level level-row 1+ show-number ; noinline
@@ -333,11 +333,11 @@ bytes: title-inks   red yellow green cyan blue magenta ;
 : render ( -- )             want-board  piece-visible if  want-ghost want-piece  then
                             field-cells times  i show-cell  next ; noinline
 
-: clear-next ( -- )         0 to paint
+: clear-next ( -- )         0 paint
                             0 preview-rows for r  0 shape-side for c
                               blank  c panel-x +  r preview-row +  glyph
                             next  next ;
-: draw-next ( -- )          next-piece as-cell colour to paint
+: draw-next ( -- )          next-piece as-cell colour paint
                             next-piece 0 shape top-row to next-top
                             next-piece 0 blocks piece-blocks for b
                               solid  b block-dx panel-x +  b block-dy next-top - preview-row +  glyph
@@ -349,8 +349,8 @@ bytes: title-inks   red yellow green cyan blue magenta ;
 
 : open? ( addr y -- flag )  height < if  c@ 0=  else  drop false  then ;
 : top-of ( x -- y )         board x +  0  begin  2dup open?  while  1+  swap width + swap  repeat  nip ;
-: count-holes ( x top -- )  x top cell  height top -  for at by width
-                              at c@ 0= if  1 +to holes  then
+: count-holes ( x top -- )  x top cell  height top -  for spot by width
+                              spot c@ 0= if  1 +to holes  then
                             next ;
 : note-bump ( h -- )        prev 0 < if  drop exit  then  prev - abs +to bumps ;
 : note-column ( x -- )      x top-of  x over count-holes
@@ -404,7 +404,7 @@ bytes: title-inks   red yellow green cyan blue magenta ;
 : clear-timers ( -- )       0 to bag-left  0 to fall  0 to pace ;
 : reset ( -- )              clear-board clear-score clear-timers ;
 : play ( -- )               reset frame  take to next-piece  spawn drop  ai-plan  begin  step  until ;
-: announce ( -- )           red to paint  z" GAME OVER" field-x over-row text ;
+: announce ( -- )           red paint  z" GAME OVER" field-x over-row text ;
 : linger ( -- )             over-ticks times  pause  next ;
 : game-over ( -- )          hide-piece  render  show-stats  announce  linger ;
 

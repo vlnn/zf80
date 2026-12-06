@@ -734,7 +734,7 @@ this `TYPE`, or with a `TYPE` of the program's own.
 | `CR` | `( -- )` | goes to the start of the next row |
 | `SPACE` `SPACES` | `( -- )` `( n -- )` | prints one space, or n |
 | `.` `U.` | `( n -- )` | prints a number in decimal, signed or unsigned, and a space |
-| `INK` `PAPER` | `( colour -- )` | sets one of the two colours, 0 to 7 |
+| `text.ink` `text.paper` | `( colour -- )` | sets one of the two colours, 0 to 7; not plain names, since games have an ink and a paper of their own |
 | `CLS` | `( -- )` | wipes the screen to the colours that are set; the cursor goes to the top left |
 | `text.row` `text.col` | `( -- n )` | where the next character goes |
 | `text.attr` | value | the colour byte itself, bright and flash included; black on white at first |
@@ -744,7 +744,7 @@ this `TYPE`, or with a `TYPE` of the program's own.
 ```forth
 include text.zf
 
-: main ( -- row col )   2 paper 7 ink cls
+: main ( -- row col )   2 text.paper 7 text.ink cls
                         10 4 at ." SCORE " 1200 .
                         text.row text.col ;
 \ main leaves 10 15

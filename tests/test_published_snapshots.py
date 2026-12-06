@@ -30,10 +30,16 @@ COLOURS = slice(0x5800, 0x5B00)
 PAGING_PORT = 0x7FFD
 NORMAL_SCREEN, SHADOW_SCREEN = 0x17, 0x1F
 MAGENTA_WALL = 0x43
+CYAN_LABEL = 0x45
+SCORE_LABEL_ROW, SCORE_LABEL_COL = 8, 24
 
 
 def word(data: bytes, offset: int) -> int:
     return int.from_bytes(data[offset : offset + 2], "little")
+
+
+def cell_top(row: int, col: int) -> int:
+    return 0x4000 + ((row & 0x18) << 8) + ((row & 7) << 5) + col
 
 
 def published(tmp_path: Path, name: str, *options: str) -> bytes:
@@ -115,4 +121,11 @@ def test_tetris_is_published_as_a_48k_sna_that_draws_its_field(tmp_path):
     assert walls >= 40, (
         "a second after loading, the Tetris should have drawn the walls of its field in "
         f"magenta; {walls} cells have that colour"
+    )
+    label = [cell_top(SCORE_LABEL_ROW, SCORE_LABEL_COL + letter) for letter in range(len("SCORE"))]
+    assert all(memory[top] for top in label) and not memory[label[-1] + 1], (
+        "the word SCORE should be printed beside the field, five letters and no more"
+    )
+    assert memory[0x5800 + SCORE_LABEL_ROW * 32 + SCORE_LABEL_COL] == CYAN_LABEL, (
+        "and it should be in the cyan of the labels"
     )

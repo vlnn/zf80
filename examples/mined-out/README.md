@@ -155,9 +155,11 @@ for line.
 
 ## What comes from the library
 
-The game includes three files of the compiler's library and has no words
+The game includes four files of the compiler's library and has no words
 of its own for what they do: `screen.zf` for where a cell's pixels and
-colour are, `io.zf` for the keyboard and the border, and `sound.zf` for
-the beeper, which was written for this game and moved there. `io.pressed`
+colour are, `io.zf` for the keyboard and the border, `sound.zf` for the
+beeper, which was written for this game and moved there, and `text.zf`
+for the cursor, the colour byte, letters and numbers. The game's own
+pictures are put where the library's cursor is. `io.pressed`
 also answers to ENTER and SPACE, as `INKEY$` does and the game's own
 table did not.
