@@ -1385,6 +1385,43 @@ kernels go from 1 220 257 to 1 197 551 T-states at `-O2` (0.935× to
   an error about `ALLOT`, since the 5 was read as more of `t`.
 - **Not done:** a value of one byte, and a value's address.
 
+**After milestone 7: a loop that counts up, with a name for its index.**
+
+- **`first count FOR name … NEXT`, and `BY n` after the name.** It takes
+  where to start and how many passes to make, as `WALK` does, and not a
+  limit, so there is no question of whether the limit is included or of a
+  step that jumps over it. The name is a word inside the body. Two loops
+  give two names, which is what `J` was for.
+- **It replaces the `DO … LOOP` of 4.6** and the step variant of `WALK`.
+  `BY` takes a number or a constant; a step read at run time is not there.
+- **Two ways to lower it.** Where the start and the count are numbers or
+  constants, the index is worked out from the count at each use, `last −
+  left × step`, which is what one writes by hand with `TIMES` and `I`;
+  only the count lives through the body. Otherwise the index is carried
+  beside the count and stepped, as `WALK` carries its address, and a `FOR`
+  over bytes compiles to the code of a `WALK`.
+- **Why two:** with the index always carried, thirteen loops of Mined Out
+  rewritten from `TIMES` cost 394 bytes, since their bodies are calls and
+  a second value had to be kept across each. With the index worked out
+  the program is 8 bytes larger than before, 19 426. The Tetris, whose
+  seven rewritten loops mostly have a count read at run time, went from
+  7 420 bytes to 7 510.
+- **Not done:** choosing between the two ways after inlining, when more
+  ranges are known and it is clear whether the body has calls. `LEAVE`.
+
+**After milestone 7: tables with an end.**
+
+- **`BYTES: name n n … ;` and `CELLS: name n n … ;`** lay out what
+  `CREATE name n C, n C, …` does, without a word after every number. The
+  three examples had 1 266 of those. A byte must be from −128 to 255,
+  where `C,` keeps the low byte of anything.
+- **The `;` is the point.** `CREATE` has no end, so what it holds ran on
+  into a number on the next line. That is closed for a number followed by
+  `CONSTANT` or `VALUE`; a block cannot run on at all.
+- **Across the four changes** the sources went from 2 898 words to 2 521
+  for the Tetris, 5 962 to 4 839 for Mined Out and 1 905 to 1 234 for
+  the plasma, comments not counted.
+
 ### What comes next
 
 **Where the par gate stands.** The suite is at 0.918× of x80cc at `-O2`

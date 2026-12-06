@@ -18,22 +18,22 @@ create board 200 allot
 create want 200 allot
 create shown 200 allot
 
-create shapes
-  $0F00 , $2222 , $00F0 , $4444 ,
-  $6600 , $6600 , $6600 , $6600 ,
-  $4E00 , $4640 , $0E40 , $4C40 ,
-  $6C00 , $4620 , $06C0 , $8C40 ,
-  $C600 , $2640 , $0C60 , $4C80 ,
-  $8E00 , $6440 , $0E20 , $44C0 ,
-  $2E00 , $4460 , $0E80 , $C440 ,
+cells: shapes
+  $0F00 $2222 $00F0 $4444
+  $6600 $6600 $6600 $6600
+  $4E00 $4640 $0E40 $4C40
+  $6C00 $4620 $06C0 $8C40
+  $C600 $2640 $0C60 $4C80
+  $8E00 $6440 $0E20 $44C0
+  $2E00 $4460 $0E80 $C440 ;
 
 create block-x 112 allot
 create block-y 112 allot
 
-create gravity  40 c, 36 c, 32 c, 27 c, 23 c, 19 c, 15 c, 11 c,
-                7 c, 6 c, 5 c, 5 c, 4 c, 4 c, 3 c, 3 c,
-create points   0 , 40 , 100 , 300 , 1200 ,
-create kicks    0 , -1 , 1 , -2 , 2 ,
+bytes: gravity  40 36 32 27 23 19 15 11
+                7 6 5 5 4 4 3 3 ;
+cells: points   0 40 100 300 1200 ;
+cells: kicks    0 -1 1 -2 2 ;
 create bag 7 allot
 create full-list 4 allot
 create digits 9 allot
@@ -71,22 +71,22 @@ $47 constant white
 $80 constant ghostly
 $40 constant flashing
 
-create solid   $FE c, $82 c, $BA c, $BA c, $BA c, $82 c, $FE c, $00 c,
-create ghost   $AA c, $00 c, $82 c, $00 c, $82 c, $00 c, $AA c, $00 c,
-create flash   $FE c, $FE c, $FE c, $FE c, $FE c, $FE c, $FE c, $00 c,
-create empty   $00 c, $00 c, $00 c, $00 c, $00 c, $00 c, $00 c, $02 c,
+bytes: solid   $FE $82 $BA $BA $BA $82 $FE $00 ;
+bytes: ghost   $AA $00 $82 $00 $82 $00 $AA $00 ;
+bytes: flash   $FE $FE $FE $FE $FE $FE $FE $00 ;
+bytes: empty   $00 $00 $00 $00 $00 $00 $00 $02 ;
 create blank   8 allot
-create wall-l  $1B c, $1B c, $1B c, $1B c, $1B c, $1B c, $1B c, $1B c,
-create wall-r  $D8 c, $D8 c, $D8 c, $D8 c, $D8 c, $D8 c, $D8 c, $D8 c,
-create top-l   $00 c, $00 c, $00 c, $00 c, $1B c, $1B c, $1B c, $1B c,
-create top-r   $00 c, $00 c, $00 c, $00 c, $D8 c, $D8 c, $D8 c, $D8 c,
-create cap     $00 c, $00 c, $00 c, $00 c, $FF c, $FF c, $00 c, $00 c,
-create end-l   $1B c, $1B c, $1B c, $1B c, $00 c, $00 c, $00 c, $00 c,
-create end-r   $D8 c, $D8 c, $D8 c, $D8 c, $00 c, $00 c, $00 c, $00 c,
-create floor   $00 c, $FF c, $FF c, $FF c, $00 c, $00 c, $00 c, $00 c,
+bytes: wall-l  $1B $1B $1B $1B $1B $1B $1B $1B ;
+bytes: wall-r  $D8 $D8 $D8 $D8 $D8 $D8 $D8 $D8 ;
+bytes: top-l   $00 $00 $00 $00 $1B $1B $1B $1B ;
+bytes: top-r   $00 $00 $00 $00 $D8 $D8 $D8 $D8 ;
+bytes: cap     $00 $00 $00 $00 $FF $FF $00 $00 ;
+bytes: end-l   $1B $1B $1B $1B $00 $00 $00 $00 ;
+bytes: end-r   $D8 $D8 $D8 $D8 $00 $00 $00 $00 ;
+bytes: floor   $00 $FF $FF $FF $00 $00 $00 $00 ;
 
-create piece-inks   $40 c, $45 c, $46 c, $43 c, $44 c, $42 c, $41 c, $47 c,
-create title-inks   $42 c, $46 c, $44 c, $45 c, $41 c, $43 c,
+bytes: piece-inks   $40 $45 $46 $43 $44 $42 $41 $47 ;
+bytes: title-inks   $42 $46 $44 $45 $41 $43 ;
 
 create s-title  z" TETRIS"
 create s-info   z" ZF80"

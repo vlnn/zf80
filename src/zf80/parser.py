@@ -28,13 +28,15 @@ RESERVED = frozenset(
         "times", "walk", "next", "if", "else", "then", "create", "allot",
         "begin", "until", "again", "while", "repeat", "c,", ",",
         "constant", "variable", "vector", "is", "bank", "resident", "window",
-        "inline", "noinline", "value", "to", "+to", "for", "by",
+        "inline", "noinline", "value", "to", "+to", "for", "by", "bytes:", "cells:",
     }
 )
 CELL_SIZE = 2
 CONSTANT_EXPECTED = "expected CONSTANT or VALUE after a number outside a definition"
 STORES_IN_A_VALUE = ("to", "+to")
 NAMES_A_NUMBER = ("constant", "value")
+BLOCK_ITEM_SIZES = {"bytes:": 1, "cells:": CELL_SIZE}
+LEAST_NEGATIVE_BYTE = 0xFF80
 LOOPS = {"times": Times, "walk": Walk}
 BLOCK_CLOSERS = frozenset(
     {";", "next", "else", "then", "until", "again", "while", "repeat"}
@@ -104,6 +106,8 @@ def parse(source: str) -> Program:
     while tokens:
         if tokens.next_is("create"):
             data.append(_data(tokens, constants))
+        elif tokens.next_is_one_of(BLOCK_ITEM_SIZES):
+            data.append(_data_block(tokens, constants))
         elif tokens.next_is("variable"):
             data.append(_variable(tokens))
         elif tokens.next_is("vector"):
@@ -132,6 +136,39 @@ def _data(tokens: _Tokens, constants: dict[str, int]) -> Data:
             raise CompileError("expected ALLOT, C, or , after a number", word)
         content += DATA_WORDS[word.word](_number(item, constants))
     return Data(name.word, content, name, _data_page(tokens))
+
+
+def _data_block(tokens: _Tokens, constants: dict[str, int]) -> Data:
+    """Reads BYTES: or CELLS:, a name, and up to the `;` the numbers that
+    each fill one byte or one cell of the data."""
+    opener = tokens.take()
+    name = _name_after(tokens, opener)
+    unclosed = CompileError(f"'{opener.word.upper()}' is not closed with ';'", opener)
+    content = b""
+    while (item := tokens.take_or_raise(unclosed)).word != ";":
+        content += _block_item(item, opener, constants)
+    return Data(name.word, content, name, _data_page(tokens))
+
+
+def _block_item(item: Token, opener: Token, constants: dict[str, int]) -> bytes:
+    block = opener.word.upper()
+    if item.string is not None:
+        if opener.word != "bytes:":
+            raise CompileError(f"a string goes in BYTES:, not in {block}", item)
+        return item.string.encode("latin-1") + b"\0"
+    if _literal_value(item.text) is None and item.word not in constants:
+        raise CompileError(f"expected a number or ';' in {block}, found '{item.text}'", item)
+    number = _number(item, constants)
+    if opener.word == "bytes:":
+        return bytes([_as_byte(number, item)])
+    return number.to_bytes(CELL_SIZE, "little")
+
+
+def _as_byte(cell: int, token: Token) -> int:
+    """The byte for a cell from -128 to 255; negative cells arrive wrapped."""
+    if 0xFF < cell < LEAST_NEGATIVE_BYTE:
+        raise CompileError(f"{token.text} does not fit in a byte", token)
+    return cell & 0xFF
 
 
 def _fills_data(tokens: _Tokens, constants: dict[str, int]) -> bool:
@@ -338,6 +375,8 @@ def _node(token: Token, tokens: _Tokens) -> Node:
             f"'{token.word.upper()}' is not closed with 'NEXT'", token
         )
         return LOOPS[token.word](_body(tokens, "next", unclosed), token)
+    if token.word in BLOCK_ITEM_SIZES:
+        raise CompileError(f"{token.word.upper()} belongs outside a definition", token)
     if token.word == "for":
         return _for(token, tokens)
     if token.word == "by":

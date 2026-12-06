@@ -358,13 +358,15 @@ create scores  30 ,  10 ,  20 ,
 | n `ALLOT` | after `CREATE`: n zero bytes |
 | n `C,` | after `CREATE`: one byte |
 | n `,` | after `CREATE`: one cell |
-| `Z" text"` | after `CREATE`: the characters and a zero byte |
+| `Z" text"` | after `CREATE`, or in `BYTES:`: the characters and a zero byte |
+| `BYTES:` name n n … `;` | data of one byte for each number; the name leaves its address |
+| `CELLS:` name n n … `;` | data of one cell for each number; the name leaves its address |
 | `VECTOR` name `(` inputs `--` results `)` | a word whose meaning is chosen while the program runs |
 | word `IS` name | inside a definition: from here on the vector means that word |
 | `;` `NOINLINE` | after a definition: the word is never written into its callers; every use is a call |
 | `;` `INLINE` | after a definition: the word is always written into its callers |
 | `;` `BANK` n | after a definition: the word lives in RAM page n |
-| `BANK` n | after `CREATE`'s contents, `VARIABLE` name or `VALUE` name: the data lives in RAM page n |
+| `BANK` n | after `CREATE`'s contents, `VARIABLE` name, `VALUE` name or the `;` of a data block: the data lives in RAM page n |
 | `;` `RESIDENT` | after a definition: the word lives in memory that is always there |
 | `;` `WINDOW` n | after a definition: the word is resident and runs with RAM page n in the window |
 
@@ -381,6 +383,25 @@ variable count
 
 : main ( -- b c n )       last  text c@  5 count !  count @ ;
 \ main leaves 30 97 5
+```
+
+### Tables
+
+A table of numbers is written as a block: `BYTES:` or `CELLS:`, a name,
+the numbers, and `;`. Each number fills one byte or one cell, so none
+needs a `C,` or a `,` after it, and the `;` says where the table ends. A
+number can be a constant defined earlier. A byte is a number from −128 to
+255. `CREATE` stays for data that mixes sizes or is `ALLOT`ted.
+
+```forth
+3 constant lives
+
+bytes: speeds    40 36 32 27  23 19 15 11 ;
+cells: points    0 40 100 300 1200 ;
+bytes: start     lives 'A' z" GO" ;
+
+: main ( -- a b c d )   speeds 2 + c@   points 6 + @   start c@   start 2 + c@ ;
+\ main leaves 32 300 3 71
 ```
 
 ### Values
@@ -573,6 +594,11 @@ as the machine is on ends its `main` in a loop with no way out, such as
 | `: main 3 times 1 next ;` | TIMES body changes the stack depth by 1 |
 | `: main 3 times + next ;` | stack underflow at '+' inside a loop or IF |
 | `: main i ;` | 'I' outside a TIMES loop |
+| `bytes: t 1 2` | 'BYTES:' is not closed with ';' |
+| `bytes: t 1 c, ;` | expected a number or ';' in BYTES:, found 'c,' |
+| `bytes: t 256 ;` | 256 does not fit in a byte |
+| `cells: t z" ab" ;` | a string goes in BYTES:, not in CELLS: |
+| `: main bytes: ;` | BYTES: belongs outside a definition |
 | `: main 0 3 for next ;` | FOR needs a name for its index |
 | `: main 0 3 for x 1 next ;` | FOR body changes the stack depth by 1 |
 | `: main 0 3 for x by 0 next ;` | BY 0 would never move the index |

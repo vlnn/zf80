@@ -204,8 +204,8 @@ def sounding(step: int) -> tuple[int | None, int | None]:
 
 
 def song_table() -> list[tuple[int | None, int | None]]:
-    block = re.search(r"^create song\n((?:[ \t]+\S.*\n)+)", SOURCE.read_text(), re.MULTILINE)
-    periods = [int(cell) or REST for cell in re.findall(r"(\d+) ,", block.group(1))]
+    block = re.search(r"^cells: song\n((?:[ \t]+\S.*\n)+)", SOURCE.read_text(), re.MULTILINE)
+    periods = [int(cell) or REST for cell in re.findall(r"\d+", block.group(1))]
     return list(zip(periods[::2], periods[1::2]))
 
 
