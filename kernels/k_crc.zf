@@ -1,7 +1,7 @@
 create buf 256 allot
 
 : fill-buf ( -- )         1  buf 256 walk  over swap c!  dup 2* 2* + 3 + 255 and  next  drop ;
-: crc-bit ( crc -- crc )  dup $80 and if  2* 7 xor  else  2*  then  255 and ;
+: crc-bit ( crc -- crc )  dup #80 and if  2* 7 xor  else  2*  then  255 and ;
 : k_crc ( -- crc )        0  buf 64 walk  c@ xor  8 times crc-bit next  next ;
 
 : main ( -- crc )         fill-buf k_crc ;

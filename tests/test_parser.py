@@ -32,8 +32,12 @@ def only_definition(source):
         pytest.param("65535", 0xFFFF, id="largest-cell"),
         pytest.param("-1", 0xFFFF, id="negative-wraps-to-a-cell"),
         pytest.param("-32768", 0x8000, id="most-negative"),
-        pytest.param("$ff", 0xFF, id="hex-lower"),
-        pytest.param("$BEEF", 0xBEEF, id="hex-upper"),
+        pytest.param("#ff", 0xFF, id="hex-lower"),
+        pytest.param("#BEEF", 0xBEEF, id="hex-upper"),
+        pytest.param("#4000", 16384, id="hex-address"),
+        pytest.param("#0", 0, id="hex-zero"),
+        pytest.param("$ff", 0xFF, id="hex-with-a-dollar-lower"),
+        pytest.param("$BEEF", 0xBEEF, id="hex-with-a-dollar-upper"),
         pytest.param("%1010", 0b1010, id="binary"),
         pytest.param("'A'", 65, id="character"),
         pytest.param("'''", 39, id="quote-character"),
@@ -44,6 +48,37 @@ def test_parse_reads_number_literals(literal, expected):
 
     assert definition.body == (Number(expected),), (
         f"parse should read {literal} as the cell {expected}"
+    )
+
+
+@pytest.mark.parametrize("word", ["#", "#G1", "#-1", "##FF", "#FFG", "#x"])
+def test_parse_reads_a_word_that_is_not_all_hex_digits_as_a_word(word):
+    definition = only_definition(f": w {word} ;")
+
+    assert definition.body == (WordRef(word.lower()),), (
+        f"{word} is no hex number and should stay a word"
+    )
+
+
+@pytest.mark.parametrize(
+    ("source", "content"),
+    [
+        ("bytes: t #FF #10 ;", b"\xff\x10"),
+        ("cells: t #4000 ;", b"\x00\x40"),
+        ("create t #7F c, #5800 ,", b"\x7f\x00\x58"),
+        ("#FE constant port bytes: t port ;", b"\xfe"),
+    ],
+)
+def test_parse_reads_hex_with_a_hash_in_data(source, content):
+    assert parse(source).data[0].content == content, f"{source!r} should lay out its hex numbers"
+
+
+def test_parse_refuses_a_hex_number_too_large_for_a_cell():
+    with pytest.raises(CompileError) as raised:
+        parse(": w #10000 ;")
+
+    assert raised.value.message == "#10000 does not fit in 16 bits", (
+        "a hex number over #FFFF should be refused like any number too large"
     )
 
 

@@ -54,7 +54,8 @@ INLININGS = ("inline", "noinline")
 DATA_WORDS = {"allot": lambda n: bytes(n), "c,": lambda n: bytes([n & 0xFF]), ",": lambda n: n.to_bytes(2, "little")}
 
 DECIMAL = re.compile(r"-?[0-9]+")
-PREFIXED = {"$": (re.compile(r"\$[0-9a-fA-F]+"), 16), "%": (re.compile(r"%[01]+"), 2)}
+HEX = (re.compile(r"[#$][0-9a-fA-F]+"), 16)
+PREFIXED = {"#": HEX, "$": HEX, "%": (re.compile(r"%[01]+"), 2)}
 
 MIN_CELL = -0x8000
 MAX_CELL = 0xFFFF

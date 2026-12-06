@@ -40,7 +40,7 @@ cells: counts
 
 variable filler
 
-: flip ( -- )                   io.speaker 16 xor  dup to io.speaker  io.border-colour or  $FE p! ;
+: flip ( -- )                   io.speaker 16 xor  dup to io.speaker  io.border-colour or  #FE p! ;
 : tone ( count delay -- )       count times  flip  delay times  i filler c!  next  next ; noinline
 : beep ( duration pitch -- )
     35 + 2*

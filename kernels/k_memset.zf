@@ -4,7 +4,7 @@ create flags 1024 allot
 : every-32nd ( -- sum )              0  flags 32 times  dup c@ rot + swap 32 +  next  drop ;
 
 : k_memset ( -- sum )
-  flags $5a 1024 fill-mem
+  flags #5a 1024 fill-mem
   flags 100 + 7 300 fill-mem
   every-32nd ;
 

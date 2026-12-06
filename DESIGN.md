@@ -141,8 +141,9 @@ the harness, about 2% lower. Par stays defined against the published table.
 - `main` is the entry point. Words unreachable from it are dropped.
 - Top-level expressions are compiled and must fold to constants. The
   optimiser's constant folder is the only compile-time evaluator.
-- Words are case-insensitive. Literals are decimal, `$FF`, `%1010` and
-  `'A'`. There is no `BASE`.
+- Words are case-insensitive. Literals are decimal, `#FF`, `%1010` and
+  `'A'`. There is no `BASE`. Hex is written with `#`, as addresses are on
+  the Spectrum, where standard Forth has `$`; `$FF` is still read.
 
 ```forth
 256 CONSTANT size
@@ -1608,9 +1609,9 @@ attribute area, because the border could not be reached when it was
 written. It can be now, with `P!`, though not yet in time with the beam.
 
 ```forth
-$4000 constant screen
-$5800 constant attributes
-$3D00 constant font
+#4000 constant screen
+#5800 constant attributes
+#3D00 constant font
 11 constant length
 
 create message z" HELLO, ZF80"
@@ -1646,7 +1647,7 @@ program must keep running and must keep time.
 8 constant bands
 38 constant band-height
 
-: border ( colour -- )    $FE p! ;
+: border ( colour -- )    #FE p! ;
 : band ( colour -- )      border  band-height lines pause ;
 : stripes ( -- )          sync  bands times  i band  next ;
 

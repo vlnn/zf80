@@ -35,7 +35,7 @@ The plasma is that of `examples/plasma-128k` in
 What is different here:
 
 - `main` ends with `window 7` where zt's says `7 bank!`. The flips write
-  `$17` and `$1F` to `#7FFD` where zt's write `$07` and `$0F`: bit 4, the
+  `#17` and `#1F` to `#7FFD` where zt's write `#07` and `#0F`: bit 4, the
   48K ROM, stays set as in every write of the compiler's own paging.
 - There is no `DO … LOOP` and no `J`, so a row is a word of its own,
   `draw-row`, and both loops count down. The hidden screen is filled from

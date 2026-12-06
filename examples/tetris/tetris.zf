@@ -3,10 +3,27 @@
 
 10 constant width
 20 constant height
+200 constant field-cells            \ width times height
+
+7 constant kinds                    \ of piece: I O T S Z J L, numbered from 0
+4 constant turns                    \ a piece can face
+4 constant piece-blocks
+4 constant shape-side               \ a shape is a square of 4 by 4, one bit a cell
+16 constant shape-bits
+28 constant shape-count             \ kinds times turns
+112 constant block-count            \ and four blocks in each
+
+-1 constant true        0 constant false
+-1 constant none
+0 constant vacant                   \ a cell with no block in it
 
 \ A tick is a fiftieth of a second: this many reads of a port, whose answer
 \ is dropped. A read is the one thing the optimiser may not take out of a loop.
 1280 constant tick-passes
+#FE constant any-port
+4 constant blink-ticks              \ a full line is shown each way this long
+4 constant think-ticks              \ between two moves of the machine
+150 constant over-ticks             \ GAME OVER stays three seconds
 
 \ 0 plays for ever. Any other number ends the program after one game of
 \ that many pieces, which is how the game is checked.
@@ -14,29 +31,58 @@
 
 \ The big words say NOINLINE: each is compiled once and called.
 
-create board 200 allot
-create want 200 allot
-create shown 200 allot
+create board field-cells allot
+create want field-cells allot
+create shown field-cells allot
+#FF constant unseen                 \ in SHOWN: nothing a cell can want
 
+\ A shape is four rows of four cells, a hex digit a row, the top row first;
+\ four shapes are a piece's four turns.
 cells: shapes
-  $0F00 $2222 $00F0 $4444
-  $6600 $6600 $6600 $6600
-  $4E00 $4640 $0E40 $4C40
-  $6C00 $4620 $06C0 $8C40
-  $C600 $2640 $0C60 $4C80
-  $8E00 $6440 $0E20 $44C0
-  $2E00 $4460 $0E80 $C440 ;
+  #0F00 #2222 #00F0 #4444
+  #6600 #6600 #6600 #6600
+  #4E00 #4640 #0E40 #4C40
+  #6C00 #4620 #06C0 #8C40
+  #C600 #2640 #0C60 #4C80
+  #8E00 #6440 #0E20 #44C0
+  #2E00 #4460 #0E80 #C440 ;
 
-create block-x 112 allot
-create block-y 112 allot
+create block-x block-count allot
+create block-y block-count allot
 
+\ Ticks between two rows of a fall, for each level.
 bytes: gravity  40 36 32 27 23 19 15 11
                 7 6 5 5 4 4 3 3 ;
+15 constant top-level
+10 constant lines-per-level
+\ Points for no line to four at once, taken times the level and one.
 cells: points   0 40 100 300 1200 ;
+\ Columns to move by when a piece cannot turn where it is, tried in order.
+5 constant kick-count
 cells: kicks    0 -1 1 -2 2 ;
-create bag 7 allot
-create full-list 4 allot
-create digits 9 allot
+\ How many of its turns look different, for each kind of piece.
+bytes: distinct-turns  2 1 4 2 2 4 4 ;
+3 constant spawn-x
+create bag kinds allot
+create full-list shape-side allot
+
+\ A number is shown as eight digits in two groups of four, the score's
+\ high group counting ten thousands.
+8 constant number-width
+4 constant digit-group
+10 constant ten
+10000 constant score-unit
+32 constant space
+create digits  number-width allot  0 c,
+
+\ El-Tetris weighs a board by these, in hundredths.
+76 constant lines-weight            51 constant height-weight
+36 constant holes-weight            18 constant bumps-weight
+-32767 constant worst
+-2 constant leftmost-try            \ a shape may have two empty columns on its left
+12 constant columns-tried           \ so the width and two more
+
+#2C4D constant first-seed
 
 0 value cur        0 value turn       0 value px         0 value py
 0 value next-piece 0 value pieces     0 value lines      0 value level
@@ -62,29 +108,43 @@ include screen.zf
 12 constant field-x
 2 constant field-y
 24 constant panel-x
+6912 constant screen-bytes          \ the pixels and the colours
 
-$41 constant blue           $42 constant red            $43 constant magenta
-$44 constant green          $45 constant cyan           $46 constant yellow
-$47 constant white
-$80 constant ghostly
-$40 constant flashing
+\ Rows of what is written beside the field. A number is a row below its label.
+0 constant margin
+2 constant title-x          2 constant title-y          6 constant title-length
+4 constant credit-row       21 constant demo-row
+2 constant next-row         4 constant preview-row      2 constant preview-rows
+8 constant score-row        11 constant lines-row       14 constant level-row
+10 constant over-row
 
-bytes: solid   $FE $82 $BA $BA $BA $82 $FE $00 ;
-bytes: ghost   $AA $00 $82 $00 $82 $00 $AA $00 ;
-bytes: flash   $FE $FE $FE $FE $FE $FE $FE $00 ;
-bytes: empty   $00 $00 $00 $00 $00 $00 $00 $02 ;
-create blank   8 allot
-bytes: wall-l  $1B $1B $1B $1B $1B $1B $1B $1B ;
-bytes: wall-r  $D8 $D8 $D8 $D8 $D8 $D8 $D8 $D8 ;
-bytes: top-l   $00 $00 $00 $00 $1B $1B $1B $1B ;
-bytes: top-r   $00 $00 $00 $00 $D8 $D8 $D8 $D8 ;
-bytes: cap     $00 $00 $00 $00 $FF $FF $00 $00 ;
-bytes: end-l   $1B $1B $1B $1B $00 $00 $00 $00 ;
-bytes: end-r   $D8 $D8 $D8 $D8 $00 $00 $00 $00 ;
-bytes: floor   $00 $FF $FF $FF $00 $00 $00 $00 ;
+\ Colours are bright ink on black paper.
+#40 constant black
+#41 constant blue           #42 constant red            #43 constant magenta
+#44 constant green          #45 constant cyan           #46 constant yellow
+#47 constant white
 
-bytes: piece-inks   $40 $45 $46 $43 $44 $42 $41 $47 ;
-bytes: title-inks   $42 $46 $44 $45 $41 $43 ;
+\ A cell holds its piece's kind and one, and these two bits.
+#07 constant kind-bits
+#80 constant ghostly
+#40 constant flashing
+
+bytes: solid   #FE #82 #BA #BA #BA #82 #FE #00 ;
+bytes: ghost   #AA #00 #82 #00 #82 #00 #AA #00 ;
+bytes: flash   #FE #FE #FE #FE #FE #FE #FE #00 ;
+bytes: empty   #00 #00 #00 #00 #00 #00 #00 #02 ;
+bytes: blank   #00 #00 #00 #00 #00 #00 #00 #00 ;
+bytes: wall-l  #1B #1B #1B #1B #1B #1B #1B #1B ;
+bytes: wall-r  #D8 #D8 #D8 #D8 #D8 #D8 #D8 #D8 ;
+bytes: top-l   #00 #00 #00 #00 #1B #1B #1B #1B ;
+bytes: top-r   #00 #00 #00 #00 #D8 #D8 #D8 #D8 ;
+bytes: cap     #00 #00 #00 #00 #FF #FF #00 #00 ;
+bytes: end-l   #1B #1B #1B #1B #00 #00 #00 #00 ;
+bytes: end-r   #D8 #D8 #D8 #D8 #00 #00 #00 #00 ;
+bytes: floor   #00 #FF #FF #FF #00 #00 #00 #00 ;
+
+bytes: piece-inks   black cyan yellow magenta green red blue white ;
+bytes: title-inks   red yellow green cyan blue magenta ;
 
 
 : glyph ( shape cx cy -- )        paint  cy cx screen.colour c!  shape cy cx screen.draw ; noinline
@@ -96,45 +156,50 @@ bytes: title-inks   $42 $46 $44 $45 $41 $43 ;
 : picture ( value -- shape )      dup 0= if  drop empty exit  then
                                   dup flashing and if  drop flash exit  then
                                   ghostly and if  ghost exit  then  solid ;
+: as-cell ( kind -- value )       1+ ;
 : colour ( value -- attr )        dup 0= if  drop blue exit  then
                                   dup flashing and if  drop white exit  then
-                                  7 and piece-inks + c@ ;
+                                  kind-bits and piece-inks + c@ ;
 : draw-cell ( value x y -- )      value colour to paint
                                   value picture  x field-x +  y field-y +  glyph ; noinline
 
+: wall-left ( -- cx )             field-x 1- ;
+: wall-right ( -- cx )            field-x width + ;
+: wall-top ( -- cy )              field-y 1- ;
+: wall-bottom ( -- cy )           field-y height + ;
 : walls ( -- )                    magenta to paint
-                                  top-l 11 1 glyph  top-r 22 1 glyph
-                                  end-l 11 22 glyph  end-r 22 22 glyph
-                                  height times  wall-l 11 i 2 + glyph  wall-r 22 i 2 + glyph  next
-                                  width times  cap i 12 + 1 glyph  floor i 12 + 22 glyph  next ;
-: title ( -- )                    6 times
-                                    5 i - title-inks + c@ to paint
-                                    5 i - z" TETRIS" + c@ screen.letter  7 i -  2  glyph
+                                  top-l wall-left wall-top glyph     top-r wall-right wall-top glyph
+                                  end-l wall-left wall-bottom glyph  end-r wall-right wall-bottom glyph
+                                  field-y height for cy  wall-l wall-left cy glyph  wall-r wall-right cy glyph  next
+                                  field-x width for cx  cap cx wall-top glyph  floor cx wall-bottom glyph  next ;
+: title ( -- )                    0 title-length for n
+                                    n title-inks + c@ to paint
+                                    n z" TETRIS" + c@ screen.letter  n title-x +  title-y  glyph
                                   next ;
-: labels ( -- )                   white to paint  z" ZF80" 0 4 text
-                                  red to paint    z" DEMO" 0 21 text
-                                  cyan to paint   z" NEXT" panel-x 2 text  z" SCORE" panel-x 8 text
-                                  z" LINES" panel-x 11 text  z" LEVEL" panel-x 14 text ;
-: clear-screen ( -- )             screen.start 6912 walk  0 swap c!  next ;
-: forget-shown ( -- )             shown 200 walk  $FF swap c!  next  -1 to next-shown ;
+: labels ( -- )                   white to paint  z" ZF80" margin credit-row text
+                                  red to paint    z" DEMO" margin demo-row text
+                                  cyan to paint   z" NEXT" panel-x next-row text  z" SCORE" panel-x score-row text
+                                  z" LINES" panel-x lines-row text  z" LEVEL" panel-x level-row text ;
+: clear-screen ( -- )             screen.start screen-bytes walk  0 swap c!  next ;
+: forget-shown ( -- )             shown field-cells walk  unseen swap c!  next  none to next-shown ;
 : frame ( -- )                    clear-screen walls title labels forget-shown
-                                  -1 to dirty  -1 to stats-dirty  -1 to piece-visible ; noinline
+                                  true to dirty  true to stats-dirty  true to piece-visible ; noinline
 
-\ Numbers: eight characters, right-aligned
+\ Numbers, right-aligned
 
-: digit ( n addr -- quotient )    swap 10 u/mod  swap '0' +  rot c! ;
-: four-digits ( n addr -- )       3 +  4 times  tuck digit  swap 1-  next  2drop ;
-: blank-zeros ( -- )              -1  digits 7 walk
+: digit ( n addr -- quotient )    swap ten u/mod  swap '0' +  rot c! ;
+: group ( n addr -- )             digit-group 1- +  digit-group times  tuck digit  swap 1-  next  2drop ;
+: blank-zeros ( -- )              true  digits number-width 1- walk
                                     over if
-                                      dup c@ '0' = if  32 swap c!  else  2drop 0  then
+                                      dup c@ '0' = if  space swap c!  else  2drop false  then
                                     else  drop  then
                                   next  drop ;
-: show-number ( high low cy -- )  low digits 4 + four-digits  high digits four-digits
+: show-number ( high low cy -- )  low digits digit-group + group  high digits group
                                   blank-zeros  digits panel-x cy text ;
 : show-stats ( -- )               white to paint
-                                  score-high score-low 9 show-number
-                                  0 lines 12 show-number
-                                  0 level 15 show-number ; noinline
+                                  score-high score-low score-row 1+ show-number
+                                  0 lines lines-row 1+ show-number
+                                  0 level level-row 1+ show-number ; noinline
 
 \ ---------------------------------------------------------------------------
 \ The game
@@ -142,47 +207,48 @@ bytes: title-inks   $42 $46 $44 $45 $41 $43 ;
 
 \ Random pieces
 
+\ A xorshift of 16 bits: left by 7, right by 9, left by 8.
 : stir ( -- )               seed  dup 128 * xor  dup 512 u/ xor  dup 256 * xor  to seed ;
 : rnd ( -- n )              stir seed ;
 
 : bag-swap ( a b -- )       a c@  b c@  a c!  b c! ;
-: shuffle ( -- )            6 times  bag i 1+ +  rnd i 2 + umod bag +  bag-swap  next ;
-: refill ( -- )             7 times  i  bag i + c!  next  shuffle  7 to bag-left ;
+: shuffle ( -- )            kinds 1- times  bag i 1+ +  rnd i 2 + umod bag +  bag-swap  next ;
+: refill ( -- )             kinds times  i  bag i + c!  next  shuffle  kinds to bag-left ;
 : take ( -- piece )         bag-left 0= if refill then
                             bag-left 1-  dup to bag-left  bag + c@ ; noinline
 
 \ Shapes as four blocks each
 
-: note-block ( n -- )       dup 3 and  slot block-x + c!
-                            4 u/       slot block-y + c!
+: note-block ( n -- )       dup shape-side 1- and  slot block-x + c!
+                            shape-side u/          slot block-y + c!
                             1 +to slot ;
-: scan ( m -- )             0 16 for bit  dup 0 < if  bit note-block  then  2*  next  drop ;
-: make-blocks ( -- )        0 to slot  shapes 28 for entry by 2  entry @ scan  next ;
+: scan ( m -- )             0 shape-bits for bit  dup 0 < if  bit note-block  then  2*  next  drop ;
+: make-blocks ( -- )        0 to slot  shapes shape-count for entry by 2  entry @ scan  next ;
 
-: shape ( t r -- m )        swap 4 * + 2* shapes + @ ;
-: blocks ( t r -- offset )  swap 4 * + 4 * ;
-: top-row ( m -- r )        m $F000 and if 0 exit then
-                            m $0F00 and if 1 exit then
-                            m $00F0 and if 2 exit then  3 ;
+: shape ( t r -- m )        swap turns * + 2* shapes + @ ;
+: blocks ( t r -- offset )  swap turns * + piece-blocks * ;
+: top-row ( m -- r )        m #F000 and if 0 exit then
+                            m #0F00 and if 1 exit then
+                            m #00F0 and if 2 exit then  3 ;
 
 \ The board
 
 : row ( y -- addr )         width * board + ;
 : cell ( x y -- addr )      row + ;
 
-: free? ( cx cy -- flag )   cx 0 < if 0 exit then
-                            cx width 1- > if 0 exit then
-                            cy height 1- > if 0 exit then
-                            cy 0 < if -1 exit then
+: free? ( cx cy -- flag )   cx 0 < if false exit then
+                            cx width 1- > if false exit then
+                            cy height 1- > if false exit then
+                            cy 0 < if true exit then
                             cx cy cell c@ 0= ;
 
 : fits ( offset x y -- flag )
-  -1  offset  4 times
+  true  offset  piece-blocks times
     dup block-x + c@ x +  over block-y + c@ y +  free?  rot and swap  1+
   next  drop ; noinline
 
 : place ( offset x y -- )
-  offset  4 times
+  offset  piece-blocks times
     dup block-y + c@ y +  dup 0 < if
       drop
     else
@@ -190,21 +256,22 @@ bytes: title-inks   $42 $46 $44 $45 $41 $43 ;
     then  1+
   next  drop ; noinline
 
-: full? ( y -- flag )       -1  swap row width walk  c@ 0= if drop 0 then  next ;
+: full? ( y -- flag )       true  swap row width walk  c@ 0= if drop false then  next ;
 : collapse ( y -- )         y row 1-  y width * times  dup c@ over width + c!  1-  next  drop
-                            board width walk  0 swap c!  next ;
+                            board width walk  vacant swap c!  next ;
 
 \ Lines that are full flash, then go
 
 : find-full ( -- )          0 to full-count
-                            height times
-                              19 i - full? if  19 i -  full-list full-count + c!  1 +to full-count  then
+                            0 height for y
+                              y full? if  y  full-list full-count + c!  1 +to full-count  then
                             next ;
 : paint-rows ( value -- )   full-count times
                               i full-list + c@ row width walk  over swap c!  next
                             next  drop ;
-: blink ( value -- )        paint-rows  render  4 times  pause  next ;
-: flash-rows ( -- )         0 to piece-visible  flashing blink  0 blink  flashing blink  -1 to piece-visible ;
+: blink ( value -- )        paint-rows  render  blink-ticks times  pause  next ;
+: flash-rows ( -- )         false to piece-visible  flashing blink  vacant blink  flashing blink
+                            true to piece-visible ;
 : collapse-full ( -- )      full-list full-count for listed  listed c@ collapse  next ;
 : clear-lines ( -- n )      find-full  full-count 0= if  0 exit  then
                             flash-rows  collapse-full  full-count ; noinline
@@ -215,21 +282,23 @@ bytes: title-inks   $42 $46 $44 $45 $41 $43 ;
 : drop-distance ( -- d )    0  begin  0 over 1+ piece-fits  while  1+  repeat ; noinline
 
 : spawn ( -- fits )         next-piece to cur  take to next-piece
-                            0 to turn  3 to px  cur 0 shape top-row negate to py
+                            0 to turn  spawn-x to px  cur 0 shape top-row negate to py
                             1 +to pieces  0 0 piece-fits ;
 
-: add-score ( n -- )        score-low +  10000 u/mod  +to score-high  to score-low ;
-: lock ( -- )               cur 1+ to ink  cur turn blocks  px py  place
+: add-score ( n -- )        score-low +  score-unit u/mod  +to score-high  to score-low ;
+: lock ( -- )               cur as-cell to ink  cur turn blocks  px py  place
                             clear-lines  dup 2* points + @  level 1+ *  add-score
                             +to lines
-                            lines 10 u/  dup 15 > if drop 15 then  to level
-                            -1 to stats-dirty ; noinline
+                            lines lines-per-level u/  dup top-level > if drop top-level then  to level
+                            true to stats-dirty ; noinline
 
-: turned ( -- r )           turn 1+ 3 and ;
+: turned ( -- r )           turn 1+ turns 1- and ;
 : kick ( k -- dx )          2* kicks + @ ;
 : kick-fits ( dx -- flag )  cur turned blocks  px dx +  py  fits ;
 : apply-kick ( dx -- )      turned to turn  +to px ;
-: try-rotate ( -- done )    0 5 for try  try kick  dup kick-fits if  apply-kick  -1 exit  then  drop  next  0 ; noinline
+: try-rotate ( -- done )    0 kick-count for try
+                              try kick  dup kick-fits if  apply-kick  true exit  then  drop
+                            next  false ; noinline
 
 \ What the field should show: the board, the ghost where it is empty, the piece
 
@@ -238,24 +307,27 @@ bytes: title-inks   $42 $46 $44 $45 $41 $43 ;
                             swap block-x + c@ px +  swap want-cell
                             only-empty if  dup c@ if  drop exit  then  then
                             stamp swap c! ;
-: overlay ( -- )            cur turn blocks  4 times  dup stamp-block  1+  next  drop ;
-: want-ghost ( -- )         cur 1+ ghostly or to stamp  py drop-distance + to stamp-y
-                            -1 to only-empty  overlay ;
-: want-piece ( -- )         cur 1+ to stamp  py to stamp-y  0 to only-empty  overlay ;
-: want-board ( -- )         board  want 200 walk  over c@ swap c!  1+  next  drop ;
+: overlay ( -- )            cur turn blocks  piece-blocks times  dup stamp-block  1+  next  drop ;
+: want-ghost ( -- )         cur as-cell ghostly or to stamp  py drop-distance + to stamp-y
+                            true to only-empty  overlay ;
+: want-piece ( -- )         cur as-cell to stamp  py to stamp-y  false to only-empty  overlay ;
+: want-board ( -- )         board  want field-cells walk  over c@ swap c!  1+  next  drop ;
 
 : show-cell ( n -- )        dup want + c@  over shown + c@  = if  drop exit  then
                             dup want + c@  over shown + c!
                             dup want + c@  swap width u/mod  draw-cell ;
 : render ( -- )             want-board  piece-visible if  want-ghost want-piece  then
-                            200 times  i show-cell  next ; noinline
+                            field-cells times  i show-cell  next ; noinline
 
-: clear-next ( -- )         0 to paint  8 times  blank  i 3 and panel-x +  i 4 u/ 4 +  glyph  next ;
-: draw-next ( -- )          next-piece 1+ colour to paint
+: clear-next ( -- )         0 to paint
+                            0 preview-rows for r  0 shape-side for c
+                              blank  c panel-x +  r preview-row +  glyph
+                            next  next ;
+: draw-next ( -- )          next-piece as-cell colour to paint
                             next-piece 0 shape top-row to next-top
-                            next-piece 0 blocks  4 times
+                            next-piece 0 blocks  piece-blocks times
                               dup block-x + c@ panel-x +
-                              over block-y + c@ next-top - 4 +
+                              over block-y + c@ next-top - preview-row +
                               solid rot rot glyph  1+
                             next  drop ;
 : show-next ( -- )          next-piece next-shown = if exit then
@@ -272,24 +344,22 @@ bytes: title-inks   $42 $46 $44 $45 $41 $43 ;
   prev 0 < 0= if  dup prev - abs +to bumps  then
   to prev ;
 : full-rows ( -- n )        0  height times  i full? if 1+ then  next ;
-: evaluate ( -- s )         0 to heights  0 to holes  0 to bumps  -1 to prev
+: evaluate ( -- s )         0 to heights  0 to holes  0 to bumps  none to prev
                             0 width for column  column note-column  next
-                            full-rows 76 *  heights 51 * -  holes 36 * -  bumps 18 * - ; noinline
+                            full-rows lines-weight *  heights height-weight * -
+                            holes holes-weight * -  bumps bumps-weight * - ; noinline
 
-: rotations ( -- n )        cur 1 = if 1 exit then
-                            cur 0 = if 2 exit then
-                            cur 3 = if 2 exit then
-                            cur 4 = if 2 exit then  4 ;
+: rotations ( -- n )        cur distinct-turns + c@ ;
 
 : try-fits ( y -- flag )    cur try-turn blocks  try-x y fits ;
 : try-place ( y value -- )  value to ink  cur try-turn blocks  try-x y place ;
 : landing ( -- y )          py  begin  dup 1+ try-fits  while  1+  repeat ;
 : keep-best ( s -- )        dup best > if  to best  try-turn to ai-turn  try-x to ai-x  else  drop  then ;
 : consider ( -- )           py try-fits if
-                              landing  dup cur 1+ try-place  evaluate  swap 0 try-place  keep-best
+                              landing  dup cur as-cell try-place  evaluate  swap vacant try-place  keep-best
                             then ;
-: consider-columns ( -- )   -2 12 for column  column to try-x  consider  next ;
-: ai-plan ( -- )            -32767 to best  turn to ai-turn  px to ai-x
+: consider-columns ( -- )   leftmost-try columns-tried for column  column to try-x  consider  next ;
+: ai-plan ( -- )            worst to best  turn to ai-turn  px to ai-x
                             0 rotations for rotation  rotation to try-turn  consider-columns  next ; noinline
 
 : slide ( dx -- )           dup 0 piece-fits if  +to px  else  drop  px to ai-x  then ;
@@ -300,25 +370,26 @@ bytes: title-inks   $42 $46 $44 $45 $41 $43 ;
 
 \ A game
 
-: pause ( -- )              tick-passes times  $FE p@ drop  next ; noinline
+: pause ( -- )              tick-passes times  any-port p@ drop  next ; noinline
 : tick ( -- )               pause  1 +to seed ;
-: redraw ( -- )             dirty if  0 to dirty  render  show-next  then
-                            stats-dirty if  0 to stats-dirty  show-stats  then ;
+: redraw ( -- )             dirty if  false to dirty  render  show-next  then
+                            stats-dirty if  false to stats-dirty  show-stats  then ;
 
-: paced ( -- )              pace 1+  dup to pace  4 < if exit then  0 to pace  ai-step  -1 to dirty ;
+: paced ( -- )              pace 1+  dup to pace  think-ticks < if exit then
+                            0 to pace  ai-step  true to dirty ;
 : due? ( -- flag )          fall 1+  dup to fall  level gravity + c@ < 0= ;
-: enough? ( -- flag )       test-pieces if  pieces test-pieces < 0=  else  0  then ;
-: land ( -- over )          lock  enough? if -1 exit then  spawn 0= if -1 exit then  ai-plan 0 ;
-: descend ( -- over )       0 to fall  -1 to dirty  0 1 piece-fits if  1 +to py  0 exit  then  land ;
-: step ( -- over )          redraw  tick paced  due? if  descend  else  0  then ;
+: enough? ( -- flag )       test-pieces if  pieces test-pieces < 0=  else  false  then ;
+: land ( -- over )          lock  enough? if true exit then  spawn 0= if true exit then  ai-plan false ;
+: descend ( -- over )       0 to fall  true to dirty  0 1 piece-fits if  1 +to py  false exit  then  land ;
+: step ( -- over )          redraw  tick paced  due? if  descend  else  false  then ;
 
-: reset ( -- )              board 200 walk  0 swap c!  next
+: reset ( -- )              board field-cells walk  vacant swap c!  next
                             0 to score-low  0 to score-high  0 to lines  0 to level  0 to pieces
                             0 to bag-left  0 to fall  0 to pace ;
 : play ( -- )               reset frame  take to next-piece  spawn drop  ai-plan  begin  step  until ;
-: game-over ( -- )          0 to piece-visible  render  show-stats
-                            red to paint  z" GAME OVER" 12 10 text
-                            150 times  pause  next ;
+: game-over ( -- )          false to piece-visible  render  show-stats
+                            red to paint  z" GAME OVER" field-x over-row text
+                            over-ticks times  pause  next ;
 
-: main ( -- )               $2C4D to seed  make-blocks
+: main ( -- )               first-seed to seed  make-blocks
                             begin  play  game-over  test-pieces  until ;

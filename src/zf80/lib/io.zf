@@ -10,14 +10,14 @@ module io
 
 \ The eight half rows, each named by its keys from bit 0 to bit 4.
 
-$FEFE constant row-caps-zxcv
-$FDFE constant row-asdfg
-$FBFE constant row-qwert
-$F7FE constant row-12345
-$EFFE constant row-09876
-$DFFE constant row-poiuy
-$BFFE constant row-enter-lkjh
-$7FFE constant row-space-sym-mnb
+#FEFE constant row-caps-zxcv
+#FDFE constant row-asdfg
+#FBFE constant row-qwert
+#F7FE constant row-12345
+#EFFE constant row-09876
+#DFFE constant row-poiuy
+#BFFE constant row-enter-lkjh
+#7FFE constant row-space-sym-mnb
 
 cells: rows
   row-caps-zxcv  row-asdfg  row-qwert  row-12345
@@ -31,7 +31,7 @@ bytes: chars
   '0' '9' '8' '7' '6'     'P' 'O' 'I' 'U' 'Y'
   13 'L' 'K' 'J' 'H'      32 0 'M' 'N' 'B' ;
 
-: keys ( row -- bits )          p@ $FF xor $1F and ;
+: keys ( row -- bits )          p@ #FF xor #1F and ;
 : bit ( n -- mask )             1 swap times  2*  next ;
 : char-in ( r -- char )
     r 2* rows + @ keys  0
@@ -45,6 +45,6 @@ bytes: chars
 0 value border-colour
 0 value speaker
 
-: border ( colour -- )          dup to border-colour  speaker or  $FE p! ; noinline
+: border ( colour -- )          dup to border-colour  speaker or  #FE p! ; noinline
 
 end

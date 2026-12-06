@@ -5,7 +5,7 @@ create screen 1024 allot
 
 : column ( offset -- )
   4 times
-    dup flags + c@  dup $f802 c!
+    dup flags + c@  dup #f802 c!
     over screen + dup c@  rot +  swap c!
     256 +
   next  drop ;
@@ -15,6 +15,6 @@ create screen 1024 allot
 : k_columns ( -- s )
   prepare
   0  begin  5 * 1+ 255 and  dup column  dup 0=  until  drop
-  $f802 c@ every-16th ;
+  #f802 c@ every-16th ;
 
 : main ( -- s )   k_columns ;
