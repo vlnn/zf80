@@ -10,7 +10,8 @@ from collections.abc import Iterable, Iterator
 from dataclasses import dataclass, replace
 from functools import cache
 
-from zf80.instructions import Item, Label, instruction
+from zf80.effects import effect
+from zf80.instructions import Instruction, Item, Label, instruction
 from zf80.labels import FRAME_COUNTER, word_label
 from zf80.pauses import delay
 
@@ -19,6 +20,7 @@ BYTE_MAX = 0xFF
 CELL_MAX = 0xFFFF
 BYTE_BITS = 8
 CELL_BITS = 16
+EVERY_PAIR = frozenset({"HL", "DE", "BC"})
 
 MULTIPLY = "runtime multiply"
 MULTIPLY_BYTES = "runtime multiply bytes"
@@ -56,7 +58,9 @@ class Routine:
     and one that is `never_called` only ever stands there. A routine that
     `keeps_everything` leaves every register and flag as it found them, so
     a call to it saves none. `takes` names the register pair each argument
-    arrives in, which is HL then DE unless the routine wants another."""
+    arrives in, which is HL then DE unless the routine wants another.
+    `changes` is the register pairs it may return with changed, read off
+    its code; a caller keeps what it holds in the others."""
 
     name: str
     returns: tuple[str, ...]
@@ -73,8 +77,20 @@ class Routine:
         """The routine without its label and its return."""
         return self.items[1:-1]
 
+    @property
+    def changes(self) -> frozenset[str]:
+        return frozenset() if self.keeps_everything else _pairs_written_by(self.body)
+
     def accepts(self, largest: tuple[int, int]) -> bool:
         return all(value <= limit for value, limit in zip(largest, self.limits))
+
+
+@cache
+def _pairs_written_by(body: tuple[Item, ...]) -> frozenset[str]:
+    written = frozenset().union(
+        *(effect(item.opcode.mnemonic).writes for item in body if isinstance(item, Instruction))
+    )
+    return frozenset(pair for pair in EVERY_PAIR if written & set(pair))
 
 
 def _routine(
@@ -347,6 +363,16 @@ def routine_called(callee: str) -> Routine | None:
     if callee.startswith(f"{PAUSE} "):
         return _pause(callee)
     return ROUTINES.get(callee)
+
+
+def pairs_changed_by(callee: str, compact: bool) -> frozenset[str]:
+    """The register pairs a call to `callee` may change: any of them if it
+    is a word, and what its code writes if it is a routine, which depends
+    on whether the routines are the compact ones."""
+    routine = routine_called(callee)
+    if routine is None:
+        return EVERY_PAIR
+    return (COMPACT.get(callee, routine) if compact else routine).changes
 
 
 def argument_registers(callee: str, by_convention: tuple[str, ...]) -> tuple[str, ...]:

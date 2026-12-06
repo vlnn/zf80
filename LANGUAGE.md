@@ -715,13 +715,13 @@ the speaker.
 | Word | Stack effect | Meaning |
 |---|---|---|
 | `sound.beep` | `( duration pitch -- )` | a note: tenths of a millisecond, and semitones from middle C, −35 to 69 |
-| `sound.tone` | `( count delay -- )` | count half waves: 198 T-states each with no delay, 193 and 41 for each count with one |
+| `sound.tone` | `( count delay -- )` | count half waves: 177 T-states each with no delay, 172 and 41 for each count with one |
 | `sound.flip` | `( -- )` | moves the speaker the other way |
 
 The program does nothing else while a beep sounds. The beeper is timed
 for the code of `-O2` and `-O3`; at `-Os` a half wave is 28 T-states
-longer and 2 more for each count of delay, so every note is 5% flat and
-the highest up to 8%.
+longer and 2 more for each count of delay, so every note is 5% flat, and
+8% three octaves above middle C.
 
 `text.zf` prints: 24 rows of 32 characters, drawn straight into screen
 memory in the colours that are set. Its words keep their plain names. A

@@ -1,14 +1,14 @@
 """Chooses how a word's values are placed by what its code is estimated to cost."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from functools import lru_cache
 
 from zf80.instructions import Instruction, Label, size_of
-from zf80.ir import Function, Load16, Store16
+from zf80.ir import Call, Function, Load16, Store16
 from zf80.labels import PASSES_PER_ARRIVAL, block_label, is_seldom
 from zf80.levels import DEFAULT, Level
 from zf80.loops import Loop, dominators, natural_loops
-from zf80.regalloc import LOOP_WEIGHT, Allocation, allocate
+from zf80.regalloc import LOOP_WEIGHT, Allocation, Routines, allocate
 from zf80.regcode import register_code
 from zf80.unrolling import known_passes
 
@@ -22,8 +22,10 @@ def placed(
 
     Addresses of cells are first kept out of HL. Only if that leaves values
     in memory is letting them stay there tried as well, and the cheaper code
-    of the two wins. The answer for a word is remembered, since tuning asks
-    about the same one again and again.
+    of the two wins. A word that calls a routine which leaves register pairs
+    alone is placed both with values held in them and with values parked on
+    the stack, and again the cheaper code wins. The answer for a word is
+    remembered, since tuning asks about the same one again and again.
     """
     return _placed(function, tuple(sorted(function.passes.items())), is_entry, level)
 
@@ -34,12 +36,34 @@ def _placed(
 ) -> Allocation | None:
     """`passes` is part of what is remembered: two words alike in everything
     else can still weigh their blocks differently."""
-    apart = allocate(function, is_entry)
-    if not _reaches_cells(function) or (apart is not None and not apart.spill_slots):
-        return apart
-    staying = allocate(function, is_entry, addresses_may_stay_in_hl=True)
-    candidates = [allocation for allocation in (apart, staying) if allocation is not None]
+    candidates = [
+        allocation
+        for routines in _treatments_of_routines(function, level)
+        for allocation in _with_addresses_either_way(function, is_entry, routines)
+    ]
     return min(candidates, key=lambda a: weighted_ticks(a, level), default=None)
+
+
+def _treatments_of_routines(function: Function, level: Level) -> list[Routines]:
+    parking = Routines(level.compact_routines)
+    holding = replace(parking, hold=True)
+    return [parking, holding] if any(map(holding.holds_through, _calls(function))) else [parking]
+
+
+def _calls(function: Function) -> list[Call]:
+    return [
+        item for block in function.blocks for item in block.instructions if isinstance(item, Call)
+    ]
+
+
+def _with_addresses_either_way(
+    function: Function, is_entry: bool, routines: Routines
+) -> list[Allocation]:
+    apart = allocate(function, is_entry, routines=routines)
+    if not _reaches_cells(function) or (apart is not None and not apart.spill_slots):
+        return [] if apart is None else [apart]
+    staying = allocate(function, is_entry, addresses_may_stay_in_hl=True, routines=routines)
+    return [allocation for allocation in (apart, staying) if allocation is not None]
 
 
 def _reaches_cells(function: Function) -> bool:

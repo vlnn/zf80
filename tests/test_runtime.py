@@ -6,8 +6,8 @@ from runtime_models import DIVISIONS, EXPECTED
 
 from zf80 import runtime
 from zf80.harness import run_image
-from zf80.instructions import assemble, instruction
-from zf80.labels import word_label
+from zf80.instructions import Bytes, Label, assemble, instruction
+from zf80.labels import FRAME_COUNTER, word_label
 
 ORG = 0x8000
 SMALL = (1, 2, 7, 100, 128)
@@ -193,4 +193,55 @@ def test_routines_the_kernels_lean_on_stay_fast(name, left, right, most_ticks):
 
     assert with_call - without <= most_ticks, (
         f"a call to {name} should take at most {most_ticks} T-states, its return included"
+    )
+
+
+EVERY_PAIR = frozenset({"HL", "DE", "BC"})
+
+
+@pytest.mark.parametrize(
+    ("callee", "compact", "changed"),
+    [
+        pytest.param(runtime.PORT_OUT, False, set(), id="port-out"),
+        pytest.param(runtime.PORT_OUT, True, set(), id="port-out-compact"),
+        pytest.param(runtime.PORT_IN, False, {"HL"}, id="port-in"),
+        pytest.param(runtime.FRAMES, False, {"HL"}, id="frames"),
+        pytest.param(runtime.SYNC, False, set(), id="sync-keeps-everything"),
+        pytest.param(runtime.pause_for(100), False, set(), id="a-pause-keeps-everything"),
+        pytest.param(runtime.MULTIPLY_BYTES, False, {"HL"}, id="multiply-bytes"),
+        pytest.param(runtime.MULTIPLY_BYTES, True, {"HL", "BC"}, id="multiply-bytes-counts-in-b"),
+        pytest.param(runtime.DIVIDE_BYTES, False, {"HL", "DE"}, id="divide-bytes"),
+        pytest.param(runtime.DIVIDE_BYTES, True, EVERY_PAIR, id="divide-bytes-counts-in-b"),
+        pytest.param(runtime.DIVIDE, False, EVERY_PAIR, id="divide"),
+        pytest.param("a word", False, EVERY_PAIR, id="a-word-may-change-anything"),
+        pytest.param("a word", True, EVERY_PAIR, id="a-word-at-the-compact-level"),
+    ],
+)
+def test_a_call_changes_the_pairs_its_routine_writes(callee, compact, changed):
+    assert runtime.pairs_changed_by(callee, compact) == changed, (
+        f"a call to {callee} should be known to change {sorted(changed)} and no other pair"
+    )
+
+
+BEFORE_A_CALL = {"HL": 0x1234, "DE": 0x0007, "BC": 0x56FE}
+RUNS_WITHOUT_AN_INTERRUPT = sorted(set(runtime.ROUTINES) - {runtime.SYNC})
+
+
+@pytest.mark.parametrize("compact", [False, True], ids=["fast", "compact"])
+@pytest.mark.parametrize("name", RUNS_WITHOUT_AN_INTERRUPT)
+def test_routine_leaves_the_pairs_it_is_not_said_to_change(name, compact):
+    table = runtime.COMPACT if compact else runtime.ROUTINES
+    caller = [
+        *(instruction(f"LD {pair},nn", value) for pair, value in BEFORE_A_CALL.items()),
+        instruction("CALL nn", word_label(name)),
+        instruction("RET"),
+    ]
+    counter = [Label(FRAME_COUNTER), Bytes(bytes(2))]
+    image = assemble([*caller, *table[name].items, *counter], ORG).image
+    registers = run_image(image, ORG).registers
+    after = {"HL": registers.hl, "DE": registers.de, "BC": registers.bc}
+    left = EVERY_PAIR - runtime.pairs_changed_by(name, compact)
+
+    assert {pair: after[pair] for pair in left} == {pair: BEFORE_A_CALL[pair] for pair in left}, (
+        f"{name} should return with {sorted(left)} as they were, since a caller holds values there"
     )
