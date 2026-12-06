@@ -1,0 +1,68 @@
+\ Text on the Spectrum's screen: 24 rows of 32 characters, drawn straight
+\ into screen memory, each in the colours that are set.
+\
+\   include text.zf
+\   2 paper 7 ink cls   10 4 at ." SCORE " score .
+\
+\ A row that is full goes on at the start of the next, and the last row at
+\ the top: nothing scrolls. The words below keep their plain names; the
+\ rest of the module is reached as text.name.
+
+include screen.zf
+
+module text
+
+public: at emit type cr space spaces . u. cls ink paper ;
+
+0 value row                     \ where the next character goes
+0 value col
+#38 value attr                  \ the colour byte: black on white, as the ROM leaves it
+screen.start value base         \ the screen written to; the 128's other one is at #C000
+screen.font value font          \ character c is eight bytes at font + 8 c
+
+8 constant glyph-bytes
+32 constant blank
+#F8 constant all-but-ink
+#C7 constant all-but-paper
+8 constant paper-step           \ a paper is its colour times this
+
+: at ( r c -- )                 to col  to row ;
+: next-row ( -- )               row 1+  dup screen.rows = if  drop 0  then  to row ;
+: cr ( -- )                     0 to col  next-row ;
+: advance ( -- )                col 1+  dup screen.columns = if  drop cr exit  then  to col ;
+
+\ Where the cursor's cell is on the screen written to.
+
+: on-base ( addr -- addr )      screen.start -  base + ;
+: pixels-here ( -- addr )       row col screen.pixels on-base ;
+: colour-here ( -- addr )       row col screen.colour on-base ;
+
+: glyph ( char -- shape )       glyph-bytes * font + ;
+: draw ( shape -- )             pixels-here  swap glyph-bytes walk  c@ over c!  screen.row-below +  next  drop ;
+: emit ( char -- )              attr colour-here c!  glyph draw  advance ; noinline
+: type ( addr -- )              begin  dup c@  while  dup c@ emit  1+  repeat  drop ; noinline
+: space ( -- )                  blank emit ;
+: spaces ( n -- )               times  space  next ;
+
+\ Numbers, in decimal, with a space after them.
+
+5 constant most-digits
+10 constant ten
+create digits  most-digits allot  0 c,
+
+: spelled ( u -- addr )         digits most-digits +  swap
+                                begin  ten u/mod  swap '0' +  rot 1-  tuck c!  swap  dup 0=  until
+                                drop ;
+: u. ( u -- )                   spelled type  space ; noinline
+: . ( n -- )                    dup 0 < if  '-' emit  negate  then  u. ; noinline
+
+\ Colours
+
+: ink ( colour -- )             attr all-but-ink and  or  to attr ;
+: paper ( colour -- )           paper-step *  attr all-but-paper and  or  to attr ;
+
+: wipe ( -- )                   base screen.pixel-bytes walk  0 swap c!  next ;
+: colour-all ( -- )             screen.colours on-base  screen.colour-bytes walk  attr swap c!  next ;
+: cls ( -- )                    wipe colour-all  0 0 at ; noinline
+
+end

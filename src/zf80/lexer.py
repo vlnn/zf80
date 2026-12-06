@@ -3,7 +3,8 @@ from collections.abc import Iterator
 from dataclasses import dataclass
 
 LINE_COMMENT = "\\"
-STRING_OR_WORD = re.compile(r'(?<!\S)[zZ]"\s(.*?)"(?!\S)|\S+')
+STRING_OR_WORD = re.compile(r'(?<!\S)(?:[zZ]|\.)"\s(.*?)"(?!\S)|\S+')
+PRINTED = '."'
 
 
 @dataclass(frozen=True)
@@ -17,6 +18,11 @@ class Token:
     @property
     def word(self) -> str:
         return self.text.lower()
+
+    @property
+    def is_data(self) -> bool:
+        """True for Z" text", a string that data can hold; ." text" is printed."""
+        return self.string is not None and not self.text.startswith(PRINTED)
 
 
 def tokenize(source: str, file: str | None = None) -> list[Token]:
