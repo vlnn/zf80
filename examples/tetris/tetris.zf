@@ -170,8 +170,8 @@ create s-over   z" GAME OVER"
 : note-block ( n -- )       dup 3 and  slot block-x + c!
                             4 u/       slot block-y + c!
                             1 +to slot ;
-: scan ( m -- )             16 times  dup 0 < if  15 i - note-block  then  2*  next  drop ;
-: make-blocks ( -- )        0 to slot  28 times  27 i - 2* shapes + @ scan  next ;
+: scan ( m -- )             0 16 for bit  dup 0 < if  bit note-block  then  2*  next  drop ;
+: make-blocks ( -- )        0 to slot  shapes 28 for entry by 2  entry @ scan  next ;
 
 : shape ( t r -- m )        swap 4 * + 2* shapes + @ ;
 : blocks ( t r -- offset )  swap 4 * + 4 * ;
@@ -219,7 +219,7 @@ create s-over   z" GAME OVER"
                             next  drop ;
 : blink ( value -- )        paint-rows  render  4 times  pause  next ;
 : flash-rows ( -- )         0 to piece-visible  flashing blink  0 blink  flashing blink  -1 to piece-visible ;
-: collapse-full ( -- )      full-count times  full-count 1- i - full-list + c@ collapse  next ;
+: collapse-full ( -- )      full-list full-count for listed  listed c@ collapse  next ;
 : clear-lines ( -- n )      find-full  full-count 0= if  0 exit  then
                             flash-rows  collapse-full  full-count ; noinline
 
@@ -243,7 +243,7 @@ create s-over   z" GAME OVER"
 : kick ( k -- dx )          2* kicks + @ ;
 : kick-fits ( dx -- flag )  cur turned blocks  px dx +  py  fits ;
 : apply-kick ( dx -- )      turned to turn  +to px ;
-: try-rotate ( -- done )    5 times  4 i - kick  dup kick-fits if  apply-kick  -1 exit  then  drop  next  0 ; noinline
+: try-rotate ( -- done )    0 5 for try  try kick  dup kick-fits if  apply-kick  -1 exit  then  drop  next  0 ; noinline
 
 \ What the field should show: the board, the ghost where it is empty, the piece
 
@@ -287,7 +287,7 @@ create s-over   z" GAME OVER"
   to prev ;
 : full-rows ( -- n )        0  height times  i full? if 1+ then  next ;
 : evaluate ( -- s )         0 to heights  0 to holes  0 to bumps  -1 to prev
-                            width times  9 i - note-column  next
+                            0 width for column  column note-column  next
                             full-rows 76 *  heights 51 * -  holes 36 * -  bumps 18 * - ; noinline
 
 : rotations ( -- n )        cur 1 = if 1 exit then
@@ -302,9 +302,9 @@ create s-over   z" GAME OVER"
 : consider ( -- )           py try-fits if
                               landing  dup cur 1+ try-place  evaluate  swap 0 try-place  keep-best
                             then ;
-: consider-columns ( -- )   12 times  9 i - to try-x  consider  next ;
+: consider-columns ( -- )   -2 12 for column  column to try-x  consider  next ;
 : ai-plan ( -- )            -32767 to best  turn to ai-turn  px to ai-x
-                            rotations  dup times  dup 1- i - to try-turn  consider-columns  next  drop ; noinline
+                            0 rotations for rotation  rotation to try-turn  consider-columns  next ; noinline
 
 : slide ( dx -- )           dup 0 piece-fits if  +to px  else  drop  px to ai-x  then ;
 : ai-step ( -- )            turn ai-turn = 0= if  try-rotate 0= if  turn to ai-turn  then  exit  then

@@ -1,4 +1,4 @@
-from collections.abc import Iterable, Iterator, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from functools import cache
 from importlib import resources
 from dataclasses import replace
@@ -34,11 +34,13 @@ from zf80.syntax import (
     Begin,
     Data,
     Definition,
+    For,
     If,
     Is,
     Node,
     Number,
     Program,
+    Signature,
     Times,
     To,
     Vector,
@@ -48,6 +50,7 @@ from zf80.syntax import (
 
 ENTRY = "main"
 MOST_VALUES_IN_A_CALL = 3
+MAX_CELL = 0xFFFF
 VECTOR_PREFIX = vector_label("")
 Effect = tuple[int, int]
 LOOP_INDEX = "i"
@@ -366,6 +369,28 @@ def _callees(function: Function) -> list[str]:
     ]
 
 
+def _signed(cell: int) -> int:
+    return cell - MAX_CELL - 1 if cell > MAX_CELL // 2 else cell
+
+
+def _mentions(nodes: Iterable[Node], name: str) -> bool:
+    """True when a word of this name is used in the nodes or in a body within them."""
+    for node in nodes:
+        match node:
+            case WordRef(used) if used == name:
+                return True
+            case Times(body) | Walk(body) | For(body=body):
+                if _mentions(body, name):
+                    return True
+            case If(then_body, else_body):
+                if _mentions(then_body, name) or _mentions(else_body, name):
+                    return True
+            case Begin(body, _, rest):
+                if _mentions(body, name) or _mentions(rest, name):
+                    return True
+    return False
+
+
 def _reads_index(nodes: Iterable[Node]) -> bool:
     """True when a TIMES body mentions I outside any nested TIMES loop.
 
@@ -376,7 +401,7 @@ def _reads_index(nodes: Iterable[Node]) -> bool:
         match node:
             case WordRef(name) if name == LOOP_INDEX:
                 return True
-            case Walk(body):
+            case Walk(body) | For(body=body):
                 if _reads_index(body):
                     return True
             case If(then_body, else_body):
@@ -419,6 +444,14 @@ class _Lowering:
 
     def is_value(self, name: str) -> bool:
         return name in self._values
+
+    def constant(self, name: str) -> int | None:
+        """The number a word stands for, if all it does is leave one."""
+        definition = self._definitions.get(name)
+        match definition and (definition.signature, definition.body):
+            case (Signature(inputs=()), (Number(value),)):
+                return value
+        return None
 
     def data_page(self, name: str) -> int | None:
         return self._data_pages.get(name)
@@ -475,6 +508,8 @@ class _WordLowering:
         self._named_input_used = False
         self._stack: list[Value] = []
         self._loop_indices: list[Value] = []
+        self._indices: dict[str, Callable[[], Value]] = {}
+        self._known: dict[Value, int] = {}
         self._loops_open = 0
         self._exited = False
         self._exit_counts: list[int] = []
@@ -541,7 +576,7 @@ class _WordLowering:
             match node:
                 case Number(value):
                     self._push(self._const(value))
-                case Times() | Walk():
+                case Times() | Walk() | For():
                     self._loop(node)
                 case If():
                     self._if(node)
@@ -556,7 +591,9 @@ class _WordLowering:
 
     def _word(self, node: WordRef) -> None:
         name, token = node.name, node.token
-        if name in self._names:
+        if name in self._indices:
+            self._push(self._indices[name]())
+        elif name in self._names:
             self._named_input_used = True
             self._push(self._names[name])
         elif name == LOOP_INDEX:
@@ -621,7 +658,9 @@ class _WordLowering:
 
     def _store_in_value(self, node: To) -> None:
         name, token = node.value, node.token
-        if name in self._names:
+        if name in self._indices:
+            reason = "is the index of a loop"
+        elif name in self._names:
             reason = "is an input of this word"
         elif not self._lowering.is_value(name):
             reason = "is not a value"
@@ -667,6 +706,9 @@ class _WordLowering:
         results = tuple(self._value() for _ in range(left))
         self._emit(Call(node.name, results, arguments))
         self._push(*results)
+        number = self._lowering.constant(node.name)
+        if number is not None:
+            self._known[results[0]] = number
 
     def _exit(self) -> None:
         results = self._results()
@@ -724,16 +766,26 @@ class _WordLowering:
         self._close(Jump(join, ()))
         return len(self._blocks) - 1, list(self._stack)
 
-    def _loop(self, node: Times | Walk) -> None:
-        """Lowers a counted loop; stack slots the body leaves alone stay as they were."""
-        walks = isinstance(node, Walk)
-        *start, iterations = self._pop(2 if walks else 1, node.token)
+    def _loop(self, node: Times | Walk | For) -> None:
+        """Lowers a counted loop; stack slots the body leaves alone stay as they were.
+
+        WALK carries its address round the loop beside the count. So does
+        FOR its index, unless where it starts and how often it runs are
+        known here: then the index is worked out from the count where it is
+        read, as one would write it with TIMES and I, and nothing more has
+        to live through the body.
+        """
+        *start, iterations = self._pop(1 if isinstance(node, Times) else 2, node.token)
+        step = self._step(node.step) if isinstance(node, For) else 1
+        last = self._last_index(node, start, iterations, step)
+        if last is not None:
+            start = []
         number = next(self._loop_numbers)
         head, body, after = (
             f"{node.token.word}{number}.{part}" for part in ("head", "body", "after")
         )
         counter = self._value()
-        pointer = [self._value()] if walks else []
+        pointer = [self._value() for _ in start]
         before = list(self._stack)
         carried = [self._value() for _ in before]
         entry = len(self._blocks)
@@ -741,25 +793,33 @@ class _WordLowering:
         self._open(head, ())
         self._close(BranchIfZero(counter, if_zero=after, otherwise=body))
         self._open(body, ())
-        if walks:
-            self._stack = [*carried, *pointer]
+        self._stack = list(carried)
+        if isinstance(node, Walk):
+            self._stack += pointer
             self._loop_nodes(node, len(carried))
             index = self._binary("sub", counter, self._const(1))
-            stepped = [self._binary("add", pointer[0], self._const(1))]
+        elif isinstance(node, For) and pointer:
+            self._lower_with_index(node, lambda: pointer[0], len(carried))
+            index = self._binary("sub", counter, self._const(1))
+        elif isinstance(node, For) and _mentions(node.body, node.index):
+            index = self._binary("sub", counter, self._const(1))
+            self._lower_with_index(
+                node, lambda: self._index_from_count(last, index, step), len(carried)
+            )
+        elif isinstance(node, For):
+            self._lower_with_index(node, lambda: counter, len(carried))
+            index = self._binary("sub", counter, self._const(1))
         elif _reads_index(node.body):
             index = self._binary("sub", counter, self._const(1))
-            self._stack = list(carried)
             self._loop_indices.append(index)
             self._loop_nodes(node, len(carried))
             self._loop_indices.pop()
-            stepped = []
         else:
-            self._stack = list(carried)
             self._loop_indices.append(counter)
             self._loop_nodes(node, len(carried))
             self._loop_indices.pop()
             index = self._binary("sub", counter, self._const(1))
-            stepped = []
+        stepped = [self._binary("add", address, self._const(step)) for address in pointer]
         changing = [k for k, value in enumerate(self._stack) if value != carried[k]]
 
         def changed(values: list[Value]) -> list[Value]:
@@ -781,8 +841,52 @@ class _WordLowering:
             carried[k] if k in changing else before[k] for k in range(len(before))
         ]
 
+    def _last_index(
+        self, node: Times | Walk | For, start: list[Value], iterations: Value, step: int
+    ) -> int | None:
+        """The index of a FOR's last pass, when its range is known here."""
+        if not isinstance(node, For):
+            return None
+        first, count = self._known.get(start[0]), self._known.get(iterations)
+        if first is None or count is None:
+            return None
+        return (first + (count - 1) * _signed(step)) & MAX_CELL
+
+    def _index_from_count(self, last: int, left: Value, step: int) -> Value:
+        """The index of the pass after which `left` more are to come."""
+        moves = _signed(step)
+        back = left if abs(moves) == 1 else self._binary("mul", left, self._const(abs(moves)))
+        return self._binary("sub" if moves > 0 else "add", self._const(last), back)
+
+    def _lower_with_index(
+        self, node: For, index: Callable[[], Value], expected_depth: int
+    ) -> None:
+        """Lowers the body of a FOR, in which the name of its index leaves it."""
+        name = node.index
+        if name in self._indices:
+            raise CompileError(f"'{name}' is already the index of a loop around this one", node.token)
+        if name in self._names:
+            raise CompileError(f"'{name}' is already an input of this word", node.token)
+        self._indices[name] = index
+        self._loop_nodes(node, expected_depth)
+        del self._indices[name]
+
+    def _step(self, step: Number | WordRef | None) -> int:
+        match step:
+            case None:
+                return 1
+            case Number(value):
+                moves, token = value, step.token
+            case WordRef(name):
+                moves, token = self._lowering.constant(name), step.token
+                if moves is None:
+                    raise CompileError(f"'{name}' is not a constant, so BY cannot step by it", token)
+        if moves == 0:
+            raise CompileError("BY 0 would never move the index", token)
+        return moves
+
     def _loop_nodes(
-        self, node: Times | Walk | Begin, expected_depth: int | None
+        self, node: Times | Walk | For | Begin, expected_depth: int | None
     ) -> None:
         self._loops_open += 1
         self._lower_nodes(node.body)
@@ -817,6 +921,8 @@ class _WordLowering:
     def _const(self, value: int | str) -> Value:
         result = self._value()
         self._emit(Const(result, value))
+        if isinstance(value, int):
+            self._known[result] = value
         return result
 
     def _begin(self, node: Begin) -> None:

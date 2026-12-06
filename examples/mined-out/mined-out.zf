@@ -295,7 +295,7 @@ create trail 4000 allot
     status
     plain
     1 0 at  15 fences  2 spaces  15 fences
-    18 times  19 i - 0 at  g-fence show  30 spaces  g-fence show  next
+    2 18 for row  row 0 at  g-fence show  30 spaces  g-fence show  next
     20 0 at  14 fences  3 spaces  15 fences
     x y at  man show
     36 wait ; noinline
@@ -361,7 +361,7 @@ create trail 4000 allot
     3000 -12 beep
     14 times  i 2 u/ border  30 i beep  20 30 i + beep  2 wait  next
     2 border
-    10 times  12 i - ss 1+ at  unseen flashing  9 spaces  next
+    3 10 for row  row ss 1+ at  unseen flashing  9 spaces  next
     paper 2 colours  walls  30 wait
     paper 1 colours  walls  30 wait
     paper 0 colours  walls  30 wait
@@ -380,7 +380,7 @@ create trail 4000 allot
     21 0 at  plain  15 spaces  g-man show  16 spaces
     21 31 at  unseen  g-bug show
     21 10 at  plain inverse  s-go type
-    20 times  20  40 i - beep  2 wait  next
+    21 20 for pitch  20 pitch beep  2 wait  next
     21 10 at  plain  3 spaces
     500 37 beep ; noinline
 
@@ -401,7 +401,7 @@ create trail 4000 allot
 
 : open-gap ( -- )                                                    \ 604
     8 12 at  plain flashing  s-open type
-    40 times  10  40 i - 4 u/ 30 +  beep  0 border  7 border  2 wait  i 1 and wait  next
+    1 40 for n  10  n 4 u/ 30 +  beep  0 border  7 border  2 wait  n 1 and wait  next
     1 15 at  plain  2 spaces
     8 12 at  8 spaces
     2 border ; noinline
@@ -424,7 +424,7 @@ create trail 4000 allot
 
 : spread ( -- )                                                      \ 100-200
     13 rnd* 4 + to rn
-    28 times  30 i -  dup 10 =  over 20 =  or if  drop  else  spread-column  then  next ; noinline
+    3 28 for col  col 10 =  col 20 =  or 0= if  col spread-column  then  next ; noinline
 
 : spread-due? ( -- flag )                                            \ 800
     level 2 >  level 9 <  and  ti 50 >  and if  over-98?  else  0  then ;
@@ -516,9 +516,9 @@ create trail 4000 allot
     6 times
       50 i 5 * -
       x y at  7 9 colours  g-carry show
-      4 times  20  over 7 i 2* - +  beep  5 +to score  rescue-score  3 wait  next
+      1 4 for rise by 2  20  over rise +  beep  5 +to score  rescue-score  3 wait  next
       x y at  7 9 colours  g-damsel-a show
-      4 times  20  over 7 i 2* - +  beep  3 wait  next
+      1 4 for rise by 2  20  over rise +  beep  3 wait  next
       drop  4 wait
     next
     35 +to ti ; noinline
@@ -587,7 +587,7 @@ create out-papers  1 c, 1 c, 2 c, 3 c, 3 c, 4 c, 5 c, 5 c,
     bonus +to score
     21 0 at  7 9 colours bright  s-bonus type  bonus number
     0 to bonus
-    32 times  250  31 i - 3 * 5 u/ 6 +  beep  1 wait  next
+    0 32 for n  250  n 3 * 5 u/ 6 +  beep  1 wait  next
     21 0 at  plain  32 spaces ;
 
 : leave-level ( -- )
@@ -596,11 +596,11 @@ create out-papers  1 c, 1 c, 2 c, 3 c, 3 c, 4 c, 5 c, 5 c,
     s-out-1 type  level number  s-out-2 type  ss number  3 spaces
     level 1 =  ss 100 <  and if  0 31 at  1 9 colours  32 emit-char  then
     1 0 at  plain  g-fence show
-    36 times  110  50 i - 5 * 14 u/ 50 +  beep  2 border  7 border  0 border  3 wait  next
+    15 36 for n  110  n 5 * 14 u/ 50 +  beep  2 border  7 border  0 border  3 wait  next
     border-colour border
     bonus if  pay-bonus  then
     replay
-    4 times  50  46 i 6 * -  beep  next
+    28 4 for pitch by 6  50 pitch beep  next
     stripes
     ss +to score
     0 30 at  0 7 colours  2 spaces
@@ -716,7 +716,7 @@ create start-bonuses  0 , 250 , 750 , 1500 , 2200 , 2700 , 3500 , 4200 ,
 : hide-column ( col -- )        22 times  attr  i col colour-of  c!  next ;
 
 : ask-level ( -- )                                                   \ 5703-5751
-    plain  22 times  20  26 i -  beep  21 i - 0 32 recolour  1 wait  next
+    plain  0 22 for row  20  row 5 + beep  row 0 32 recolour  1 wait  next
     4 wait
     32 times
       unseen  31 i - hide-column
@@ -737,7 +737,7 @@ create start-bonuses  0 , 250 , 750 , 1500 , 2200 , 2700 , 3500 , 4200 ,
     begin  ask-level  chosen 0=  while  10000 -15 beep  repeat
     0 to score
     chosen start-at
-    5 times  60  34 i -  beep  next
+    30 5 for pitch  60 pitch beep  next
     1 to limit ; noinline
 
 : begin-game ( -- )             level 2 > if  select  else  1 start-at  0 to score  then ;
@@ -781,7 +781,7 @@ create start-bonuses  0 , 250 , 750 , 1500 , 2200 , 2700 , 3500 , 4200 ,
     next
     0 to border-now  0 border
     0 7 colours  cls
-    60 times  80  60 i - 2 u/  beep  next
+    1 60 for n  80  n 2 u/ beep  next
     3 11 at  6 2 colours bright flashing  s-done type
     6 4 at   0 7 colours  s-free type
     12 4 at  s-your type  score number

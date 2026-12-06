@@ -28,6 +28,9 @@ check both.
   There is no `J`.
 - **`addr n WALK … NEXT`** hands its body the address of each of n bytes
   in turn, lowest first. The body must consume it.
+- **`first count FOR name … NEXT`** counts up from `first` and gives its
+  index a name, so a loop inside it can read both. It stands where `DO …
+  LOOP`, `I` and `J` would.
 - **A flag is zero or not zero.** Comparisons leave −1 for true. `IF` takes
   any non-zero value as true.
 - **Signed and unsigned are chosen by the word.** `<` compares signed and
@@ -307,6 +310,8 @@ Where the compiler can show that a product fits one cell, `UM*` costs what
 | n `TIMES` … `NEXT` | runs the body n times; n = 0 runs it not at all |
 | `I` | the innermost `TIMES` count, from n−1 down to 0 |
 | addr n `WALK` … `NEXT` | runs the body with the address of each of n bytes |
+| first count `FOR` name … `NEXT` | runs the body count times; the name leaves first, first+1, … |
+| `BY` n | after the name of a `FOR`: the index moves by n each pass, a number or a constant, which may be negative |
 | `BEGIN` … flag `UNTIL` | repeats until the flag is not zero |
 | `BEGIN` … flag `WHILE` … `REPEAT` | leaves when the flag is zero |
 | `BEGIN` … `AGAIN` | repeats until an `EXIT` |
@@ -320,6 +325,23 @@ changes are carried round the loop.
 
 : main ( -- n n )   powers total ;
 \ main leaves 1024 10
+```
+
+`FOR` takes where to start and how many passes to make. Inside its body
+the name is a word that leaves the index; nothing is put on the stack.
+The name belongs to the body alone, and it cannot be an input of the word
+or the index of a loop around it. `BY` sets how far the index moves each
+pass, so a loop can step through cells or records, or go down.
+
+```forth
+create scores  30 ,  10 ,  20 ,
+
+: sum ( -- n )        0  scores 3 for score by 2  score @ +  next ;
+: grid ( -- n )       0  0 3 for row  0 4 for col  row 4 * col + +  next  next ;
+: countdown ( -- n )  0  3 3 for n by -1  10 * n +  next ;
+
+: main ( -- a b c )   sum grid countdown ;
+\ main leaves 60 66 321
 ```
 
 ### Defining
@@ -551,6 +573,14 @@ as the machine is on ends its `main` in a loop with no way out, such as
 | `: main 3 times 1 next ;` | TIMES body changes the stack depth by 1 |
 | `: main 3 times + next ;` | stack underflow at '+' inside a loop or IF |
 | `: main i ;` | 'I' outside a TIMES loop |
+| `: main 0 3 for next ;` | FOR needs a name for its index |
+| `: main 0 3 for x 1 next ;` | FOR body changes the stack depth by 1 |
+| `: main 0 3 for x by 0 next ;` | BY 0 would never move the index |
+| `variable v : main 0 3 for x by v next ;` | 'v' is not a constant, so BY cannot step by it |
+| `: f ( x -- ) 0 3 for x next ; : main 1 f ;` | 'x' is already an input of this word |
+| `: main 0 3 for x 0 3 for x next next ;` | 'x' is already the index of a loop around this one |
+| `: main 0 3 for x 1 to x next ;` | 'x' is the index of a loop, so TO cannot store in it |
+| `: main by ;` | BY belongs after the name of a FOR index |
 | `: main 5 exit 6 ;` | EXIT in 'main' leaves a different number of values than its end |
 | `: f 1 f ; : main f ;` | recursive word 'f' needs a signature |
 | `: f ( a a -- b ) a ; : main 1 2 f ;` | input name 'a' is used twice |
@@ -599,8 +629,8 @@ Every message comes with the line and column of the word that caused it.
 
 These are in the design and are not accepted today:
 
-- `?IF`, `DO … LOOP`, `+LOOP`, `LEAVE`, and a `WALK` that steps by more
-  than one byte.
+- `?IF` and `LEAVE`. `DO … LOOP` and `+LOOP` are not planned any more:
+  `FOR` with `BY` does their work.
 - `D<` and `D2/`.
 - Naming values inside a body with `{ a b }` and rebinding with `TO`.
 - Byte tags in signatures, such as `( len:b -- )`.

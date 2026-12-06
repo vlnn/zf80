@@ -40,6 +40,17 @@ class Walk:
 
 
 @dataclass(frozen=True)
+class For:
+    """first count FOR index … NEXT. `step` is what follows BY, a number or
+    the name of a constant; without BY the index goes up by one."""
+
+    index: str
+    step: "Number | WordRef | None"
+    body: tuple["Node", ...]
+    token: Token = _position()
+
+
+@dataclass(frozen=True)
 class If:
     then_body: tuple["Node", ...]
     else_body: tuple["Node", ...]
@@ -74,7 +85,7 @@ class To:
     token: Token = _position()
 
 
-Node = Number | WordRef | Times | Walk | If | Begin | Is | To
+Node = Number | WordRef | Times | Walk | For | If | Begin | Is | To
 
 
 @dataclass(frozen=True)

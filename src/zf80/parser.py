@@ -8,6 +8,7 @@ from zf80.syntax import (
     Begin,
     Data,
     Definition,
+    For,
     If,
     Is,
     Node,
@@ -27,7 +28,7 @@ RESERVED = frozenset(
         "times", "walk", "next", "if", "else", "then", "create", "allot",
         "begin", "until", "again", "while", "repeat", "c,", ",",
         "constant", "variable", "vector", "is", "bank", "resident", "window",
-        "inline", "noinline", "value", "to", "+to",
+        "inline", "noinline", "value", "to", "+to", "for", "by",
     }
 )
 CELL_SIZE = 2
@@ -337,6 +338,10 @@ def _node(token: Token, tokens: _Tokens) -> Node:
             f"'{token.word.upper()}' is not closed with 'NEXT'", token
         )
         return LOOPS[token.word](_body(tokens, "next", unclosed), token)
+    if token.word == "for":
+        return _for(token, tokens)
+    if token.word == "by":
+        raise CompileError("BY belongs after the name of a FOR index", token)
     if token.word == "begin":
         unclosed = CompileError("'BEGIN' is not closed", token)
         body, ends = _body_until(tokens, ("until", "again", "while"), unclosed)
@@ -357,6 +362,34 @@ def _node(token: Token, tokens: _Tokens) -> Node:
     if tokens.next_is("is"):
         return _retargeting(token, tokens)
     return WordRef(token.word, token)
+
+
+def _for(keyword: Token, tokens: _Tokens) -> For:
+    index = _index_name(tokens, keyword)
+    step = _step(tokens) if tokens.next_is("by") else None
+    unclosed = CompileError("'FOR' is not closed with 'NEXT'", keyword)
+    return For(index.word, step, _body(tokens, "next", unclosed), keyword)
+
+
+def _index_name(tokens: _Tokens, keyword: Token) -> Token:
+    if not tokens or tokens.next_is_one_of(BLOCK_CLOSERS):
+        raise CompileError("FOR needs a name for its index", keyword)
+    name = tokens.take()
+    _check_name(name)
+    return name
+
+
+def _step(tokens: _Tokens) -> Number | WordRef:
+    """Reads BY and the step after it: a number, or a name for lowering to
+    find a constant under."""
+    missing = CompileError("BY needs a number or a constant after it", tokens.take())
+    step = tokens.take_or_raise(missing)
+    value = _literal_value(step.text)
+    if value is not None:
+        return Number(_as_cell(value, step), step)
+    if step.word in RESERVED:
+        raise missing
+    return WordRef(step.word, step)
 
 
 def _store_in_a_value(keyword: Token, tokens: _Tokens) -> To:
