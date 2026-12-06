@@ -55,7 +55,7 @@ vectors the whole program came to 7 420 bytes where it was 7 601.
 A word kept a call passes at most three values each way. `fits` and
 `place` take the offset of a piece's blocks where the original takes the
 piece and its rotation, and `place` reads the value to write from the
-variable `ink`.
+value `ink`.
 
 ## How it is checked
 

@@ -15,6 +15,7 @@ from zf80.syntax import (
     Program,
     Signature,
     Times,
+    To,
     Vector,
     Walk,
     WordRef,
@@ -26,11 +27,13 @@ RESERVED = frozenset(
         "times", "walk", "next", "if", "else", "then", "create", "allot",
         "begin", "until", "again", "while", "repeat", "c,", ",",
         "constant", "variable", "vector", "is", "bank", "resident", "window",
-        "inline", "noinline",
+        "inline", "noinline", "value", "to", "+to",
     }
 )
 CELL_SIZE = 2
-CONSTANT_EXPECTED = "expected CONSTANT after a number outside a definition"
+CONSTANT_EXPECTED = "expected CONSTANT or VALUE after a number outside a definition"
+STORES_IN_A_VALUE = ("to", "+to")
+NAMES_A_NUMBER = ("constant", "value")
 LOOPS = {"times": Times, "walk": Walk}
 BLOCK_CLOSERS = frozenset(
     {";", "next", "else", "then", "until", "again", "while", "repeat"}
@@ -62,6 +65,10 @@ class _Tokens:
 
     def next_is_one_of(self, words: Collection[str]) -> bool:
         return bool(self) and self._tokens[self._index].word in words
+
+    def one_after_is_one_of(self, words: Collection[str]) -> bool:
+        after = self._index + 1
+        return after < len(self._tokens) and self._tokens[after].word in words
 
     def next_is_string(self) -> bool:
         return bool(self) and self._tokens[self._index].string is not None
@@ -100,8 +107,9 @@ def parse(source: str) -> Program:
             data.append(_variable(tokens))
         elif tokens.next_is("vector"):
             vectors.append(_vector(tokens))
-        elif tokens.next_is_number():
-            definitions.append(_constant(tokens, constants))
+        elif tokens.next_is_number() or tokens.next_is_one_of(constants):
+            named = _constant_or_value(tokens, constants)
+            (data if isinstance(named, Data) else definitions).append(named)
         else:
             definitions.append(_definition(tokens))
     return Program(tuple(definitions), tuple(data), tuple(vectors))
@@ -112,11 +120,7 @@ def _data(tokens: _Tokens, constants: dict[str, int]) -> Data:
     create = tokens.take()
     name = _name_after(tokens, create)
     content = b""
-    while (
-        tokens.next_is_number()
-        or tokens.next_is_string()
-        or tokens.next_is_one_of(constants)
-    ):
+    while _fills_data(tokens, constants):
         item = tokens.take()
         if item.string is not None:
             content += item.string.encode("latin-1") + b"\0"
@@ -127,6 +131,15 @@ def _data(tokens: _Tokens, constants: dict[str, int]) -> Data:
             raise CompileError("expected ALLOT, C, or , after a number", word)
         content += DATA_WORDS[word.word](_number(item, constants))
     return Data(name.word, content, name, _data_page(tokens))
+
+
+def _fills_data(tokens: _Tokens, constants: dict[str, int]) -> bool:
+    """True when what comes next goes into the data being read: a string, or
+    a number that does not start a constant or a value of its own."""
+    if tokens.next_is_string():
+        return True
+    number = tokens.next_is_number() or tokens.next_is_one_of(constants)
+    return number and not tokens.one_after_is_one_of(NAMES_A_NUMBER)
 
 
 def _data_page(tokens: _Tokens) -> int | None:
@@ -159,18 +172,31 @@ def _vector(tokens: _Tokens) -> Vector:
     return Vector(name.word, _signature(tokens), name)
 
 
-def _constant(tokens: _Tokens, constants: dict[str, int]) -> Definition:
+def _constant_or_value(tokens: _Tokens, constants: dict[str, int]) -> Definition | Data:
+    """Reads a number, or a constant defined earlier, and what it is to be."""
+    number = tokens.take()
+    value = _number(number, constants)
+    definer = tokens.take_or_raise(CompileError(CONSTANT_EXPECTED, number))
+    name = _name_after(tokens, definer) if definer.word in NAMES_A_NUMBER else None
+    if name is None:
+        raise CompileError(CONSTANT_EXPECTED, definer)
+    if definer.word == "value":
+        return _value(value, name, tokens)
+    constants[name.word] = value
+    return _constant(value, name, number)
+
+
+def _constant(value: int, name: Token, number: Token) -> Definition:
     """A constant is a word without inputs that leaves its number, so using
     one costs what the literal would."""
-    number = tokens.take()
-    value = _as_cell(_literal_value(number.text), number)
-    definer = tokens.take_or_raise(CompileError(CONSTANT_EXPECTED, number))
-    if definer.word != "constant":
-        raise CompileError(CONSTANT_EXPECTED, definer)
-    name = _name_after(tokens, definer)
-    constants[name.word] = value
     signature = Signature((), (name.word,))
     return Definition(name.word, signature, (Number(value, number),), name)
+
+
+def _value(starts_as: int, name: Token, tokens: _Tokens) -> Data:
+    """A value is a cell of data whose name leaves what the cell holds."""
+    content = starts_as.to_bytes(CELL_SIZE, "little")
+    return Data(name.word, content, name, _data_page(tokens), value=True)
 
 
 def _definition(tokens: _Tokens) -> Definition:
@@ -323,12 +349,22 @@ def _node(token: Token, tokens: _Tokens) -> Node:
         return If(then_body, else_body, token)
     if token.word == "is":
         raise CompileError("IS needs a word before it", token)
+    if token.word in STORES_IN_A_VALUE:
+        return _store_in_a_value(token, tokens)
     value = _literal_value(token.text)
     if value is not None:
         return Number(_as_cell(value, token), token)
     if tokens.next_is("is"):
         return _retargeting(token, tokens)
     return WordRef(token.word, token)
+
+
+def _store_in_a_value(keyword: Token, tokens: _Tokens) -> To:
+    missing = CompileError(f"{keyword.word.upper()} needs the name of a value after it", keyword)
+    name = tokens.take_or_raise(missing)
+    if name.word in RESERVED or _literal_value(name.text) is not None:
+        raise missing
+    return To(name.word, keyword.word == "+to", keyword)
 
 
 def _retargeting(target: Token, tokens: _Tokens) -> Is:

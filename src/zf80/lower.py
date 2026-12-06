@@ -40,6 +40,7 @@ from zf80.syntax import (
     Number,
     Program,
     Times,
+    To,
     Vector,
     Walk,
     WordRef,
@@ -111,7 +112,8 @@ def lower(program: Program, machine: Machine = SPECTRUM_48K) -> Module:
     data = _data_sizes(program.data, definitions)
     data_pages = _data_pages(program.data, machine)
     vectors = _vector_effects(program.vectors, definitions, data)
-    lowering = _Lowering(definitions, data, vectors, data_pages, machine)
+    values = frozenset(d.name for d in program.data if d.value)
+    lowering = _Lowering(definitions, data, vectors, data_pages, machine, values)
     for definition in program.definitions:
         lowering.function(definition.name)
     functions = _reachable_from_entry(lowering)
@@ -398,7 +400,9 @@ class _Lowering:
         vectors: dict[str, Effect],
         data_pages: dict[str, int],
         machine: Machine = SPECTRUM_48K,
+        values: frozenset[str] = frozenset(),
     ) -> None:
+        self._values = values
         self._definitions = definitions
         self._data = data
         self._vectors = vectors
@@ -412,6 +416,9 @@ class _Lowering:
 
     def has_data(self, name: str) -> bool:
         return name in self._data
+
+    def is_value(self, name: str) -> bool:
+        return name in self._values
 
     def data_page(self, name: str) -> int | None:
         return self._data_pages.get(name)
@@ -542,6 +549,8 @@ class _WordLowering:
                     self._begin(node)
                 case Is():
                     self._retarget(node)
+                case To():
+                    self._store_in_value(node)
                 case WordRef():
                     self._word(node)
 
@@ -574,6 +583,8 @@ class _WordLowering:
         elif name in PAIRED_WORDS:
             left, right = self._pop(2, token)
             self._push(*(self._binary(op, left, right) for op in PAIRED_WORDS[name]))
+        elif self._lowering.is_value(name):
+            self._push(self._fetched(name, token))
         elif self._lowering.has_data(name):
             self._check_data_is_in_reach(name, token)
             self._push(self._const(data_label(name)))
@@ -601,6 +612,27 @@ class _WordLowering:
                 f"or WINDOW {page} can use it",
                 token,
             )
+
+    def _fetched(self, value: str, token: Token) -> Value:
+        self._check_data_is_in_reach(value, token)
+        held = self._value()
+        self._emit(Load16(held, self._const(data_label(value))))
+        return held
+
+    def _store_in_value(self, node: To) -> None:
+        name, token = node.value, node.token
+        if name in self._names:
+            reason = "is an input of this word"
+        elif not self._lowering.is_value(name):
+            reason = "is not a value"
+        else:
+            (stored,) = self._pop(1, token)
+            if node.adding:
+                stored = self._binary("add", self._fetched(name, token), stored)
+            self._check_data_is_in_reach(name, token)
+            self._emit(Store16(stored, self._const(data_label(name))))
+            return
+        raise CompileError(f"'{name}' {reason}, so {token.word.upper()} cannot store in it", token)
 
     def _retarget(self, node: Is) -> None:
         """Stores the word's address where the vector keeps its jump target."""

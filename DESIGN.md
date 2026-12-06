@@ -1366,6 +1366,25 @@ kernels go from 1 220 257 to 1 197 551 T-states at `-O2` (0.935× to
   limits do, since every word that cannot be given registers starts the
   optimiser again.
 
+**After milestone 7: values.**
+
+- **`n VALUE name`, `TO name` and `+TO name`.** A value is a cell of data
+  whose name leaves what it holds. It is lowered to the load and store a
+  variable gets from `@` and `!`, so nothing downstream knows of it and
+  the code is the same byte for byte: Mined Out and the plasma compile to
+  identical images with their variables turned into values.
+- **Why:** Mined Out wrote `@`, `!` or `+!` 346 times and the Tetris
+  185; they write them 11 and 4 times now. 39 of Mined Out's 40
+  variables became values and all 35 of the Tetris's, and the `+!` each
+  example defined for itself is gone. What stays a `VARIABLE` is what is
+  read a byte at a time or through its address.
+- **An input of the same name wins,** as it does over any word, and `TO`
+  then refuses the name instead of storing in the global.
+- **A number that starts a `CONSTANT` or a `VALUE` ends the `CREATE`
+  before it.** `create t 1 c,` followed by `5 constant five` used to be
+  an error about `ALLOT`, since the 5 was read as more of `t`.
+- **Not done:** a value of one byte, and a value's address.
+
 ### What comes next
 
 **Where the par gate stands.** The suite is at 0.918× of x80cc at `-O2`

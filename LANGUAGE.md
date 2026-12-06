@@ -329,6 +329,9 @@ changes are carried round the loop.
 | `:` name `(` inputs `--` results `)` … `;` | defines a word; the signature is optional |
 | n `CONSTANT` name | a word that leaves n, at the cost of a literal |
 | `VARIABLE` name | one cell of zeroed data; the name leaves its address |
+| n `VALUE` name | one cell of data that starts as n; the name leaves what the cell holds |
+| n `TO` name | inside a definition: stores n in the value |
+| n `+TO` name | inside a definition: adds n to the value |
 | `CREATE` name | data; the name leaves its address |
 | n `ALLOT` | after `CREATE`: n zero bytes |
 | n `C,` | after `CREATE`: one byte |
@@ -339,7 +342,7 @@ changes are carried round the loop.
 | `;` `NOINLINE` | after a definition: the word is never written into its callers; every use is a call |
 | `;` `INLINE` | after a definition: the word is always written into its callers |
 | `;` `BANK` n | after a definition: the word lives in RAM page n |
-| `BANK` n | after `CREATE`'s contents or after `VARIABLE` name: the data lives in RAM page n |
+| `BANK` n | after `CREATE`'s contents, `VARIABLE` name or `VALUE` name: the data lives in RAM page n |
 | `;` `RESIDENT` | after a definition: the word lives in memory that is always there |
 | `;` `WINDOW` n | after a definition: the word is resident and runs with RAM page n in the window |
 
@@ -357,6 +360,30 @@ variable count
 : main ( -- b c n )       last  text c@  5 count !  count @ ;
 \ main leaves 30 97 5
 ```
+
+### Values
+
+A value is a cell with a name, for what a program keeps between its
+words: a score, a position, a mode. Its name leaves what it holds, not an
+address, so reading it needs no `@`. `TO` stores what is on top of the
+stack in the value named after it, and `+TO` adds to it. A value costs
+what a variable costs; only the `@` and `!` are gone from the source.
+
+```forth
+3 value lives
+0 value score
+
+: hit ( points -- )   +to score ;
+: lose ( -- )         -1 +to lives ;
+
+: main ( -- s l )     10 hit  25 hit  lose  score lives ;
+\ main leaves 35 2
+```
+
+The number before `VALUE` can be a constant defined earlier. A value has
+no address to pass on: data that is read through a pointer, or a byte at
+a time, stays a `VARIABLE` or a `CREATE`. Inside a word with an input of
+the same name the input is meant, and `TO` refuses to store in it.
 
 ### Vectors
 
@@ -516,7 +543,10 @@ as the machine is on ends its `main` in a loop with no way out, such as
 | `: x 1 ; : x 2 ; : main x ;` | 'x' is already defined |
 | `: main 1 2 +` | definition of 'main' is not closed with ';' |
 | `: main 70000 ;` | 70000 does not fit in 16 bits |
-| `5 dup` | expected CONSTANT after a number outside a definition |
+| `5 dup` | expected CONSTANT or VALUE after a number outside a definition |
+| `: main 1 to ;` | TO needs the name of a value after it |
+| `variable v : main 1 to v ;` | 'v' is not a value, so TO cannot store in it |
+| `0 value n : f ( n -- ) 1 +to n ; : main 2 f ;` | 'n' is an input of this word, so +TO cannot store in it |
 | `: main 1 if 2 then ;` | IF and ELSE leave different stack depths |
 | `: main 3 times 1 next ;` | TIMES body changes the stack depth by 1 |
 | `: main 3 times + next ;` | stack underflow at '+' inside a loop or IF |

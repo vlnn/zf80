@@ -22,22 +22,21 @@ $D800 constant shadow-attrs
 32 constant scr-cols
 24 constant scr-rows
 
-variable shadow-visible?
+0 value shadow-visible?
 
-: +! ( n addr -- )                  dup @ rot + swap ! ;
 
 : hidden-attrs ( -- attrs-base )
-    shadow-visible? @ if normal-attrs else shadow-attrs then ;
+    shadow-visible? if normal-attrs else shadow-attrs then ;
 
 : raw-bank! ( value -- )            paging-port p! ;
 
 : flip ( -- )
-    shadow-visible? @ if
+    shadow-visible? if
         page-normal-visible raw-bank!
-        0 shadow-visible? !
+        0 to shadow-visible?
     else
         page-shadow-visible raw-bank!
-        1 shadow-visible? !
+        1 to shadow-visible?
     then ;
 
 \ ---------------------------------------------------------------------------
@@ -50,8 +49,8 @@ create wave
   0 c, 1 c, 2 c, 3 c, 4 c, 5 c, 6 c, 7 c,
   7 c, 6 c, 5 c, 4 c, 3 c, 2 c, 1 c, 0 c,
 
-variable phase-x
-variable phase-y
+0 value phase-x
+0 value phase-y
 
 : mod32 ( n -- n%32 )               31 and ;
 : 3lshift ( n -- n*8 )              2* 2* 2* ;
@@ -59,8 +58,8 @@ variable phase-y
 : wave@ ( index -- n )              mod32 wave + c@ ;
 
 : plasma-attr ( col row -- attr )
-    phase-y @ + wave@
-    swap phase-x @ + wave@
+    phase-y + wave@
+    swap phase-x + wave@
     xor
     3lshift
     $40 or ;
@@ -89,8 +88,8 @@ $DFFE constant row-poiuy
 2 constant key-o
 1 constant key-p
 
-variable heading-x
-variable heading-y
+0 value heading-x
+0 value heading-y
 
 : keys-down ( row -- keys )         p@ $FF xor ;
 : down? ( keys key -- 0|1 )         and 0= 1+ ;
@@ -102,15 +101,15 @@ variable heading-y
     row-qwert keys-down key-q down?
     row-asdfg keys-down key-a down?  - ;
 
-: head ( dx dy -- )                 heading-y !  heading-x ! ;
+: head ( dx dy -- )                 to heading-y  to heading-x ;
 
 : steer ( -- )
     wanted-x wanted-y
     2dup or if head else 2drop then ;
 
 : step ( -- )
-    heading-x @ phase-x +!
-    heading-y @ phase-y +! ;
+    heading-x +to phase-x
+    heading-y +to phase-y ;
 
 \ ---------------------------------------------------------------------------
 \ The AY
@@ -239,21 +238,21 @@ create song
   336 , 1008 , 377 , 1008 , 377 , 1510 , 377 , 1510 ,
   377 , 1510 , 377 , 1510 , 377 , 1510 , 377 , 1510 ,
 
-variable song-step
-variable music-frame
+0 value song-step
+0 value music-frame
 
 : step-addr ( step -- addr )        2* 2* song + ;
 : step-period-a ( step -- p )       step-addr @ ;
 : step-period-b ( step -- p )       step-addr 2 + @ ;
 
-: at-step-boundary? ( -- f )        music-frame @ 0= ;
-: bump-frame ( -- )                 music-frame @ 1+ 7 and music-frame ! ;
+: at-step-boundary? ( -- f )        music-frame 0= ;
+: bump-frame ( -- )                 music-frame 1+ 7 and to music-frame ;
 
 : wrap-step ( s -- s' )             dup song-length = if drop 0 then ;
-: bump-step ( -- )                  song-step @ 1+ wrap-step song-step ! ;
+: bump-step ( -- )                  song-step 1+ wrap-step to song-step ;
 
 : load-current-step ( -- )
-    song-step @
+    song-step
     dup step-period-a voice-a play-or-mute
         step-period-b voice-b play-or-mute ;
 
@@ -267,14 +266,14 @@ variable music-frame
 \ zf80's interrupt handler counts frames and cannot run a word, so the
 \ frames it has counted are played from the drawing loop, once a row.
 
-variable frames-played
+0 value frames-played
 
-: frames-due ( -- n )               frames frames-played @ - ;
+: frames-due ( -- n )               frames frames-played - ;
 
 : play-due-frames ( -- )
     begin frames-due while
         play-frame
-        1 frames-played +!
+        1 +to frames-played
     repeat ;
 
 \ ---------------------------------------------------------------------------

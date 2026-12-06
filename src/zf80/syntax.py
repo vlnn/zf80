@@ -65,17 +65,29 @@ class Is:
     token: Token = _position()
 
 
-Node = Number | WordRef | Times | Walk | If | Begin | Is
+@dataclass(frozen=True)
+class To:
+    """TO value, or +TO value when `adding`: stores in the value, or adds to it."""
+
+    value: str
+    adding: bool
+    token: Token = _position()
+
+
+Node = Number | WordRef | Times | Walk | If | Begin | Is | To
 
 
 @dataclass(frozen=True)
 class Data:
-    """`bank` is the RAM page the data is placed in, if it names one."""
+    """`bank` is the RAM page the data is placed in, if it names one. The
+    name of a `value` leaves the cell it holds where other data leaves its
+    address."""
 
     name: str
     content: bytes
     token: Token = _position()
     bank: int | None = None
+    value: bool = False
 
 
 @dataclass(frozen=True)
