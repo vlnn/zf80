@@ -325,7 +325,9 @@ Where the compiler can show that a product fits one cell, `UM*` costs what
 | `BEGIN` … `AGAIN` | repeats until an `EXIT` |
 
 A loop body must leave the stack as deep as it found it. Values the body
-changes are carried round the loop.
+changes are carried round the loop. `EXIT` may stand inside a loop, in an
+`IF` as a rule: beneath what it leaves, the word's inputs must lie as the
+loop found them.
 
 ```forth
 : powers ( -- n )   1  begin  2*  dup 1000 >  until ;

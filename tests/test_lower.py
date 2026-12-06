@@ -242,6 +242,26 @@ def test_lower_keeps_only_words_reachable_from_main(source, expected_words):
             id="reordered-input-left-behind",
         ),
         pytest.param(
+            ": w ( a -- r ) 3 times 1+ dup 5 = if 9 exit then next ; : main 1 w ;",
+            "'w' leaves 1 value beneath its results",
+            id="exit-in-a-loop-above-an-input-the-loop-has-changed",
+        ),
+        pytest.param(
+            ": w ( a -- r ) 3 times dup a = if 9 exit then 1+ next ; : main 1 w ;",
+            "'w' leaves 1 value beneath its results",
+            id="exit-in-a-loop-above-an-input-the-loop-changes-further-on",
+        ),
+        pytest.param(
+            ": w ( a -- r ) 4 times 3 times dup a = if 9 exit then next 1+ next ; : main 1 w ;",
+            "'w' leaves 1 value beneath its results",
+            id="exit-in-an-inner-loop-above-an-input-the-outer-loop-changes",
+        ),
+        pytest.param(
+            ": w ( a -- r ) 7 3 times a i = if 9 exit then next drop a ; : main 1 w ;",
+            "'w' leaves 2 values beneath its results",
+            id="exit-in-a-loop-above-more-than-the-inputs",
+        ),
+        pytest.param(
             ": w ( a a -- ) ; : main ;",
             "input name 'a' is used twice",
             id="duplicate-input-name",
