@@ -1,0 +1,77 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  test:
+    name: Tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v7
+        with:
+          enable-cache: true
+      - name: Install what the lock file names
+        run: uv sync --locked
+      - name: Run the suite, with the examples built and played in full
+        run: uv run pytest -q
+        env:
+          ZF80_EXAMPLES: "1"
+
+  build:
+    name: Package and snapshots
+    needs: test
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v7
+        with:
+          enable-cache: true
+      - name: Build the wheel and the source distribution
+        run: uv build
+      - name: Check that the wheel carries the library
+        run: |
+          unzip -l dist/*.whl | grep -q "zf80/lib/screen.zf"
+          unzip -l dist/*.whl | grep -q "zf80/prelude.zf"
+      - name: Compile the examples
+        run: |
+          mkdir snapshots
+          uv run zf80 examples/tetris/tetris.zf -o snapshots/tetris.z80
+          uv run zf80 examples/mined-out/mined-out.zf -o snapshots/mined-out.z80
+          uv run zf80 examples/plasma-128k/plasma-128k.zf --machine 128k -o snapshots/plasma-128k.z80
+      - uses: actions/upload-artifact@v7
+        with:
+          name: zf80
+          path: |
+            dist/
+            snapshots/
+          if-no-files-found: error
+
+  release:
+    name: Release
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: zf80
+      - name: Publish the package and the snapshots under the tag
+        run: gh release create "$GITHUB_REF_NAME" dist/* snapshots/* --repo "$GITHUB_REPOSITORY" --generate-notes
+        env:
+          GH_TOKEN: ${{ github.token }}

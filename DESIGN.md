@@ -1472,6 +1472,31 @@ kernels go from 1 220 257 to 1 197 551 T-states at `-O2` (0.935× to
   data; a way to rename what a library makes public when two libraries
   clash; `INCLUDE` of a file name with a space in it.
 
+**After milestone 7: the keyboard and the beeper in the library, and
+checks on every push.**
+
+- **`lib/io.zf`** is port #FE: the eight half rows by name, `io.keys`
+  for the keys of a row, `io.pressed` for the character of a key held,
+  and `io.border`. It is the keyboard code of Mined Out and of the
+  plasma. `io.pressed` gives 13 for ENTER and 32 for SPACE, which Mined
+  Out's own table left at 0; a shift alone is still no key.
+- **`lib/sound.zf`** is Mined Out's beeper: `sound.beep`, `sound.tone`
+  and `sound.flip`. Border and speaker share a port, so the border
+  colour and the speaker bit are values of `io` and `sound` includes it.
+- **The beeper depends on how its loop compiles.** A test plays ten
+  pitches at each level and measures frequency and length from the
+  writes to the port. At `-O2` and `-O3` every note is within 3% and the
+  length within 8%; at `-Os` a half wave is 27 T-states longer, and the
+  top notes are up to 4% flat. A `CODE` word would end this.
+- **The examples:** Mined Out is the same 19 426 bytes with the three
+  library files in place of its own words; the plasma is 2 227 where it
+  was 2 221, since `io.keys` clears the three bits no key has.
+- **`.github/workflows/ci.yml`** runs the whole suite with the examples
+  played in full on every pull request and push to `main`, then builds
+  the wheel and compiles the three examples and keeps them as an
+  artifact. A tag `v*` also publishes them as a release. Ruff is not run
+  there: `main` has 57 findings of its own to clear first.
+
 ### What comes next
 
 **Where the par gate stands.** The suite is at 0.918× of x80cc at `-O2`
