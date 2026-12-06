@@ -13,6 +13,7 @@ from zf80.instructions import Assembly
 from zf80.machines import SPECTRUM_128K
 
 SOURCE = Path(__file__).parent.parent / "examples" / "plasma-128k" / "plasma-128k.zf"
+MUSIC = SOURCE.with_name("music.zf")
 
 FRAME = SPECTRUM_128K.frame_ticks
 
@@ -104,7 +105,7 @@ def keyboard(script: Sequence[str]) -> Callable[[int], int]:
 
 @cache
 def assembly() -> Assembly:
-    return compile_source(SOURCE.read_text(), machine=SPECTRUM_128K)
+    return compile_source(SOURCE.read_text(), machine=SPECTRUM_128K, path=SOURCE)
 
 
 def run(ticks: int, script: Script = ()) -> Run:
@@ -204,7 +205,7 @@ def sounding(step: int) -> tuple[int | None, int | None]:
 
 
 def song_table() -> list[tuple[int | None, int | None]]:
-    block = re.search(r"^cells: song\n((?:[ \t]+\S.*\n)+)", SOURCE.read_text(), re.MULTILINE)
+    block = re.search(r"^cells: song\n((?:[ \t]+\S.*\n)+)", MUSIC.read_text(), re.MULTILINE)
     periods = [int(cell) or REST for cell in re.findall(r"\d+", block.group(1))]
     return list(zip(periods[::2], periods[1::2]))
 

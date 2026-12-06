@@ -1,6 +1,7 @@
 from collections import Counter
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, replace
+from pathlib import Path
 
 from zf80.banking import STACK_ROOM, PagesFull, coldest_first, fitted
 from zf80.codegen import generate
@@ -31,16 +32,18 @@ def compile_source(
     level: Level = DEFAULT,
     measured: Mapping[str, int] | None = None,
     machine: Machine = SPECTRUM_48K,
+    path: Path | None = None,
 ) -> Assembly:
     """Compiles a program to an image. `measured`, from measured_block_counts,
     replaces the estimates of how often each block runs and each word is
-    called.
+    called. `path` is the file the source was read from, beside which the
+    files it includes are looked for.
 
     On a machine with paged memory, what is always in memory has to end
     below the window with room left for the stack. If it does not, the least
     often called words are moved to RAM pages until it does.
     """
-    lowered = lower(parse(source), machine)
+    lowered = lower(parse(source, path), machine)
 
     def finished(module: Module, trusting_layout: bool) -> Module:
         return tuned(module, level, measured, trusting_layout)
@@ -54,6 +57,7 @@ def measured_block_counts(
     level: Level = DEFAULT,
     machine: Machine = SPECTRUM_48K,
     org: int = DEFAULT_ORG,
+    path: Path | None = None,
 ) -> dict[str, int]:
     """Runs the program and counts how often each block is entered.
 
@@ -63,7 +67,7 @@ def measured_block_counts(
     that may move are counted first, under the word's label, and decide
     which ones move.
     """
-    lowered = lower(parse(source), machine)
+    lowered = lower(parse(source, path), machine)
     build = _builder(lowered, org, level, machine, lambda module, trusting_layout: module)
     calls = _calls_of_movable_words(lowered, build, machine)
     built = _fitting(lowered, build, machine, calls)

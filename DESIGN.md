@@ -1434,6 +1434,44 @@ kernels go from 1 220 257 to 1 197 551 T-states at `-O2` (0.935× to
 - **Not done:** `."`, which needs a word that prints, and that is the text
   library of 4.10; a string placed in the page of the word that uses it.
 
+**After milestone 7: files and modules.**
+
+- **`INCLUDE file`** reads a file where it stands, outside definitions
+  and modules. It is looked for beside the file that says `INCLUDE`, then
+  in `lib/` beside the compiler. A file is read
+  once, by its resolved path, so libraries can include what they need and
+  files may include each other. An error carries the name of the included
+  file it is in; the command line prints that name in place of the
+  source's.
+- **`MODULE name … END`** names what it defines `name.word` and makes the
+  plain word mean the module's own inside it. It is done by name alone:
+  the parser renames the definitions, and lowering looks a name up as an
+  index or input, then in the word's module, then outside. Nothing after
+  lowering knows of modules, and the map shows `data:music.song-step`.
+- **Private means qualified, not hidden.** A program can read
+  `text.column` or store in `music.frames-played` when it has to, and a
+  test can find them. `PUBLIC: a b ;` keeps names plain for the words a
+  library offers. An unknown word that a module has is reported with the
+  name that reaches it.
+- **Attributes after `END`,** as 4.8 has it, go to each `:` word of the
+  module that says nothing itself on placement or on inlining. Constants
+  are left out, since a constant in a page would become a call.
+- **The plasma's music is a module in `music.zf`.** The program is the
+  same 2 221 bytes.
+- **The library has its first two files,** each one module named after
+  its file. `screen.zf` is what the Tetris and Mined Out both had: where
+  a cell's pixels and colour are, the ROM font, and copying a shape into
+  a cell. `ay.zf` is the AY driver the plasma's music was written on.
+  The three examples include them in place of their own copies. Mined
+  Out and the plasma compile to the sizes they had, 19 426 and 2 221
+  bytes; the Tetris, which now passes row before column, is 7 519 where
+  it was 7 510. A test compiles every library file,
+  checks that including one costs a program nothing, and that every name
+  in it is in its module.
+- **Not done:** modules inside modules; a module's `BANK` moving its
+  data; a way to rename what a library makes public when two libraries
+  clash; `INCLUDE` of a file name with a space in it.
+
 ### What comes next
 
 **Where the par gate stands.** The suite is at 0.918× of x80cc at `-O2`

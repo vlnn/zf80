@@ -58,9 +58,7 @@ create digits 9 allot
 \ The screen
 \ ---------------------------------------------------------------------------
 
-$4000 constant screen
-$5800 constant attributes
-$3C00 constant font
+include screen.zf
 12 constant field-x
 2 constant field-y
 24 constant panel-x
@@ -89,14 +87,10 @@ bytes: piece-inks   $40 $45 $46 $43 $44 $42 $41 $47 ;
 bytes: title-inks   $42 $46 $44 $45 $41 $43 ;
 
 
-: pixels ( cx cy -- addr )        cy 24 and 256 *  cy 7 and 32 * +  cx +  screen + ;
-: attribute ( cx cy -- addr )     cy 32 * cx + attributes + ;
-: glyph ( shape cx cy -- )        paint  cx cy attribute c!
-                                  cx cy pixels  shape 8 walk  c@ over c!  256 +  next  drop ; noinline
+: glyph ( shape cx cy -- )        paint  cy cx screen.colour c!  shape cy cx screen.draw ; noinline
 
-: letter ( char -- shape )        8 * font + ;
 : text ( addr cx cy -- )          cx addr  begin  dup c@  while
-                                    2dup c@ letter swap cy glyph  1+ swap 1+ swap
+                                    2dup c@ screen.letter swap cy glyph  1+ swap 1+ swap
                                   repeat  2drop ; noinline
 
 : picture ( value -- shape )      dup 0= if  drop empty exit  then
@@ -115,13 +109,13 @@ bytes: title-inks   $42 $46 $44 $45 $41 $43 ;
                                   width times  cap i 12 + 1 glyph  floor i 12 + 22 glyph  next ;
 : title ( -- )                    6 times
                                     5 i - title-inks + c@ to paint
-                                    5 i - z" TETRIS" + c@ letter  7 i -  2  glyph
+                                    5 i - z" TETRIS" + c@ screen.letter  7 i -  2  glyph
                                   next ;
 : labels ( -- )                   white to paint  z" ZF80" 0 4 text
                                   red to paint    z" DEMO" 0 21 text
                                   cyan to paint   z" NEXT" panel-x 2 text  z" SCORE" panel-x 8 text
                                   z" LINES" panel-x 11 text  z" LEVEL" panel-x 14 text ;
-: clear-screen ( -- )             screen 6912 walk  0 swap c!  next ;
+: clear-screen ( -- )             screen.start 6912 walk  0 swap c!  next ;
 : forget-shown ( -- )             shown 200 walk  $FF swap c!  next  -1 to next-shown ;
 : frame ( -- )                    clear-screen walls title labels forget-shown
                                   -1 to dirty  -1 to stats-dirty  -1 to piece-visible ; noinline

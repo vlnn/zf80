@@ -1,0 +1,18 @@
+\ The Spectrum's screen in character cells: 24 rows of 32. A cell is eight
+\ bytes of pixels, 256 apart, and one byte of colour.
+\
+\   include screen.zf
+\   shape row col screen.draw       attr row col screen.colour c!
+
+module screen
+
+$4000 constant start            \ 6144 bytes of pixels, then 768 of colour
+$5800 constant colours
+$3C00 constant font             \ the ROM's characters, eight bytes each
+
+: pixels ( row col -- addr )    row 24 and 256 *  row 7 and 32 * +  col +  start + ;
+: colour ( row col -- addr )    row 32 * col + colours + ;
+: letter ( char -- shape )      8 * font + ;
+: draw ( shape row col -- )     row col pixels  shape 8 walk  c@ over c!  256 +  next  drop ;
+
+end
