@@ -1,0 +1,120 @@
+# Mined Out
+
+Ian Andrew's Mined-Out (Quicksilva, 1983) for the ZX Spectrum 48K, ported
+from its BASIC. The player crosses a fenced field from the bottom to the
+gap at the top. The mines are hidden, and a count at the top left says how
+many are above, below and beside him. There are nine levels and one life.
+
+```sh
+uv run zf80 examples/mined-out/mined-out.zf -o mined-out.z80
+```
+
+The build takes about nine seconds and gives 20 039 bytes of code and data,
+4 000 of them the record of the player's steps. All figures on this page
+were measured at commit 8d235bb.
+
+## Keys
+
+6 is left, 7 right, 8 up and 9 down, as in the original, and only one of
+them at a time. At the title I shows the instructions. In the replay S
+speeds it up and E ends it.
+
+## What is ported
+
+The program follows the listing section by section; a comment at the right
+of each heading in the source names the BASIC lines it does. Ported as
+they are:
+
+- the field and how its mines are laid, by the ROM's own random numbers
+  from the ROM's own seed, so the mines fall where the original's fall;
+- the screen as the board: a cell with any pixel set is a mine to the
+  player and to the count, which is why the fence, a damsel and the bug
+  all count, and why the words `GAP CLOSED` take mines away with them;
+- the tick the game counts, and what hangs on it: the speed score, the bug
+  and when it sets out, the spreader's two chances in a hundred, the wind
+  that takes the map;
+- the damsels and their 120 points, the gap of level 8 that opens between
+  three mines, the cross of walls on level 9 and the 2 000 points of the
+  rescue;
+- one life, the replay, the highest score with its initials, and the choice
+  of a level to start at with the bonus that goes with it;
+- the colours, and the beeps with their length and their pitch to the
+  nearest semitone;
+- the pace. A tick with no key takes about three frames, a step sixteen,
+  and a step next to a mine twenty, as measured in the original.
+
+## What is not
+
+- **The pictures and the words.** The sixteen pictures of the original
+  and its sentences are Ian Andrew's and are not copied. The pictures here
+  are this program's own, and so are the words where the original's are
+  more than a label: the instructions, which are one page here for the
+  original's five, the lines at a death, the congratulations. Plain labels
+  such as `SCORE`, `GAME OVER` and `ACTION REPLAY` are kept. The count is
+  headed `MINES NEAR`, because the original's heading is drawn with
+  pictures of its own. The tune at a new highest score is another.
+- **Some flourishes, beep for beep.** The runs of beeps and border
+  colours at a new highest score, at the rescue and on the way into level
+  9 last as long as the original's and are simpler.
+- **The loader**, its `STOP THE TAPE` and its loading of the pictures.
+- **Three things the BASIC does by accident.** Standing at the start
+  until the bug has gone round the two steps recorded there stops the
+  original with an error report; here the bug goes round again. The
+  original lets the player's column go below 0 on the start row; here
+  the player stops at column 0. The original keeps every step in a
+  string that grows without end; here the steps after the two-thousandth
+  are not recorded.
+- **The lines against tampering**, which list the program when a variable
+  is not what it should be.
+
+## How it is checked
+
+The original itself is the reference. Its tape was loaded with SkoolKit's
+`tap2sna.py` and run on the 48K ROM in the emulator core the tests use. A
+program that can read the screen played it twice and wrote down every key
+it pressed, the tick the key was taken in, and what the game then showed.
+The tape and that program are not part of this repository; the two runs
+are:
+
+- `tests/mined_out/all-nine-levels.json`: 281 steps through all nine
+  levels to the rescue and 8 250 points, with five damsels saved, the
+  spreader twice, the bug behind the player on level 7, the map blown away
+  on levels 8 and 9, and the gap of level 8 opened;
+- `tests/mined_out/deaths-and-restarts.json`: 112 steps with three deaths,
+  a new highest score and its initials, a level refused and a level
+  chosen, and the bonus of a game begun at level 2.
+
+`tests/test_example_mined_out.py` presses the same keys in the port, in
+the same ticks, and after every key expects the same level, score, place,
+count of mines, tick and random seed, and in rows 1 to 21 the same cells
+drawn in the same colours. Rows 0 and 21 hold words and are left out. For
+this the port skips its waits and its sound; `unhurried` in the source is
+what the test changes. Fifteen tests take about fifteen seconds, nine of
+them the build. They also check that:
+
+- at its own pace the port takes the frames the original took, within a
+  tenth: it takes 29 827 for the original's 30 017, and 12 094 for
+  12 315;
+- a step takes sixteen frames and a step next to a mine twenty;
+- the bug catches a player who stands still on level 7 at tick 74, which
+  is what the listing says and neither run shows;
+- S makes the replay shorter and E cuts it off.
+
+Checked by hand and not by a test: the snapshot, read back from the
+`.z80` file into the emulator core, was given the keys of both runs and
+agreed after every one. Pictures of its screen were looked at beside the
+original's. The beeper was timed: a beep of pitch 35 has half waves of
+884 T-states where 886 are wanted.
+
+Not checked: the snapshot has not been loaded in a full Spectrum emulator
+or played by a person, and nobody has heard it. In the emulator core the
+words are drawn in a stand-in font. What the two runs do not do is ported
+from the listing and not compared: a death by the bug away from level 7,
+the spreader laying a mine on the player once the map is gone, a game
+begun at levels 3 to 8.
+
+## Why so many words are behind a vector
+
+As in the Tetris, a vector keeps a word a call. Without the eighteen
+small ones at the end of the list, such as `at`, `show` and `wait`, the
+build takes a minute and a half and comes to 26 700 bytes.

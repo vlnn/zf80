@@ -67,6 +67,14 @@ on the AY. It is ported from two examples of
 uv run zf80 examples/plasma-128k/plasma-128k.zf --machine 128k -o plasma-128k.z80
 ```
 
+[examples/mined-out](examples/mined-out) is Ian Andrew's Mined-Out of 1983
+for the 48K, ported from its BASIC and checked key by key against the
+original running on the ROM.
+
+```sh
+uv run zf80 examples/mined-out/mined-out.zf -o mined-out.z80
+```
+
 ## Tests
 
 ```sh
