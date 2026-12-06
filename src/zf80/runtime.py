@@ -23,6 +23,7 @@ CELL_BITS = 16
 MULTIPLY = "runtime multiply"
 MULTIPLY_BYTES = "runtime multiply bytes"
 MULTIPLY_TO_DOUBLE = "runtime multiply to double"
+MULTIPLY_BY_BYTE_TO_DOUBLE = "runtime multiply by byte to double"
 DIVIDE = "runtime divide"
 DIVIDE_BY_BYTE = "runtime divide by byte"
 DIVIDE_BY_SMALL = "runtime divide by small"
@@ -162,6 +163,32 @@ def _multiply_to_double(name: str) -> Iterator[Item]:
     yield from _code("DEC A", ("JP NZ,nn", again))
 
 
+def _add_into_a_if_carry(name: str, step: int) -> Iterator[Item]:
+    """Adds DE to A:HL when the multiplier's bit was set. The sum cannot
+    reach the bits of the multiplier still waiting in A: after k steps the
+    product so far is less than 2 to the 16 + k."""
+    skip = _local(name, f"skip{step}")
+    yield from _code(("JP NC,nn", skip), "ADD HL,DE", ("ADC A,n", 0))
+    yield Label(skip)
+
+
+def _byte_step(name: str, step: int) -> Iterator[Item]:
+    yield from _code("ADD HL,HL", "RLA")
+    yield from _add_into_a_if_carry(name, step)
+
+
+def _multiply_by_byte_to_double(name: str, spelled_out: bool = True) -> Iterator[Item]:
+    """HL times E as 24 bits in DE:HL. A starts as the multiplier and is
+    replaced by the product's third byte a bit at a time."""
+    yield from _code("LD A,E", "EX DE,HL", ("LD HL,nn", 0))
+    if spelled_out:
+        for step in range(BYTE_BITS):
+            yield from _byte_step(name, step)
+    else:
+        yield from _counted(name, BYTE_BITS, list(_byte_step(name, 0)))
+    yield from _code("LD E,A", ("LD D,n", 0))
+
+
 def _divide(name: str) -> Iterator[Item]:
     """HL by DE. The dividend leaves A:C a bit at a time into the remainder in
     HL, and the quotient enters A:C behind it. A remainder that outgrows HL is
@@ -248,6 +275,12 @@ def _table(spelled_out: bool) -> dict[str, Routine]:
         _routine(MULTIPLY_BYTES, PRODUCT, (BYTE_MAX, BYTE_MAX), multiply_bytes(MULTIPLY_BYTES)),
         _routine(MULTIPLY, PRODUCT, (CELL_MAX, CELL_MAX), multiply(MULTIPLY)),
         _routine(
+            MULTIPLY_BY_BYTE_TO_DOUBLE,
+            DOUBLE_PRODUCT,
+            (CELL_MAX, BYTE_MAX),
+            _multiply_by_byte_to_double(MULTIPLY_BY_BYTE_TO_DOUBLE, spelled_out),
+        ),
+        _routine(
             MULTIPLY_TO_DOUBLE,
             DOUBLE_PRODUCT,
             (CELL_MAX, CELL_MAX),
@@ -283,6 +316,7 @@ def _table(spelled_out: bool) -> dict[str, Routine]:
 ROUTINES = _table(spelled_out=True)
 COMPACT = _table(spelled_out=False)
 MULTIPLIERS = (MULTIPLY_BYTES, MULTIPLY)
+DOUBLE_MULTIPLIERS = (MULTIPLY_BY_BYTE_TO_DOUBLE, MULTIPLY_TO_DOUBLE)
 DIVIDERS = (DIVIDE_BYTE_BY_SMALL, DIVIDE_BYTES, DIVIDE_BY_SMALL, DIVIDE_BY_BYTE, DIVIDE)
 
 

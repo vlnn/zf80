@@ -210,6 +210,21 @@ def callees_of(source):
             id="one-call-gives-both-cells-of-a-double",
         ),
         pytest.param(
+            "create b 2 allot : main b @ 75 um* ;",
+            [runtime.MULTIPLY_BY_BYTE_TO_DOUBLE],
+            id="double-of-a-cell-and-a-constant-below-256-in-eight-steps",
+        ),
+        pytest.param(
+            "create b 3 allot : main b c@ b 1+ @ um* ;",
+            [runtime.MULTIPLY_BY_BYTE_TO_DOUBLE],
+            id="double-of-a-byte-and-a-cell-in-eight-steps",
+        ),
+        pytest.param(
+            "create b 4 allot : main b @ 300 um* ;",
+            [runtime.MULTIPLY_TO_DOUBLE],
+            id="double-of-a-cell-and-a-constant-above-255-in-full",
+        ),
+        pytest.param(
             "create b 4 allot : main b @ b 2 + @ u/mod ;",
             [runtime.DIVIDE],
             id="one-call-gives-quotient-and-remainder",

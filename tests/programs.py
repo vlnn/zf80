@@ -679,6 +679,26 @@ PROGRAMS = [
         id="multiply-to-a-double-that-fits-a-cell",
     ),
     pytest.param(
+        "create w 2 allot : main 50000 w ! w @ 75 um* ;",
+        (14448, 57),
+        id="multiply-a-cell-by-a-constant-below-256-to-a-double",
+    ),
+    pytest.param(
+        "create w 2 allot : main 50000 w ! 255 w @ um* ;",
+        (36016, 194),
+        id="multiply-a-constant-below-256-by-a-cell-to-a-double",
+    ),
+    pytest.param(
+        "create b 1 allot create w 2 allot : main 200 b c! 65535 w ! b c@ w @ um* ;",
+        (65336, 199),
+        id="multiply-a-byte-by-a-cell-to-a-double",
+    ),
+    pytest.param(
+        "create b 1 allot create w 2 allot : main 200 b c! 65535 w ! w @ b c@ um* ;",
+        (65336, 199),
+        id="multiply-a-cell-by-a-byte-to-a-double",
+    ),
+    pytest.param(
         "create b 1 allot : main 177 b c! b c@ 63 and 1000 um* ;",
         (49000, 0),
         id="multiply-to-a-double-proven-to-fit-a-cell",

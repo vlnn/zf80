@@ -75,6 +75,7 @@ def test_compact_routine_keeps_the_name_results_and_limits_of_the_fast_one(name)
     [
         runtime.MULTIPLY,
         runtime.MULTIPLY_BYTES,
+        runtime.MULTIPLY_BY_BYTE_TO_DOUBLE,
         runtime.DIVIDE_BY_BYTE,
         runtime.DIVIDE_BY_SMALL,
         runtime.DIVIDE_BYTES,
@@ -173,6 +174,9 @@ def test_routine_names_cannot_be_written_as_words(name):
     ("name", "left", "right", "most_ticks"),
     [
         pytest.param(runtime.MULTIPLY_BYTES, 255, 255, 300, id="multiply-bytes"),
+        pytest.param(
+            runtime.MULTIPLY_BY_BYTE_TO_DOUBLE, 0xFFFF, 255, 400, id="multiply-by-byte-to-double"
+        ),
         pytest.param(runtime.DIVIDE_BYTE_BY_SMALL, 255, 1, 350, id="divide-byte-by-small"),
         pytest.param(runtime.DIVIDE_BY_SMALL, 0xFFFF, 1, 640, id="divide-by-small"),
     ],

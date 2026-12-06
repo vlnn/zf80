@@ -11,6 +11,7 @@ EXPECTED = {
     runtime.MULTIPLY: lambda a, b: (a * b % CELL,),
     runtime.MULTIPLY_BYTES: lambda a, b: (a * b,),
     runtime.MULTIPLY_TO_DOUBLE: lambda a, b: (a * b % CELL, a * b // CELL),
+    runtime.MULTIPLY_BY_BYTE_TO_DOUBLE: lambda a, b: (a * b % CELL, a * b // CELL),
     runtime.DIVIDE: quotient_and_remainder,
     runtime.DIVIDE_BY_BYTE: quotient_and_remainder,
     runtime.DIVIDE_BY_SMALL: quotient_and_remainder,
