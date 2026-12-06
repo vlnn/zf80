@@ -1531,6 +1531,22 @@ checks on every push.**
 - **The plasma** was in small words already; `wrapped`, `colour` and
   `as-paper` replace `mod32`, the body of `plasma-attr` and `3lshift`.
 
+**After milestone 7: what Mined Out says is data.**
+
+- **A message is a table:** row, column, paper, ink, style and text, under
+  a name. `say` prints one. The 35 texts that were printed with a position
+  and colours of their own in the middle of a word are 35 tables now, and
+  the word says `msg-gap-closed say`.
+- **It was done by a script** over the source, so no text was typed again,
+  and the port still matches the original at every key. The program is
+  18 796 bytes where it was 19 426: a message costs a call where it cost
+  the code to place, colour and print it.
+- **What is left:** some 390 numbers inside definitions. They are where
+  pictures are put, counts of cells, lengths of waits and the arithmetic
+  of the flourishes. The flourishes are loops, not lists, and the tests
+  do not hear them: hurried runs are silent. Turning them into tables of
+  notes wants a test that listens first.
+
 ### What comes next
 
 **Where the par gate stands.** The suite is at 0.918× of x80cc at `-O2`
