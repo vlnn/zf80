@@ -126,9 +126,16 @@ program was 19 418 bytes where it had been 20 039.
 
 The colours, the rows of the screen, the levels, the keys and the numbers
 of the rules have names: `red white colours`, `bottom-row`, `gap-level`,
-`mines-to-open`. Most numbers are numbers still, some 420 of them: where
-a thing is printed, how many cells it takes, how long a wait is and what
-a flourish plays, as in the listing, whose `PRINT AT 21,19` and `BEEP
+`mines-to-open`.
+
+What the game says is data. Each of its 35 messages is a table with a
+name: the row and the column, the paper, the ink and the style, and the
+text. One word, `say`, prints any of them, so a notice in the code is
+`msg-hiding-mines say`.
+
+Most other numbers are numbers still, some 390 of them: where a picture
+is put, how many cells a thing takes, how long a wait is and what a
+flourish plays, as in the listing, whose `PRINT AT 21,19` and `BEEP
 .002,35` they port line for line.
 
 ## What comes from the library

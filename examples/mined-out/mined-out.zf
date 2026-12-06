@@ -181,6 +181,71 @@ create s-safe       z"                                   < SAFE AREA >          
 create s-new-high   z" A NEW HIGH SCORE !"
 
 \ ---------------------------------------------------------------------------
+\ What the game says
+\ ---------------------------------------------------------------------------
+
+\ A message is a row and a column, a paper, an ink and a style, and its
+\ text. FIELD-PAPER is the paper of the level with the ink that shows on
+\ it; SAME-COLOURS leaves the colours as they are.
+
+8 constant field-paper
+255 constant same-colours           0 constant n/a
+5 constant message-head             \ the bytes before a message's text
+
+\ A style is the bright and the flash bit of a colour, and 1 for inverse.
+0 constant steady                   1 constant inverse-style
+#40 constant bright-style           #41 constant bright-inverse-style
+#80 constant flashing-style         #81 constant flashing-inverse-style
+#C0 constant bright-flashing-style
+
+: styled ( style -- )           dup bright-bit and if  bright  then
+                                dup flash-bit and if  flashing  then
+                                inverse-style and if  inverse  then ;
+: paper-of ( code -- p )        dup field-paper = if  drop paper  then ;
+: dressed ( addr -- )           dup c@ same-colours = if  drop exit  then
+                                dup c@ paper-of  over 1+ c@  colours
+                                2 + c@ styled ;
+: say ( addr -- )               dup c@  over 1+ c@  at
+                                dup 2 + dressed
+                                message-head + type ; noinline
+
+bytes: msg-level-no                        top-row 17  same-colours n/a n/a  z" NO." ;
+bytes: msg-hiding-mines              bottom-row 19  red white flashing-style  z" HIDING MINES" ;
+bytes: msg-level                     bottom-row 3  red white flashing-inverse-style  z" LEVEL " ;
+bytes: msg-a-damsel-saved-is         bottom-row 0  field-paper contrasting bright-inverse-style  z"  A DAMSEL SAVED IS WORTH 120 !  " ;
+bytes: msg-stand-among-3-mines       bottom-row 0  black white bright-flashing-style  z"  STAND AMONG 3 MINES TO OPEN IT " ;
+bytes: msg-gap-closed                8 11  white blue bright-style  z" GAP CLOSED" ;
+bytes: msg-go                        bottom-row 10  field-paper contrasting inverse-style  z" GO!" ;
+bytes: msg-gap-open                  8 12  field-paper contrasting flashing-style  z" GAP OPEN" ;
+bytes: msg-more-mines                bottom-row 19  field-paper contrasting steady  z" MORE MINES" ;
+bytes: msg-the-wind-has-taken        bottom-row 0  blue white bright-flashing-style  z" THE WIND HAS TAKEN YOUR MAP !   " ;
+bytes: msg-hold-s-for-speed          bottom-row 0  black white steady  z" HOLD S FOR SPEED OR E TO END    " ;
+bytes: msg-action-replay             bottom-row 1  white black flashing-style  z" ACTION REPLAY" ;
+bytes: msg-initial-bonus             bottom-row 0  white contrasting bright-style  z" INITIAL BONUS = " ;
+bytes: msg-highest-score-is          bottom-row 0  same-colours n/a n/a  z"   HIGHEST SCORE IS " ;
+bytes: msg-enter-your-initials-now   bottom-row 0  blue white flashing-style  z"  ENTER YOUR INITIALS NOW " ;
+bytes: msg-well-done                 bottom-row 0  white black steady  z"          WELL DONE " ;
+bytes: msg-try-again-level           top-row 0  same-colours n/a n/a  z"  TRY AGAIN ?  LEVEL " ;
+bytes: msg-score                     top-row 22  black white flashing-style  z" SCORE " ;
+bytes: msg-press-any-key-i           2 1  black white steady  z"  PRESS ANY KEY - I FOR INFO   " ;
+bytes: msg-game-over                 10 9  red white bright-style  z"   GAME  OVER  " ;
+bytes: msg-to                        13 14  field-paper contrasting steady  z"  TO " ;
+bytes: msg-2000-points-for-the       top-row 0  black white steady  z"   2000 POINTS FOR THE RESCUE !  " ;
+bytes: msg-well-done-page               3 11  yellow red bright-flashing-style  z" WELL DONE !" ;
+bytes: msg-your-score                12 4  same-colours n/a n/a  z" YOUR SCORE = " ;
+bytes: msg-cross-the-field-to        2 1  same-colours n/a n/a  z" CROSS THE FIELD TO THE GAP AT" ;
+bytes: msg-the-top-without-touching  3 1  same-colours n/a n/a  z" THE TOP WITHOUT TOUCHING A MINE" ;
+bytes: msg-6-left-7-right            6 1  same-colours n/a n/a  z" 6 LEFT  7 RIGHT  8 UP  9 DOWN" ;
+bytes: msg-the-count-at-the          9 1  same-colours n/a n/a  z" THE COUNT AT THE TOP LEFT IS OF" ;
+bytes: msg-mines-above-below-and     10 1  same-colours n/a n/a  z" MINES ABOVE, BELOW AND BESIDE" ;
+bytes: msg-you-the-fence-counts      11 1  same-colours n/a n/a  z" YOU. THE FENCE COUNTS AS A MINE" ;
+bytes: msg-and-so-does-a             12 1  same-colours n/a n/a  z" AND SO DOES A DAMSEL" ;
+bytes: msg-you-have-one-life         15 1  same-colours n/a n/a  z" YOU HAVE ONE LIFE" ;
+bytes: msg-mined-out                 6 11  white black flashing-style  z" MINED OUT" ;
+bytes: msg-press-i-for-instructions  10 4  black white steady  z" PRESS I FOR INSTRUCTIONS" ;
+bytes: msg-any-other-key-to          11 5  same-colours n/a n/a  z" ANY OTHER KEY TO BEGIN" ;
+
+\ ---------------------------------------------------------------------------
 \ Random numbers, sound, time and keys
 \ ---------------------------------------------------------------------------
 
@@ -239,7 +304,7 @@ create trail 4000 allot
 
 : status ( -- )                                                      \ 302
     status-line  black white colours  s-near type  '0' emit-char
-    top-row 17 at  z" NO." type  level number  s-score type  score number ; noinline
+    msg-level-no say  level number  s-score type  score number ; noinline
 
 : player-to-start ( -- )         start-row to x  start-col to y  0 to trail-length  record
                                 start-row to oldx  start-col to oldy  g-man to man ;
@@ -269,9 +334,9 @@ create trail 4000 allot
 \ A mine is drawn in the paper's own colour. Two can fall on one cell.
 
 : announce-hiding ( -- )
-    bottom-row 19 at  red white colours flashing  z" HIDING MINES" type ;
+    msg-hiding-mines say ;
 : announce-level ( -- )
-    bottom-row 3 at  red white colours flashing inverse  z" LEVEL " type  level number ;
+    msg-level say  level number ;
 : hide-a-mine ( -- )             16 rnd* 3 +  30 rnd* 1+  at  unseen  g-mine show ;
 : fixed-mines ( -- )
     unseen
@@ -292,7 +357,7 @@ create trail 4000 allot
     message  plain  31 spaces ; noinline
 
 : damsels ( -- )                                                     \ 448-475
-    message  plain bright inverse  z"  A DAMSEL SAVED IS WORTH 120 !  " type
+    msg-a-damsel-saved-is say
     12 rnd* 4 + to cc  6 rnd* 6 + to dd  6 rnd* 19 + to ee
     plain
     7 times
@@ -303,9 +368,9 @@ create trail 4000 allot
     next ; noinline
 
 : close-gap ( -- )                                                   \ 482-488
-    message  black white colours bright flashing  z"  STAND AMONG 3 MINES TO OPEN IT " type
+    msg-stand-among-3-mines say
     1 15 at  plain  2 fences
-    8 11 at  white blue colours bright  z" GAP CLOSED" type
+    msg-gap-closed say
     21 times  1250  i 5 * 2 u/ 10 +  beep  6 wait  next
     clear-message
     8 11 at  10 spaces ; noinline
@@ -348,7 +413,7 @@ create trail 4000 allot
     875 10 beep
     message  plain  15 spaces  g-man show  16 spaces
     bottom-row 31 at  unseen  g-bug show
-    bottom-row 10 at  plain inverse  z" GO!" type
+    msg-go say
     21 20 for pitch  20 pitch beep  2 wait  next
     bottom-row 10 at  plain  3 spaces
     500 37 beep ; noinline
@@ -369,7 +434,7 @@ create trail 4000 allot
     status-line  4 o - contrasting colours  s-near type  o number ; noinline
 
 : open-gap ( -- )                                                    \ 604
-    8 12 at  plain flashing  z" GAP OPEN" type
+    msg-gap-open say
     1 40 for n  10  n 4 u/ 30 +  beep  black io.border  white io.border  2 wait  n 1 and wait  next
     1 15 at  plain  2 spaces
     8 12 at  8 spaces
@@ -382,7 +447,7 @@ create trail 4000 allot
 56 constant trail-attr
 
 : spread-column ( a -- )                                             \ 105-140
-    bottom-row 19 at  plain  z" MORE MINES" type
+    msg-more-mines say
     rn a screen.colour c@ trail-attr = 0= if  rn a at  g-spreader show  then
     rn 1-  3 rnd* +
     dup a 1- screen.colour c@ trail-attr = 0= if  dup a 1- at  g-mine show  then  drop
@@ -504,7 +569,7 @@ create trail 4000 allot
 
 : blow-map ( -- )                                                    \ 8000-8020
     paper to pa
-    message  blue white colours bright flashing  z" THE WIND HAS TAKEN YOUR MAP !   " type
+    msg-the-wind-has-taken say
     20 14 at  plain  3 spaces
     35 times
       34 i -
@@ -524,7 +589,7 @@ create trail 4000 allot
 : replay-step ( n -- )
     5 times  s-down? 0= if  1 wait  then  next
     xx yy at  white contrasting colours  blank
-    level first-level >  n 10 =  and if  message  black white colours  z" HOLD S FOR SPEED OR E TO END    " type  then
+    level first-level >  n 10 =  and if  msg-hold-s-for-speed say  then
     n trail-row to xx  n trail-col to yy
     xx yy at  white contrasting colours  man show
     50  n 40 * trail-length u/ 5 +  beep
@@ -539,7 +604,7 @@ create trail 4000 allot
 : replay ( -- )
     4 wait
     plain  21 times  i 1+ 0 32 recolour  4 wait  next
-    bottom-row 1 at  white black colours flashing  z" ACTION REPLAY" type
+    msg-action-replay say
     21 wait
     walk-again
     clear-message ; noinline
@@ -561,7 +626,7 @@ bytes: out-papers  blue blue red magenta magenta green cyan cyan ;
 
 : pay-bonus ( -- )                                                   \ 3015
     bonus +to score
-    message  white contrasting colours bright  z" INITIAL BONUS = " type  bonus number
+    msg-initial-bonus say  bonus number
     0 to bonus
     0 32 for n  250  n 3 * 5 u/ 6 +  beep  1 wait  next
     clear-message ;
@@ -607,7 +672,7 @@ bytes: out-papers  blue blue red magenta magenta green cyan cyan ;
 
 : hi-line ( -- )                                                     \ 1200
     bottom-row 29 at  border-colour contrasting colours  3 spaces
-    message  z"   HIGHEST SCORE IS " type  hi-score number  z"  BY " type  hi-name 3 type-n ;
+    msg-highest-score-is say  hi-score number  z"  BY " type  hi-name 3 type-n ;
 
 : dancers ( left right -- )     score hi-score = if
                                   border-colour contrasting colours
@@ -644,7 +709,7 @@ bytes: out-papers  blue blue red magenta magenta green cyan cyan ;
       top-row 15 at  g-damsel-b show  g-damsel-a show  5 wait  60 16 beep
     next ;
 : take-initials ( -- )
-    message  blue white colours flashing  z"  ENTER YOUR INITIALS NOW " type  blue white colours  7 spaces
+    msg-enter-your-initials-now say  blue white colours  7 spaces
     3 times
       at-initials answer  2 i - hi-name +  c!
       21  30 i 2* -  at  blue white colours  key-got emit-char
@@ -655,7 +720,7 @@ bytes: out-papers  blue blue red magenta magenta green cyan cyan ;
 : new-high ( -- )
     flash-border  flash-the-news  damsels-dance  take-initials
     score to hi-score
-    message  white black colours  z"          WELL DONE " type  hi-name 3 type-n  10 spaces
+    msg-well-done say  hi-name 3 type-n  10 spaces
     fanfare
     border-colour io.border
     10 7 at  plain  18 spaces  40 wait ; noinline
@@ -671,10 +736,10 @@ bytes: out-papers  blue blue red magenta magenta green cyan cyan ;
     x y at  white black colours  60 rnd* 65 + screen.letter xor-put ;
 : ask-again ( -- )
     top-row 28 at  black white colours  2 spaces
-    status-line  z"  TRY AGAIN ?  LEVEL " type  level number  blank
-    top-row 22 at  black white colours flashing  z" SCORE " type  score number
-    2 1 at  black white colours  z"  PRESS ANY KEY - I FOR INFO   " type
-    10 9 at  red white colours bright  z"   GAME  OVER  " type ;
+    msg-try-again-level say  level number  blank
+    msg-score say  score number
+    msg-press-any-key-i say
+    msg-game-over say ;
 
 : die ( -- )
     explode
@@ -717,7 +782,7 @@ cells: start-bonuses  0 250 750 1500 2200 2700 3500 4200 ;
       11 wait
     next
     13 13 at  plain flashing  '1' emit-char
-    13 14 at  plain  z"  TO " type
+    msg-to say
     13 18 at  plain flashing  limit number
     1000 30 beep  5 wait
     at-select answer  '0' -
@@ -765,7 +830,7 @@ cells: start-bonuses  0 250 750 1500 2200 2700 3500 4200 ;
     status-line  white contrasting colours  blank
     3 times  paper black colours  burst  45 wait  paper white colours  burst  45 wait  next ;
 : pay-the-rescue ( -- )
-    status-line  black white colours  z"   2000 POINTS FOR THE RESCUE !  " type
+    msg-2000-points-for-the say
     rescue-points +to score
     8 times
       x y at  7 i - contrasting colours  man show
@@ -775,9 +840,9 @@ cells: start-bonuses  0 250 750 1500 2200 2700 3500 4200 ;
     black io.border
     black white colours  cls
     1 60 for n  80  n 2 u/ beep  next
-    3 11 at  yellow red colours bright flashing  z" WELL DONE !" type
+    msg-well-done-page say
     6 4 at   black white colours  z" THE WORM IS FREE AT LAST" type
-    12 4 at  z" YOUR SCORE = " type  score number ;
+    msg-your-score say  score number ;
 
 : win ( -- )
     paper black colours  walls  30 wait
@@ -801,11 +866,11 @@ cells: start-bonuses  0 250 750 1500 2200 2700 3500 4200 ;
 
 : instructions ( -- )
     blue page
-    2 1 at  z" CROSS THE FIELD TO THE GAP AT" type   3 1 at  z" THE TOP WITHOUT TOUCHING A MINE" type
-    6 1 at  z" 6 LEFT  7 RIGHT  8 UP  9 DOWN" type
-    9 1 at  z" THE COUNT AT THE TOP LEFT IS OF" type   10 1 at  z" MINES ABOVE, BELOW AND BESIDE" type
-    11 1 at  z" YOU. THE FENCE COUNTS AS A MINE" type  12 1 at  z" AND SO DOES A DAMSEL" type
-    15 1 at  z" YOU HAVE ONE LIFE" type
+    msg-cross-the-field-to say   msg-the-top-without-touching say
+    msg-6-left-7-right say
+    msg-the-count-at-the say   msg-mines-above-below-and say
+    msg-you-the-fence-counts say  msg-and-so-does-a say
+    msg-you-have-one-life say
     bottom-row 21 at  inverse  z" PRESS A KEY" type
     10 wait
     begin  sync  io.pressed 0=  until
@@ -814,9 +879,9 @@ cells: start-bonuses  0 250 750 1500 2200 2700 3500 4200 ;
 : title ( -- )
     begin
       magenta page
-      6 11 at  white black colours flashing  z" MINED OUT" type
-      10 4 at  black white colours  z" PRESS I FOR INSTRUCTIONS" type
-      11 5 at  z" ANY OTHER KEY TO BEGIN" type
+      msg-mined-out say
+      msg-press-i-for-instructions say
+      msg-any-other-key-to say
       at-title answer  'I' =
     while
       instructions
