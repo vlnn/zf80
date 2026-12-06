@@ -17,10 +17,7 @@
 -1 constant none
 0 constant vacant                   \ a cell with no block in it
 
-\ A tick is a fiftieth of a second: this many reads of a port, whose answer
-\ is dropped. A read is the one thing the optimiser may not take out of a loop.
-1568 constant tick-passes
-#FE constant any-port
+\ A tick is a fiftieth of a second: the wait for the next frame.
 4 constant blink-ticks              \ a full line is shown each way this long
 4 constant think-ticks              \ between two moves of the machine
 150 constant over-ticks             \ GAME OVER stays three seconds
@@ -249,7 +246,8 @@ bytes: title-inks   red yellow green cyan blue magenta ;
 : row ( y -- addr )         width * board + ;
 : cell ( x y -- addr )      row + ;
 
-: beside? ( cx -- flag )    dup 0 <  swap width 1- >  or ;
+\ One unsigned test finds a column left of the field as well as one right of it.
+: beside? ( cx -- flag )    width u< 0= ;
 : below? ( cy -- flag )     height 1- > ;
 : above? ( cy -- flag )     0 < ;
 : free? ( cx cy -- flag )   cx beside? if false exit then
@@ -387,7 +385,7 @@ bytes: title-inks   red yellow green cyan blue magenta ;
 
 \ A game
 
-: pause ( -- )              tick-passes times  any-port p@ drop  next ; noinline
+: pause ( -- )              sync ; noinline
 : tick ( -- )               pause  1 +to seed ;
 : redraw-field ( -- )       dirty if  false to dirty  render  show-next  then ;
 : redraw-stats ( -- )       stats-dirty if  false to stats-dirty  show-stats  then ;

@@ -1546,6 +1546,24 @@ checks on every push.**
   of the flourishes. The flourishes are loops, not lists, and the tests
   do not hear them: hurried runs are silent. Turning them into tables of
   notes wants a test that listens first.
+**After milestone 7: a test that listens to Mined Out.**
+
+- **The silent beeper counts.** In a hurried run `beep` plays nothing; it
+  now counts the beeps asked for and keeps a sum over their lengths and
+  pitches in order. `tests/mined_out/beeps.json` holds both after every
+  key of the two recorded runs, 2 718 beeps in one and 1 564 in the
+  other, written from the port while its flourishes were still the
+  listing's lines. A pitch changed by one semitone fails the test at the
+  key after which it sounds.
+- **Nine flourishes have names:** `count-in`, `alarm`, `closing-knell`,
+  `opening-trill`, `bonus-rise`, `escape-rise`, `escape-chord`,
+  `chosen-chime`, `long-rise`. Each was a loop on a line of its own inside
+  a longer word. `blip` is the two thousandths of a second most notes
+  last. The beeps are the same and so are the screens.
+- **Still numbers:** the notes and waits inside those words, and where
+  pictures are put. A flourish is a formula over a counter, so a table of
+  its notes would be longer and say less; its name is what was missing.
+
 **After milestone 7: text.**
 
 - **`lib/text.zf`** is the text output of 4.10: `AT EMIT TYPE CR SPACE
@@ -1630,23 +1648,47 @@ k_columns moved and none is slower.
   constant below 256 still runs sixteen steps, which is 8% of Mined Out's
   time. A count kept in BC is still pushed round every port access.
 
-**After milestone 7: a test that listens to Mined Out.**
+**After milestone 7: the examples, written again where their code showed
+how.** With the compiler changed as the record before this one says, the
+sources were gone over for what no compiler would find.
 
-- **The silent beeper counts.** In a hurried run `beep` plays nothing; it
-  now counts the beeps asked for and keeps a sum over their lengths and
-  pitches in order. `tests/mined_out/beeps.json` holds both after every
-  key of the two recorded runs, 2 718 beeps in one and 1 564 in the
-  other, written from the port while its flourishes were still the
-  listing's lines. A pitch changed by one semitone fails the test at the
-  key after which it sounds.
-- **Nine flourishes have names:** `count-in`, `alarm`, `closing-knell`,
-  `opening-trill`, `bonus-rise`, `escape-rise`, `escape-chord`,
-  `chosen-chime`, `long-rise`. Each was a loop on a line of its own inside
-  a longer word. `blip` is the two thousandths of a second most notes
-  last. The beeps are the same and so are the screens.
-- **Still numbers:** the notes and waits inside those words, and where
-  pictures are put. A flourish is a formula over a counter, so a table of
-  its notes would be longer and say less; its name is what was missing.
+| | Bytes before | Now | Before | Now |
+|---|---:|---:|---|---|
+| Plasma | 2 105 | 2 175 | 321 314 T-states a picture | 38 000, and a picture every frame |
+| Mined Out | 16 575 | 16 521 | 34 847 351 T-states for the recorded nine levels | 32 803 390 |
+| Tetris | 6 563 | 6 450 | a tick of 1 568 port reads | a tick that waits for the frame |
+
+- **The plasma works out half of every cell once a picture.** A cell is
+  `wave[row] xor wave[col]`, shifted and made bright, and both of those
+  go through the XOR. The columns' half is 32 bytes filled before the
+  rows, and a row is its own half XORed into each of them: `LD A,(HL) /
+  XOR B / LD (DE),A` and two steps. The old loop looked the table up
+  twice a cell and worked the cell's address out from the row and the
+  column, 410 T-states a cell with everything it kept in memory.
+- **The plasma waits for the frame.** A picture is drawn in half a frame,
+  so `SYNC` before the flip gives fifty pictures a second, the screens
+  change between two frames of the television, and the music is played
+  right after the wait, 421 to 728 T-states after its interrupt where it
+  was up to 14 870.
+- **Mined Out keeps one cell for where it prints.** Row and column were
+  two values, read twice each for every character and put together
+  again with shifts. `cursor` is `row columns * col +`: the colour is at
+  `cursor` in the colours, the pixels need its high byte shifted and its
+  low byte as it is, and the next cell is `1 +to cursor`, with no test
+  for the end of a row.
+- **The Tetris's tick is `SYNC`.** It was a loop of port reads from before
+  there was an interrupt handler, counted out to last a frame as the
+  compiler built it that day; the record before this one had to count it
+  out again. Its test now asks that ticks end with the frame at every
+  level. `beside?` finds a column outside the field with one unsigned
+  comparison.
+- **Found on the way and not fixed:** `EXIT` inside a loop is refused in
+  a word with named inputs. `: find ( wanted -- flag ) 3 times i wanted =
+  if -1 exit then next 0 ;` says "'find' leaves 1 value beneath its
+  results", because inside the loop the inputs are the loop's own
+  parameters and no longer the values `EXIT` looks for. Without names the
+  same word compiles. It keeps a walk over a piece's blocks from leaving
+  at the first one that does not fit.
 
 ### What comes next
 

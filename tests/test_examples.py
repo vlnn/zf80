@@ -6,6 +6,7 @@ import pytest
 
 from zf80.compiler import compile_source
 from zf80.harness import Run, run_image
+from zf80.levels import LEVELS
 from zf80.lower import lower
 from zf80.machines import SPECTRUM_48K, SPECTRUM_128K, Machine
 from zf80.parser import parse
@@ -23,7 +24,8 @@ PLAYED_IN_FULL = pytest.mark.skipif(
 CONSTANT = r"^\S+ constant {name}$"
 PAUSE = re.compile(r"^: pause .*; noinline$", re.MULTILINE)
 FRAME = 69_888
-TICK_TOLERANCE = FRAME // 10
+# The interrupt is taken, the frame counted and the program left.
+AFTER_THE_LAST_INTERRUPT = 200
 
 WIDTH = 10
 PIECE_LETTERS = ".IOTSZJL"
@@ -55,21 +57,14 @@ def with_constant(source: str, name: str, value: int) -> str:
     return source.replace(constant_line(source, name), f"{value} constant {name}")
 
 
-def pause_alone(source: str) -> str:
-    """A program that is one tick of the example's delay and nothing else."""
-    return "\n".join(
-        [
-            constant_line(source, "tick-passes"),
-            constant_line(source, "any-port"),
-            PAUSE.search(source).group(),
-            ": main ( -- ) pause ;",
-        ]
-    )
+def ticks_alone(source: str, count: int) -> str:
+    """A program that is `count` ticks of the example's delay and nothing else."""
+    return "\n".join([PAUSE.search(source).group(), f": main ( -- ) {count} times pause next ;"])
 
 
 def bounded_game(source: str) -> str:
-    """The same program with no delay, ending after the reference's game."""
-    return with_constant(with_constant(source, "tick-passes", 1), "test-pieces", REFERENCE_PIECES)
+    """The same program, ending after the reference's game."""
+    return with_constant(source, "test-pieces", REFERENCE_PIECES)
 
 
 def board_rows(run: Run, board: int) -> list[str]:
@@ -92,14 +87,15 @@ def test_examples_are_in_the_language_the_compiler_accepts(path):
     )
 
 
-def test_tetris_tick_lasts_a_frame_of_the_spectrum():
-    assembly = compile_source(pause_alone(TETRIS.read_text()))
+@pytest.mark.parametrize("count", [1, 2, 10])
+@pytest.mark.parametrize("level", sorted(LEVELS))
+def test_tetris_tick_ends_with_the_frame_however_the_compiler_builds_it(count, level):
+    assembly = compile_source(ticks_alone(TETRIS.read_text(), count), level=LEVELS[level])
     ticks = run_image(assembly.image, assembly.org).ticks
 
-    assert abs(ticks - FRAME) <= TICK_TOLERANCE, (
-        f"a tick of the game's delay should take a fiftieth of a second, {FRAME} "
-        f"T-states give or take a tenth, as the compiler builds it now; it takes "
-        f"{ticks}, so tick-passes in tetris.zf needs measuring again"
+    assert 0 <= ticks - count * FRAME <= AFTER_THE_LAST_INTERRUPT, (
+        f"{count} ticks of the game should end with the frame interrupt {count} "
+        f"frames on, {count * FRAME} T-states, at every level; they take {ticks}"
     )
 
 

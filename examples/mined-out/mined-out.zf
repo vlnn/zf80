@@ -84,19 +84,24 @@ bottom-row constant start-row
 2000 constant wind-time         \ steps before the bug brings the wind
 35 constant rescue-time         \ steps a rescue costs
 
-0 value attr           0 value at-row         0 value at-col
+0 value attr           0 value cursor          \ row columns * col +: the cell's place among the colours
 0 value key-got        0 value chosen         0 value reach
 
-: at ( row col -- )              to at-col  to at-row ; noinline
-: advance ( -- )                at-col 1+  dup columns = if  drop 0  1 +to at-row  then  to at-col ;
+: at ( row col -- )              swap columns * + to cursor ; noinline
+: advance ( -- )                1 +to cursor ;
 
-: here ( -- row col )           at-row at-col ;
-: colour-here ( -- )            attr  here screen.colour  c! ;
+\ The cursor's high byte is the third of the screen, whose pixels start
+\ #800 apart; its low byte is the place in the third as it stands.
+: colour-here ( -- )            attr  cursor screen.colours +  c! ;
+: pixels-here ( -- addr )       cursor #0300 and 8 *  cursor #FF and +  screen.start + ;
 
-: put ( shape -- )               colour-here  here screen.draw  advance ; noinline
+: put ( shape -- )
+    colour-here
+    pixels-here  shape glyph-rows walk  c@ over c!  row-below +  next  drop
+    advance ; noinline
 : xor-put ( shape -- )
     colour-here
-    here screen.pixels  swap glyph-rows walk  c@ over c@ xor over c!  row-below +  next  drop
+    pixels-here  shape glyph-rows walk  c@ over c@ xor over c!  row-below +  next  drop
     advance ; noinline
 
 : emit-char ( char -- )          screen.letter put ; noinline
