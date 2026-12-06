@@ -167,23 +167,35 @@ bytes: title-inks   red yellow green cyan blue magenta ;
 : wall-right ( -- cx )            field-x width + ;
 : wall-top ( -- cy )              field-y 1- ;
 : wall-bottom ( -- cy )           field-y height + ;
-: walls ( -- )                    magenta to paint
-                                  top-l wall-left wall-top glyph     top-r wall-right wall-top glyph
-                                  end-l wall-left wall-bottom glyph  end-r wall-right wall-bottom glyph
-                                  field-y height for cy  wall-l wall-left cy glyph  wall-r wall-right cy glyph  next
-                                  field-x width for cx  cap cx wall-top glyph  floor cx wall-bottom glyph  next ;
+: corners ( -- )                  top-l wall-left wall-top glyph     top-r wall-right wall-top glyph
+                                  end-l wall-left wall-bottom glyph  end-r wall-right wall-bottom glyph ;
+: sides ( -- )                    field-y height for cy
+                                    wall-l wall-left cy glyph  wall-r wall-right cy glyph
+                                  next ;
+: lid-and-floor ( -- )            field-x width for cx
+                                    cap cx wall-top glyph  floor cx wall-bottom glyph
+                                  next ;
+: walls ( -- )                    magenta to paint  corners sides lid-and-floor ;
 : title ( -- )                    0 title-length for n
                                     n title-inks + c@ to paint
                                     n z" TETRIS" + c@ screen.letter  n title-x +  title-y  glyph
                                   next ;
-: labels ( -- )                   white to paint  z" ZF80" margin credit-row text
-                                  red to paint    z" DEMO" margin demo-row text
-                                  cyan to paint   z" NEXT" panel-x next-row text  z" SCORE" panel-x score-row text
-                                  z" LINES" panel-x lines-row text  z" LEVEL" panel-x level-row text ;
+: credits ( -- )                  white to paint  z" ZF80" margin credit-row text
+                                  red to paint    z" DEMO" margin demo-row text ;
+: panel-label ( addr cy -- )      panel-x swap text ;
+: panel-labels ( -- )             cyan to paint
+                                  z" NEXT" next-row panel-label    z" SCORE" score-row panel-label
+                                  z" LINES" lines-row panel-label  z" LEVEL" level-row panel-label ;
 : clear-screen ( -- )             screen.start screen-bytes walk  0 swap c!  next ;
 : forget-shown ( -- )             shown field-cells walk  unseen swap c!  next  none to next-shown ;
-: frame ( -- )                    clear-screen walls title labels forget-shown
-                                  true to dirty  true to stats-dirty  true to piece-visible ; noinline
+
+: touch ( -- )                    true to dirty ;
+: touch-stats ( -- )              true to stats-dirty ;
+: show-piece ( -- )               true to piece-visible ;
+: hide-piece ( -- )               false to piece-visible ;
+
+: frame ( -- )                    clear-screen walls title credits panel-labels forget-shown
+                                  touch touch-stats show-piece ; noinline
 
 \ Numbers, right-aligned
 
@@ -194,8 +206,8 @@ bytes: title-inks   red yellow green cyan blue magenta ;
                                       dup c@ '0' = if  space swap c!  else  2drop false  then
                                     else  drop  then
                                   next  drop ;
-: show-number ( high low cy -- )  low digits digit-group + group  high digits group
-                                  blank-zeros  digits panel-x cy text ;
+: spell ( high low -- )           digits digit-group + group  digits group  blank-zeros ;
+: show-number ( high low cy -- )  high low spell  digits panel-x cy text ;
 : show-stats ( -- )               white to paint
                                   score-high score-low score-row 1+ show-number
                                   0 lines lines-row 1+ show-number
@@ -213,7 +225,8 @@ bytes: title-inks   red yellow green cyan blue magenta ;
 
 : bag-swap ( a b -- )       a c@  b c@  a c!  b c! ;
 : shuffle ( -- )            kinds 1- times  bag i 1+ +  rnd i 2 + umod bag +  bag-swap  next ;
-: refill ( -- )             kinds times  i  bag i + c!  next  shuffle  kinds to bag-left ;
+: fill-bag ( -- )           kinds times  i  bag i + c!  next ;
+: refill ( -- )             fill-bag shuffle  kinds to bag-left ;
 : take ( -- piece )         bag-left 0= if refill then
                             bag-left 1-  dup to bag-left  bag + c@ ; noinline
 
@@ -225,7 +238,7 @@ bytes: title-inks   red yellow green cyan blue magenta ;
 : scan ( m -- )             0 shape-bits for bit  dup 0 < if  bit note-block  then  2*  next  drop ;
 : make-blocks ( -- )        0 to slot  shapes shape-count for entry by 2  entry @ scan  next ;
 
-: shape ( t r -- m )        swap turns * + 2* shapes + @ ;
+: shape ( t r -- m )        swap turns * + cells shapes + @ ;
 : blocks ( t r -- offset )  swap turns * + piece-blocks * ;
 : top-row ( m -- r )        m #F000 and if 0 exit then
                             m #0F00 and if 1 exit then
@@ -236,42 +249,44 @@ bytes: title-inks   red yellow green cyan blue magenta ;
 : row ( y -- addr )         width * board + ;
 : cell ( x y -- addr )      row + ;
 
-: free? ( cx cy -- flag )   cx 0 < if false exit then
-                            cx width 1- > if false exit then
-                            cy height 1- > if false exit then
-                            cy 0 < if true exit then
+: beside? ( cx -- flag )    dup 0 <  swap width 1- >  or ;
+: below? ( cy -- flag )     height 1- > ;
+: above? ( cy -- flag )     0 < ;
+: free? ( cx cy -- flag )   cx beside? if false exit then
+                            cy below? if false exit then
+                            cy above? if true exit then
                             cx cy cell c@ 0= ;
 
-: fits ( offset x y -- flag )
-  true  offset  piece-blocks times
-    dup block-x + c@ x +  over block-y + c@ y +  free?  rot and swap  1+
-  next  drop ; noinline
+\ A piece is four blocks; B is the place of one in the two tables.
 
+: block-dx ( b -- dx )      block-x + c@ ;
+: block-dy ( b -- dy )      block-y + c@ ;
+
+: fits ( offset x y -- flag )
+  true  offset piece-blocks for b
+    b block-dx x +  b block-dy y +  free? and
+  next ; noinline
+
+: put-block ( cx cy -- )    cy above? if exit then  ink  cx cy cell  c! ;
 : place ( offset x y -- )
-  offset  piece-blocks times
-    dup block-y + c@ y +  dup 0 < if
-      drop
-    else
-      over block-x + c@ x +  swap cell  ink swap c!
-    then  1+
-  next  drop ; noinline
+  offset piece-blocks for b
+    b block-dx x +  b block-dy y +  put-block
+  next ; noinline
 
 : full? ( y -- flag )       true  swap row width walk  c@ 0= if drop false then  next ;
-: collapse ( y -- )         y row 1-  y width * times  dup c@ over width + c!  1-  next  drop
-                            board width walk  vacant swap c!  next ;
+: shift-down ( y -- )       y row 1-  y width * times  dup c@ over width + c!  1-  next  drop ;
+: clear-top ( -- )          board width walk  vacant swap c!  next ;
+: collapse ( y -- )         shift-down clear-top ;
 
 \ Lines that are full flash, then go
 
-: find-full ( -- )          0 to full-count
-                            0 height for y
-                              y full? if  y  full-list full-count + c!  1 +to full-count  then
-                            next ;
+: note-full ( y -- )        full-list full-count + c!  1 +to full-count ;
+: find-full ( -- )          0 to full-count  0 height for y  y full? if  y note-full  then  next ;
 : paint-rows ( value -- )   full-count times
                               i full-list + c@ row width walk  over swap c!  next
                             next  drop ;
 : blink ( value -- )        paint-rows  render  blink-ticks times  pause  next ;
-: flash-rows ( -- )         false to piece-visible  flashing blink  vacant blink  flashing blink
-                            true to piece-visible ;
+: flash-rows ( -- )         hide-piece  flashing blink  vacant blink  flashing blink  show-piece ;
 : collapse-full ( -- )      full-list full-count for listed  listed c@ collapse  next ;
 : clear-lines ( -- n )      find-full  full-count 0= if  0 exit  then
                             flash-rows  collapse-full  full-count ; noinline
@@ -281,19 +296,19 @@ bytes: title-inks   red yellow green cyan blue magenta ;
 : piece-fits ( dx dy -- flag )   cur turn blocks  px dx +  py dy +  fits ;
 : drop-distance ( -- d )    0  begin  0 over 1+ piece-fits  while  1+  repeat ; noinline
 
-: spawn ( -- fits )         next-piece to cur  take to next-piece
-                            0 to turn  spawn-x to px  cur 0 shape top-row negate to py
-                            1 +to pieces  0 0 piece-fits ;
+: next-up ( -- )            next-piece to cur  take to next-piece ;
+: to-the-top ( -- )         0 to turn  spawn-x to px  cur 0 shape top-row negate to py ;
+: spawn ( -- fits )         next-up to-the-top  1 +to pieces  0 0 piece-fits ;
 
 : add-score ( n -- )        score-low +  score-unit u/mod  +to score-high  to score-low ;
-: lock ( -- )               cur as-cell to ink  cur turn blocks  px py  place
-                            clear-lines  dup 2* points + @  level 1+ *  add-score
-                            +to lines
-                            lines lines-per-level u/  dup top-level > if drop top-level then  to level
-                            true to stats-dirty ; noinline
+: settle ( -- )             cur as-cell to ink  cur turn blocks  px py  place ;
+: reward ( cleared -- )     cells points + @  level 1+ *  add-score ;
+: level-of ( lines -- n )   lines-per-level u/  top-level min ;
+: count-lines ( n -- )      +to lines  lines level-of to level ;
+: lock ( -- )               settle  clear-lines  dup reward  count-lines  touch-stats ; noinline
 
 : turned ( -- r )           turn 1+ turns 1- and ;
-: kick ( k -- dx )          2* kicks + @ ;
+: kick ( k -- dx )          cells kicks + @ ;
 : kick-fits ( dx -- flag )  cur turned blocks  px dx +  py  fits ;
 : apply-kick ( dx -- )      turned to turn  +to px ;
 : try-rotate ( -- done )    0 kick-count for try
@@ -303,19 +318,20 @@ bytes: title-inks   red yellow green cyan blue magenta ;
 \ What the field should show: the board, the ghost where it is empty, the piece
 
 : want-cell ( x y -- addr ) width * + want + ;
-: stamp-block ( offset -- ) dup block-y + c@ stamp-y +  dup 0 < if  2drop exit  then
-                            swap block-x + c@ px +  swap want-cell
-                            only-empty if  dup c@ if  drop exit  then  then
-                            stamp swap c! ;
-: overlay ( -- )            cur turn blocks  piece-blocks times  dup stamp-block  1+  next  drop ;
+: stamp-at ( addr -- )      only-empty if  dup c@ if  drop exit  then  then  stamp swap c! ;
+: stamp-block ( b -- )      b block-dy stamp-y +  dup above? if  drop exit  then
+                            b block-dx px +  swap want-cell  stamp-at ;
+: overlay ( -- )            cur turn blocks piece-blocks for b  b stamp-block  next ;
 : want-ghost ( -- )         cur as-cell ghostly or to stamp  py drop-distance + to stamp-y
                             true to only-empty  overlay ;
 : want-piece ( -- )         cur as-cell to stamp  py to stamp-y  false to only-empty  overlay ;
 : want-board ( -- )         board  want field-cells walk  over c@ swap c!  1+  next  drop ;
 
-: show-cell ( n -- )        dup want + c@  over shown + c@  = if  drop exit  then
-                            dup want + c@  over shown + c!
-                            dup want + c@  swap width u/mod  draw-cell ;
+: wanted ( n -- value )     want + c@ ;
+: as-shown? ( n -- flag )   dup wanted  swap shown + c@  = ;
+: remember ( n -- )         dup wanted  swap shown + c! ;
+: show-cell ( n -- )        dup as-shown? if  drop exit  then
+                            dup remember  dup wanted  swap width u/mod  draw-cell ;
 : render ( -- )             want-board  piece-visible if  want-ghost want-piece  then
                             field-cells times  i show-cell  next ; noinline
 
@@ -325,29 +341,28 @@ bytes: title-inks   red yellow green cyan blue magenta ;
                             next  next ;
 : draw-next ( -- )          next-piece as-cell colour to paint
                             next-piece 0 shape top-row to next-top
-                            next-piece 0 blocks  piece-blocks times
-                              dup block-x + c@ panel-x +
-                              over block-y + c@ next-top - preview-row +
-                              solid rot rot glyph  1+
-                            next  drop ;
+                            next-piece 0 blocks piece-blocks for b
+                              solid  b block-dx panel-x +  b block-dy next-top - preview-row +  glyph
+                            next ;
 : show-next ( -- )          next-piece next-shown = if exit then
                             next-piece to next-shown  clear-next draw-next ; noinline
 
 \ The demonstration: El-Tetris
 
-: note-column ( x -- )
-  board x +  0
-  begin  dup height < if  over c@ 0=  else  0  then  while  1+  swap width + swap  repeat
-  height over - times  over c@ 0= if  1 +to holes  then  swap width + swap  next
-  nip  height swap -
-  dup +to heights
-  prev 0 < 0= if  dup prev - abs +to bumps  then
-  to prev ;
+: open? ( addr y -- flag )  height < if  c@ 0=  else  drop false  then ;
+: top-of ( x -- y )         board x +  0  begin  2dup open?  while  1+  swap width + swap  repeat  nip ;
+: count-holes ( x top -- )  x top cell  height top -  for at by width
+                              at c@ 0= if  1 +to holes  then
+                            next ;
+: note-bump ( h -- )        prev 0 < if  drop exit  then  prev - abs +to bumps ;
+: note-column ( x -- )      x top-of  x over count-holes
+                            height swap -  dup +to heights  dup note-bump  to prev ;
 : full-rows ( -- n )        0  height times  i full? if 1+ then  next ;
-: evaluate ( -- s )         0 to heights  0 to holes  0 to bumps  none to prev
-                            0 width for column  column note-column  next
-                            full-rows lines-weight *  heights height-weight * -
-                            holes holes-weight * -  bumps bumps-weight * - ; noinline
+: forget-notes ( -- )       0 to heights  0 to holes  0 to bumps  none to prev ;
+: note-columns ( -- )       0 width for column  column note-column  next ;
+: verdict ( -- s )          full-rows lines-weight *  heights height-weight * -
+                            holes holes-weight * -  bumps bumps-weight * - ;
+: evaluate ( -- s )         forget-notes note-columns verdict ; noinline
 
 : rotations ( -- n )        cur distinct-turns + c@ ;
 
@@ -355,41 +370,45 @@ bytes: title-inks   red yellow green cyan blue magenta ;
 : try-place ( y value -- )  value to ink  cur try-turn blocks  try-x y place ;
 : landing ( -- y )          py  begin  dup 1+ try-fits  while  1+  repeat ;
 : keep-best ( s -- )        dup best > if  to best  try-turn to ai-turn  try-x to ai-x  else  drop  then ;
-: consider ( -- )           py try-fits if
-                              landing  dup cur as-cell try-place  evaluate  swap vacant try-place  keep-best
-                            then ;
+: judged ( y -- s )         dup cur as-cell try-place  evaluate  swap vacant try-place ;
+: consider ( -- )           py try-fits if  landing judged keep-best  then ;
 : consider-columns ( -- )   leftmost-try columns-tried for column  column to try-x  consider  next ;
 : ai-plan ( -- )            worst to best  turn to ai-turn  px to ai-x
                             0 rotations for rotation  rotation to try-turn  consider-columns  next ; noinline
 
 : slide ( dx -- )           dup 0 piece-fits if  +to px  else  drop  px to ai-x  then ;
-: ai-step ( -- )            turn ai-turn = 0= if  try-rotate 0= if  turn to ai-turn  then  exit  then
+: turning? ( -- flag )      turn ai-turn = 0= ;
+: turn-or-settle ( -- )     try-rotate 0= if  turn to ai-turn  then ;
+: hard-drop ( -- )          drop-distance +to py ;
+: ai-step ( -- )            turning? if  turn-or-settle  exit  then
                             px ai-x < if  1 slide  exit  then
                             px ai-x > if  -1 slide  exit  then
-                            drop-distance +to py ; noinline
+                            hard-drop ; noinline
 
 \ A game
 
 : pause ( -- )              tick-passes times  any-port p@ drop  next ; noinline
 : tick ( -- )               pause  1 +to seed ;
-: redraw ( -- )             dirty if  false to dirty  render  show-next  then
-                            stats-dirty if  false to stats-dirty  show-stats  then ;
+: redraw-field ( -- )       dirty if  false to dirty  render  show-next  then ;
+: redraw-stats ( -- )       stats-dirty if  false to stats-dirty  show-stats  then ;
+: redraw ( -- )             redraw-field redraw-stats ;
 
 : paced ( -- )              pace 1+  dup to pace  think-ticks < if exit then
-                            0 to pace  ai-step  true to dirty ;
+                            0 to pace  ai-step  touch ;
 : due? ( -- flag )          fall 1+  dup to fall  level gravity + c@ < 0= ;
 : enough? ( -- flag )       test-pieces if  pieces test-pieces < 0=  else  false  then ;
 : land ( -- over )          lock  enough? if true exit then  spawn 0= if true exit then  ai-plan false ;
-: descend ( -- over )       0 to fall  true to dirty  0 1 piece-fits if  1 +to py  false exit  then  land ;
+: descend ( -- over )       0 to fall  touch  0 1 piece-fits if  1 +to py  false exit  then  land ;
 : step ( -- over )          redraw  tick paced  due? if  descend  else  false  then ;
 
-: reset ( -- )              board field-cells walk  vacant swap c!  next
-                            0 to score-low  0 to score-high  0 to lines  0 to level  0 to pieces
-                            0 to bag-left  0 to fall  0 to pace ;
+: clear-board ( -- )        board field-cells walk  vacant swap c!  next ;
+: clear-score ( -- )        0 to score-low  0 to score-high  0 to lines  0 to level  0 to pieces ;
+: clear-timers ( -- )       0 to bag-left  0 to fall  0 to pace ;
+: reset ( -- )              clear-board clear-score clear-timers ;
 : play ( -- )               reset frame  take to next-piece  spawn drop  ai-plan  begin  step  until ;
-: game-over ( -- )          false to piece-visible  render  show-stats
-                            red to paint  z" GAME OVER" field-x over-row text
-                            over-ticks times  pause  next ;
+: announce ( -- )           red to paint  z" GAME OVER" field-x over-row text ;
+: linger ( -- )             over-ticks times  pause  next ;
+: game-over ( -- )          hide-piece  render  show-stats  announce  linger ;
 
 : main ( -- )               first-seed to seed  make-blocks
                             begin  play  game-over  test-pieces  until ;

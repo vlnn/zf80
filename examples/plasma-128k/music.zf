@@ -110,15 +110,17 @@ cells: song
   336 1008 377 1008 377 1510 377 1510
   377 1510 377 1510 377 1510 377 1510 ;
 
+8 constant frames-a-step
+
 0 value song-step
 0 value music-frame
 
-: step-addr ( step -- addr )        2* 2* song + ;
+: step-addr ( step -- addr )        2* cells song + ;
 : step-period-a ( step -- p )       step-addr @ ;
-: step-period-b ( step -- p )       step-addr 2 + @ ;
+: step-period-b ( step -- p )       step-addr cell+ @ ;
 
 : at-step-boundary? ( -- f )        music-frame 0= ;
-: bump-frame ( -- )                 music-frame 1+ 7 and to music-frame ;
+: bump-frame ( -- )                 music-frame 1+  frames-a-step 1- and  to music-frame ;
 
 : wrap-step ( s -- s' )             dup song-length = if drop 0 then ;
 : bump-step ( -- )                  song-step 1+ wrap-step to song-step ;

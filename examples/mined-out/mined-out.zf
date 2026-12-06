@@ -47,51 +47,97 @@ include screen.zf
 include io.zf
 include sound.zf
 
+\ The Spectrum's colours, and INK 9: black or white, whichever shows on the paper.
+0 constant black            1 constant blue             2 constant red
+3 constant magenta          4 constant green            5 constant cyan
+6 constant yellow           7 constant white
+9 constant contrasting
+#40 constant bright-bit     #80 constant flash-bit
+
+32 constant columns
+0 constant top-row          \ the count of mines, the level and the score
+21 constant bottom-row      \ messages, and where a level starts
+22 constant edge-row        \ the two rows below, in the border's colour
+6144 constant pixel-bytes
+704 constant field-cells    \ the 22 rows above the edge
+64 constant edge-cells
+8 constant glyph-rows
+256 constant row-below      \ from a row of a cell's pixels to the next
+32 constant space
+
+bottom-row constant start-row
+15 constant start-col
+
+1 constant first-level      8 constant gap-level        9 constant last-level
+3 constant spreader-level   4 constant bug-level        5 constant wind-level
+7 constant sparse-level
+3 constant choice-level          \ a game lost from here on may start again further in
+
+\ The rules in numbers.
+250 constant first-high-score
+10 constant more-mines          \ on each level after the first
+50 constant mines-at-first      20 constant mines-when-sparse
+3 constant mines-to-open        \ the gap of the level before the last
+5 constant damsel-step          \ a rescue pays this 24 times: 120
+2000 constant rescue-points     \ for the worm
+50 constant spreader-time       \ steps before the spreader may come
+2000 constant wind-time         \ steps before the bug brings the wind
+35 constant rescue-time         \ steps a rescue costs
+
 0 value attr           0 value at-row         0 value at-col
 0 value key-got        0 value chosen         0 value reach
 
 : at ( row col -- )              to at-col  to at-row ; noinline
-: advance ( -- )                at-col 1+  dup 32 = if  drop 0  1 +to at-row  then  to at-col ;
+: advance ( -- )                at-col 1+  dup columns = if  drop 0  1 +to at-row  then  to at-col ;
 
-: put ( shape -- )
-    attr  at-row at-col screen.colour  c!
-    at-row at-col screen.draw
-    advance ; noinline
+: here ( -- row col )           at-row at-col ;
+: colour-here ( -- )            attr  here screen.colour  c! ;
+
+: put ( shape -- )               colour-here  here screen.draw  advance ; noinline
 : xor-put ( shape -- )
-    attr  at-row at-col screen.colour  c!
-    at-row at-col screen.pixels  swap 8 walk  c@ over c@ xor over c!  256 +  next  drop
+    colour-here
+    here screen.pixels  swap glyph-rows walk  c@ over c@ xor over c!  row-below +  next  drop
     advance ; noinline
 
 : emit-char ( char -- )          screen.letter put ; noinline
 : type ( addr -- )              begin  dup c@  while  dup c@ emit-char  1+  repeat  drop ; noinline
 : type-n ( addr n -- )           walk  c@ emit-char  next ; noinline
-: spaces ( n -- )                times  32 emit-char  next ; noinline
+: blank ( -- )                  space emit-char ;
+: spaces ( n -- )                times  blank  next ; noinline
 
-create digits 6 allot
+5 constant most-digits
+10 constant ten
+create digits  most-digits allot  0 c,
 : number ( n -- )
-    digits 5 + swap
-    begin  10 u/mod  swap '0' +  rot 1-  tuck c!  swap  dup 0=  until
+    digits most-digits + swap
+    begin  ten u/mod  swap '0' +  rot 1-  tuck c!  swap  dup 0=  until
     drop type ; noinline
 
 \ INK 9 is the ink that shows on the paper: white on the dark four, black
 \ on the light four.
 
-: contrast ( p -- ink )         4 < if  7  else  0  then ;
-: colours ( p ink -- )           dup 9 = if  drop dup contrast  then  swap 8 * +  to attr ; noinline
-: plain ( -- )                   paper 9 colours ; noinline
+: contrast ( p -- ink )         green < if  white  else  black  then ;
+: as-paper ( p -- attr )        8 * ;
+: colours ( p ink -- )           dup contrasting = if  drop dup contrast  then  swap as-paper +  to attr ; noinline
+: plain ( -- )                   paper contrasting colours ; noinline
 : unseen ( -- )                  paper dup colours ; noinline
-: on-trail ( -- )                pa 9 colours ; noinline
-: bright ( -- )                 attr #40 or to attr ;
-: flashing ( -- )               attr #80 or to attr ;
+: on-trail ( -- )                pa contrasting colours ; noinline
+: bright ( -- )                 attr bright-bit or to attr ;
+: flashing ( -- )               attr flash-bit or to attr ;
 : inverse ( -- )                attr  dup #C0 and  over 7 and 8 * or  swap 8 u/ 7 and or  to attr ;
 
 : recolour ( row col n -- )     row col screen.colour  n walk  attr swap c!  next ; noinline
-: cls ( -- )
-    screen.start 6144 walk  0 swap c!  next
-    0 0 704 recolour
-    attr  border-colour 9 colours  22 0 64 recolour  to attr ; noinline
+: wipe ( -- )                    screen.start pixel-bytes walk  0 swap c!  next ;
+: colour-field ( -- )            top-row 0 field-cells recolour ;
+: colour-edge ( -- )             attr  border-colour contrasting colours
+                                 edge-row 0 edge-cells recolour  to attr ;
+: cls ( -- )                     wipe colour-field colour-edge ; noinline
 
-: space? ( row col -- flag )    screen.pixels  0  8 times  over c@ or  swap 256 + swap  next  nip 0= ; noinline
+: message ( -- )                 bottom-row 0 at ;
+: status-line ( -- )             top-row 0 at ;
+: clear-message ( -- )           message  plain  columns spaces ;
+
+: space? ( row col -- flag )    screen.pixels  0  glyph-rows times  over c@ or  swap row-below + swap  next  nip 0= ; noinline
 : mined ( row col -- 0|1 )       space? 1+ ; noinline
 
 \ This program's own pictures, eight rows each, and the Spectrum's block
@@ -126,7 +172,7 @@ bytes: glyphs
   #FF #FF #FF #FF #0F #0F #0F #0F
   #FF #FF #FF #FF #F0 #F0 #F0 #F0 ;
 
-: show ( n -- )                  8 * glyphs + put ; noinline
+: show ( n -- )                  glyph-rows * glyphs + put ; noinline
 : fences ( n -- )                times  g-fence show  next ; noinline
 
 create s-near       z" MINES NEAR "
@@ -143,16 +189,21 @@ create s-new-high   z" A NEW HIGH SCORE !"
 \ which is why the high cell of the product is taken from the low one.
 
 0 value seed
+75 constant rom-multiplier
+#FFB5 constant after-the-last     \ what follows a seed of 65535
+
+\ A chance is a share of 65536.
+64226 constant 98-in-100         52429 constant 80-in-100         45876 constant 70-in-100
 
 : rnd ( -- seed )
-    seed -1 = if  #FFB5 to seed  #FFB5 exit  then
-    seed 1+ 75 um*
+    seed -1 = if  after-the-last to seed  after-the-last exit  then
+    seed 1+ rom-multiplier um*
     2dup u< if  - 1+  else  -  then
     1-  dup to seed ; noinline
 : rnd* ( n -- r )                rnd um* nip ; noinline
-: over-98? ( -- flag )          rnd 64226 u< 0= ;
-: over-80? ( -- flag )          rnd 52429 u< 0= ;
-: over-70? ( -- flag )          rnd 45876 u< 0= ;
+: over-98? ( -- flag )          rnd 98-in-100 u< 0= ;
+: over-80? ( -- flag )          rnd 80-in-100 u< 0= ;
+: over-70? ( -- flag )          rnd 70-in-100 u< 0= ;
 
 : beep ( duration pitch -- )
     unhurried @ if  sound.beep  else  2drop  then ; noinline
@@ -162,8 +213,9 @@ create s-new-high   z" A NEW HIGH SCORE !"
 
 : answer ( prompt -- char )      to stage  begin  sync  io.pressed  dup to key-got  until
                                 0 to stage  1 +to answers  key-got ; noinline
-: s-down? ( -- flag )           io.row-asdfg io.keys 2 and ;
-: e-down? ( -- flag )           io.row-qwert io.keys 4 and ;
+2 constant s-key                4 constant e-key
+: s-down? ( -- flag )           io.row-asdfg io.keys s-key and ;
+: e-down? ( -- flag )           io.row-qwert io.keys e-key and ;
 
 \ ---------------------------------------------------------------------------
 \ The player's steps, kept for the bug and the replay                14, 537
@@ -173,30 +225,34 @@ create s-new-high   z" A NEW HIGH SCORE !"
 create trail 4000 allot
 0 value trail-length
 
+: trail-at ( n -- addr )        2* trail + ;
 : record ( -- )                  trail-length trail-room < if
-                                  trail-length 2* trail +  x over c!  y swap 1+ c!
+                                  trail-length trail-at  x over c!  y swap 1+ c!
                                   1 +to trail-length
                                 then ; noinline
-: trail-row ( n -- row )        2* trail + c@ ;
-: trail-col ( n -- col )        2* trail + 1+ c@ ;
+: trail-row ( n -- row )        trail-at c@ ;
+: trail-col ( n -- col )        trail-at 1+ c@ ;
 
 \ ---------------------------------------------------------------------------
 \ A new field                                                          10-495
 \ ---------------------------------------------------------------------------
 
 : status ( -- )                                                      \ 302
-    0 0 at  0 7 colours  s-near type  '0' emit-char
-    0 17 at  z" NO." type  level number  s-score type  score number ; noinline
+    status-line  black white colours  s-near type  '0' emit-char
+    top-row 17 at  z" NO." type  level number  s-score type  score number ; noinline
+
+: player-to-start ( -- )         start-row to x  start-col to y  0 to trail-length  record
+                                start-row to oldx  start-col to oldy  g-man to man ;
+: replay-to-start ( -- )         start-row to xx  start-col to yy ;
+: bug-to-start ( -- )            1 to rr  start-row to oo  start-col to pp ;
+: forget-level ( -- )            0 to ti  0 to cc  0 to dd  0 to ee  white to pa  0 to ss  0 to outcome ;
 
 : fresh-level ( -- )                                                 \ 10-36
     border-colour io.border  plain cls  9 wait
-    21 to x  15 to y  0 to trail-length  record
-    21 to xx  15 to yy  0 to ti  21 to oldx  15 to oldy
-    g-man to man
-    0 to cc  0 to dd  0 to ee  1 to rr  21 to oo  15 to pp  7 to pa  0 to ss  0 to outcome ; noinline
+    player-to-start replay-to-start bug-to-start forget-level ; noinline
 
 : draw-field ( -- )                                                  \ 300-349
-    0 28 at  0 7 colours  4 spaces
+    top-row 28 at  black white colours  4 spaces
     status
     plain
     1 0 at  15 fences  2 spaces  15 fences
@@ -212,23 +268,31 @@ create trail 4000 allot
 
 \ A mine is drawn in the paper's own colour. Two can fall on one cell.
 
-: hide-mines ( -- )                                                  \ 400-442
-    21 19 at  2 7 colours flashing  z" HIDING MINES" type
-    level 9 = if  42 score 1000 u/ -  +to mines  then
-    21 3 at  2 7 colours flashing inverse  z" LEVEL " type  level number
-    mines times
-      16 rnd* 3 +  30 rnd* 1+  at  unseen  g-mine show
-      15 35 beep
-      level 1 = if  mines i - safe-scroll  6 wait  i 1 and wait  else  4 wait  then
-    next
+: announce-hiding ( -- )
+    bottom-row 19 at  red white colours flashing  z" HIDING MINES" type ;
+: announce-level ( -- )
+    bottom-row 3 at  red white colours flashing inverse  z" LEVEL " type  level number ;
+: hide-a-mine ( -- )             16 rnd* 3 +  30 rnd* 1+  at  unseen  g-mine show ;
+: fixed-mines ( -- )
     unseen
     10 1 at  g-mine show
     11 15 at  g-mine show  g-mine show
-    10 30 at  g-mine show
-    21 0 at  plain  31 spaces ; noinline
+    10 30 at  g-mine show ;
+
+: hide-mines ( -- )                                                  \ 400-442
+    announce-hiding
+    level last-level = if  42 score 1000 u/ -  +to mines  then
+    announce-level
+    mines times
+      hide-a-mine
+      15 35 beep
+      level first-level = if  mines i - safe-scroll  6 wait  i 1 and wait  else  4 wait  then
+    next
+    fixed-mines
+    message  plain  31 spaces ; noinline
 
 : damsels ( -- )                                                     \ 448-475
-    21 0 at  plain bright inverse  z"  A DAMSEL SAVED IS WORTH 120 !  " type
+    message  plain bright inverse  z"  A DAMSEL SAVED IS WORTH 120 !  " type
     12 rnd* 4 + to cc  6 rnd* 6 + to dd  6 rnd* 19 + to ee
     plain
     7 times
@@ -239,11 +303,11 @@ create trail 4000 allot
     next ; noinline
 
 : close-gap ( -- )                                                   \ 482-488
-    21 0 at  0 7 colours bright flashing  z"  STAND AMONG 3 MINES TO OPEN IT " type
+    message  black white colours bright flashing  z"  STAND AMONG 3 MINES TO OPEN IT " type
     1 15 at  plain  2 fences
-    8 11 at  7 1 colours bright  z" GAP CLOSED" type
+    8 11 at  white blue colours bright  z" GAP CLOSED" type
     21 times  1250  i 5 * 2 u/ 10 +  beep  6 wait  next
-    21 0 at  plain  32 spaces
+    clear-message
     8 11 at  10 spaces ; noinline
 
 \ The worm's cross of walls on the last level: a way in along its row and
@@ -261,32 +325,32 @@ create trail 4000 allot
 : last-field ( -- )                                                  \ 9900-9490
     11 rnd* 6 + to ss
     3000 -12 beep
-    0 15 at  plain  g-bug show  g-bug show
+    top-row 15 at  plain  g-bug show  g-bug show
     1 15 at  2 fences
     3000 -12 beep
     14 times  i 2 u/ io.border  30 i beep  20 30 i + beep  2 wait  next
-    2 io.border
+    red io.border
     3 10 for row  row ss 1+ at  unseen flashing  9 spaces  next
-    paper 2 colours  walls  30 wait
-    paper 1 colours  walls  30 wait
-    paper 0 colours  walls  30 wait
-    paper 0 colours flashing  walls  30 wait
+    paper red colours  walls  30 wait
+    paper blue colours  walls  30 wait
+    paper black colours  walls  30 wait
+    paper black colours flashing  walls  30 wait
     11 ss 5 + at  unseen flashing  g-mine show
-    8 ss 5 + at  paper 0 colours  g-worm show ; noinline
+    8 ss 5 + at  paper black colours  g-worm show ; noinline
 
 : extras ( -- )                                                      \ 445-480
-    level 1 = if  exit  then
-    level 9 = if  last-field exit  then
+    level first-level = if  exit  then
+    level last-level = if  last-field exit  then
     damsels
-    level 8 = if  close-gap  then ;
+    level gap-level = if  close-gap  then ;
 
 : set-off ( -- )                                                     \ 490-493
     875 10 beep
-    21 0 at  plain  15 spaces  g-man show  16 spaces
-    21 31 at  unseen  g-bug show
-    21 10 at  plain inverse  z" GO!" type
+    message  plain  15 spaces  g-man show  16 spaces
+    bottom-row 31 at  unseen  g-bug show
+    bottom-row 10 at  plain inverse  z" GO!" type
     21 20 for pitch  20 pitch beep  2 wait  next
-    21 10 at  plain  3 spaces
+    bottom-row 10 at  plain  3 spaces
     500 37 beep ; noinline
 
 \ ---------------------------------------------------------------------------
@@ -302,14 +366,14 @@ create trail 4000 allot
 
 : readout ( -- )                                                     \ 580-599
     o if  400  o 10 *  beep  then
-    0 0 at  4 o - 9 colours  s-near type  o number ; noinline
+    status-line  4 o - contrasting colours  s-near type  o number ; noinline
 
 : open-gap ( -- )                                                    \ 604
     8 12 at  plain flashing  z" GAP OPEN" type
-    1 40 for n  10  n 4 u/ 30 +  beep  0 io.border  7 io.border  2 wait  n 1 and wait  next
+    1 40 for n  10  n 4 u/ 30 +  beep  black io.border  white io.border  2 wait  n 1 and wait  next
     1 15 at  plain  2 spaces
     8 12 at  8 spaces
-    2 io.border ; noinline
+    red io.border ; noinline
 
 \ The spreader crosses one row. It clears the cell it is on, hidden mine
 \ or not, and lays a mine that shows behind it, a row up or down or on its
@@ -318,36 +382,39 @@ create trail 4000 allot
 56 constant trail-attr
 
 : spread-column ( a -- )                                             \ 105-140
-    21 19 at  plain  z" MORE MINES" type
+    bottom-row 19 at  plain  z" MORE MINES" type
     rn a screen.colour c@ trail-attr = 0= if  rn a at  g-spreader show  then
     rn 1-  3 rnd* +
     dup a 1- screen.colour c@ trail-attr = 0= if  dup a 1- at  g-mine show  then  drop
     20 55 beep
-    21 19 at  10 spaces
-    rn a screen.colour c@ trail-attr = 0= if  rn a at  32 emit-char  then
+    bottom-row 19 at  10 spaces
+    rn a screen.colour c@ trail-attr = 0= if  rn a at  blank  then
     8 wait  a 1 and wait ; noinline
 
 : spread ( -- )                                                      \ 100-200
     13 rnd* 4 + to rn
     3 28 for col  col 10 =  col 20 =  or 0= if  col spread-column  then  next ; noinline
 
-: spread-due? ( -- flag )                                            \ 800
-    level 2 >  level 9 <  and  ti 50 >  and if  over-98?  else  0  then ;
+: spreader-about? ( -- flag )    level spreader-level 1- >  level last-level <  and ;
+: bug-about? ( -- flag )         level bug-level 1- > ;
 
-: step-pause ( -- )             13 wait  level 2 >  level 9 <  and if  1 wait  then
+: spread-due? ( -- flag )                                            \ 800
+    spreader-about?  ti spreader-time >  and if  over-98?  else  0  then ;
+
+: step-pause ( -- )             13 wait  spreader-about? if  1 wait  then
                                 o if  2 wait  then ;
 
 : settle ( -- )
-    oldx oldy at  on-trail  32 emit-char                         \ 535
+    oldx oldy at  on-trail  blank                         \ 535
     record                                                           \ 537
     x y space? 0= if  hit  then                                  \ 540
     outcome if  exit  then
-    level 9 =  pa paper = 0=  and  x 17 <  and if  blow-map  then
+    level last-level =  pa paper = 0=  and  x 17 <  and if  blow-map  then
     x y at  on-trail  man show                                 \ 550
     begin
       count-mines  readout
       x 0= if  leave-level exit  then                              \ 600
-      o 3 =  level 8 =  and if  open-gap  then
+      o mines-to-open =  level gap-level =  and if  open-gap  then
       spread-due?
     while
       spread
@@ -359,24 +426,28 @@ create trail 4000 allot
 \ ---------------------------------------------------------------------------
 
 \ 6 is left, 7 right, 8 up and 9 down, and only one of them at a time.
+\ These are their bits in their half row.
+
+2 constant down-key         4 constant up-key
+8 constant right-key        16 constant left-key
 
 : steer ( -- )                                                        \ 520-522
     io.row-09876 io.keys
-    dup 2 = if  1 +to x  then
-    dup 4 = if  -1 +to x  then
-    x 22 = if  21 to x  then
-    dup 8 = if  1 +to y  then
-    16 = if  y if  -1 +to y  then  then ; noinline
+    dup down-key = if  1 +to x  then
+    dup up-key = if  -1 +to x  then
+    x bottom-row 1+ = if  bottom-row to x  then
+    dup right-key = if  1 +to y  then
+    left-key = if  y if  -1 +to y  then  then ; noinline
 
-: bug-armed? ( -- flag )        level 3 > if  ti  paper 260 * 70 +  >  else  0  then ;
+: bug-armed? ( -- flag )        bug-about? if  ti  paper 260 * 70 +  >  else  0  then ;
 : bug-due? ( -- flag )          bug-armed? if  ti  paper 3 * 1+  umod 0=  else  0  then ;
 
 \ The bug takes the player's own steps one by one. Whatever it finds on
 \ its next cell that is not clear is the player's undoing.
 
 : bug-move ( -- )                                                    \ 543-549
-    oo pp at  on-trail  32 emit-char
-    level 4 >  paper pa = 0=  and  ti 2000 >  and if  blow-map  then
+    oo pp at  on-trail  blank
+    level wind-level 1- >  paper pa = 0=  and  ti wind-time >  and if  blow-map  then
     2 +to rr  18 60 beep
     rr 1- 2 u/  trail-length umod
     dup trail-row to oo  trail-col to pp
@@ -386,7 +457,7 @@ create trail 4000 allot
     6 wait ; noinline
 
 : tick-pause ( -- )             sync  2 wait
-                                level 3 > if  ti 3 umod 0= if  1 wait  then  then
+                                bug-about? if  ti 3 umod 0= if  1 wait  then  then
                                 bug-armed? if  ti 1 and 1+ wait  then ;
 : moved? ( -- flag )            x oldx =  y oldy =  and 0= ;
 
@@ -410,41 +481,41 @@ create trail 4000 allot
 
 : hit ( -- )                                                         \ 1000-1001
     x cc =  y dd =  y ee =  or  and if  rescue exit  then
-    level 9 = if  x 8 =  y ss 5 + =  and if  win exit  then  then
+    level last-level = if  x 8 =  y ss 5 + =  and if  win exit  then  then
     die ; noinline
 
-: rescue-score ( -- )           0 21 at  0 7 colours  s-score type  score number ;
+: rescue-score ( -- )           top-row 21 at  black white colours  s-score type  score number ;
 
 : rescue ( -- )                                                      \ 6000-6200
     x y at  plain  g-saved show
     g-saved to man
     6 times
       50 i 5 * -
-      x y at  7 9 colours  g-carry show
-      1 4 for rise by 2  20  over rise +  beep  5 +to score  rescue-score  3 wait  next
-      x y at  7 9 colours  g-damsel-a show
+      x y at  white contrasting colours  g-carry show
+      1 4 for rise by 2  20  over rise +  beep  damsel-step +to score  rescue-score  3 wait  next
+      x y at  white contrasting colours  g-damsel-a show
       1 4 for rise by 2  20  over rise +  beep  3 wait  next
       drop  4 wait
     next
-    35 +to ti ; noinline
+    rescue-time +to ti ; noinline
 
 \ From here on the trail is the colour of the field, and what could be
 \ seen on the field is not seen any more.
 
 : blow-map ( -- )                                                    \ 8000-8020
     paper to pa
-    21 0 at  1 7 colours bright flashing  z" THE WIND HAS TAKEN YOUR MAP !   " type
+    message  blue white colours bright flashing  z" THE WIND HAS TAKEN YOUR MAP !   " type
     20 14 at  plain  3 spaces
     35 times
       34 i -
       500  over 2 u/ 9 swap -  beep
-      level 9 <  over 10 <  or if  unseen  19 over 2 u/ -  1 30 recolour  2 wait  then
+      level last-level <  over 10 <  or if  unseen  19 over 2 u/ -  1 30 recolour  2 wait  then
       drop
       x y at  on-trail  man show
       4 wait
     next
     20 14 at  on-trail  3 spaces
-    21 0 at  plain  32 spaces ; noinline
+    clear-message ; noinline
 
 \ ---------------------------------------------------------------------------
 \ The walk shown again                                               2000-2080
@@ -452,10 +523,10 @@ create trail 4000 allot
 
 : replay-step ( n -- )
     5 times  s-down? 0= if  1 wait  then  next
-    xx yy at  7 9 colours  32 emit-char
-    level 1 >  n 10 =  and if  21 0 at  0 7 colours  z" HOLD S FOR SPEED OR E TO END    " type  then
+    xx yy at  white contrasting colours  blank
+    level first-level >  n 10 =  and if  message  black white colours  z" HOLD S FOR SPEED OR E TO END    " type  then
     n trail-row to xx  n trail-col to yy
-    xx yy at  7 9 colours  man show
+    xx yy at  white contrasting colours  man show
     50  n 40 * trail-length u/ 5 +  beep
     8 wait ;
 
@@ -468,16 +539,16 @@ create trail 4000 allot
 : replay ( -- )
     4 wait
     plain  21 times  i 1+ 0 32 recolour  4 wait  next
-    21 1 at  7 0 colours flashing  z" ACTION REPLAY" type
+    bottom-row 1 at  white black colours flashing  z" ACTION REPLAY" type
     21 wait
     walk-again
-    21 0 at  plain  32 spaces ; noinline
+    clear-message ; noinline
 
 \ ---------------------------------------------------------------------------
 \ Out at the top                                                     3000-3080
 \ ---------------------------------------------------------------------------
 
-bytes: out-papers  1 1 2 3 3 4 5 5 ;
+bytes: out-papers  blue blue red magenta magenta green cyan cyan ;
 
 : speed-score ( -- n )
     ti 2000 < if  2000 ti - 50 u/ 5 *  else  0  then
@@ -485,39 +556,42 @@ bytes: out-papers  1 1 2 3 3 4 5 5 ;
     level * ;
 
 : stripes ( -- )                unhurried @ if
-                                  80 times  1 stripe 2 stripe 3 stripe 4 stripe 5 stripe 6 stripe  next
-                                else  6 io.border  then ;
+                                  80 times  blue stripe red stripe magenta stripe green stripe cyan stripe yellow stripe  next
+                                else  yellow io.border  then ;
 
 : pay-bonus ( -- )                                                   \ 3015
     bonus +to score
-    21 0 at  7 9 colours bright  z" INITIAL BONUS = " type  bonus number
+    message  white contrasting colours bright  z" INITIAL BONUS = " type  bonus number
     0 to bonus
     0 32 for n  250  n 3 * 5 u/ 6 +  beep  1 wait  next
-    21 0 at  plain  32 spaces ;
+    clear-message ;
+
+: speed-line ( -- )
+    status-line  level 1- out-papers + c@  contrasting colours
+    z"   LEVEL " type  level number  z"    SPEED SCORE = " type  ss number  3 spaces
+    level first-level =  ss 100 <  and if  top-row 31 at  blue contrasting colours  blank  then ;
 
 : leave-level ( -- )
     speed-score to ss
-    0 0 at  level 1- out-papers + c@  9 colours
-    z"   LEVEL " type  level number  z"    SPEED SCORE = " type  ss number  3 spaces
-    level 1 =  ss 100 <  and if  0 31 at  1 9 colours  32 emit-char  then
+    speed-line
     1 0 at  plain  g-fence show
-    15 36 for n  110  n 5 * 14 u/ 50 +  beep  2 io.border  7 io.border  0 io.border  3 wait  next
+    15 36 for n  110  n 5 * 14 u/ 50 +  beep  red io.border  white io.border  black io.border  3 wait  next
     border-colour io.border
     bonus if  pay-bonus  then
     replay
     28 4 for pitch by 6  50 pitch beep  next
     stripes
     ss +to score
-    0 30 at  0 7 colours  2 spaces
+    top-row 30 at  black white colours  2 spaces
     status
     43 wait
     cleared to outcome ; noinline
 
 : next-level ( -- )                                                  \ 3060-3078
-    10 +to mines  -1 +to paper  1 +to level
-    paper 0 < if  2 +to border-colour  6 to paper  then
-    paper 6 = if  50 to mines  then
-    level 7 = if  20 to mines  then ;
+    more-mines +to mines  -1 +to paper  1 +to level
+    paper black < if  red +to border-colour  yellow to paper  then
+    paper yellow = if  mines-at-first to mines  then
+    level sparse-level = if  mines-when-sparse to mines  then ;
 
 \ ---------------------------------------------------------------------------
 \ The end of a game                                       1002-1650, 4500-5200
@@ -532,12 +606,12 @@ bytes: out-papers  1 1 2 3 3 4 5 5 ;
                                 next ;
 
 : hi-line ( -- )                                                     \ 1200
-    21 29 at  border-colour 9 colours  3 spaces
-    21 0 at  z"   HIGHEST SCORE IS " type  hi-score number  z"  BY " type  hi-name 3 type-n ;
+    bottom-row 29 at  border-colour contrasting colours  3 spaces
+    message  z"   HIGHEST SCORE IS " type  hi-score number  z"  BY " type  hi-name 3 type-n ;
 
 : dancers ( left right -- )     score hi-score = if
-                                  border-colour 9 colours
-                                  21 0 at  left show  21 31 at  right show
+                                  border-colour contrasting colours
+                                  message  left show  bottom-row 31 at  right show
                                 then ;
 
 : await-key ( -- )                                                   \ 1300-1650
@@ -556,48 +630,61 @@ bytes: out-papers  1 1 2 3 3 4 5 5 ;
                                 1500 12 beep  1500 16 beep  1500 19 beep  1500 24 beep
                                 1500 19 beep  1500 24 beep  1500 28 beep  3000 31 beep ;
 
-: new-high ( -- )
+: flash-border ( -- )
     unhurried @ if
-      50 times  1 stripe  2 stripe  3 stripe  4 stripe  next
-      50 times  6 io.border  2 io.border  20  45 i 10 u/ -  beep  6 io.border  4 wait  next
-    then
+      50 times  blue stripe  red stripe  magenta stripe  green stripe  next
+      50 times  yellow io.border  red io.border  20  45 i 10 u/ -  beep  yellow io.border  4 wait  next
+    then ;
+: flash-the-news ( -- )
     4 times  8 times  10 7 at  paper i colours  s-new-high type  40  50 i -  beep  3 wait  next  next
-    10 7 at  plain  s-new-high type
+    10 7 at  plain  s-new-high type ;
+: damsels-dance ( -- )
     6 times
-      0 15 at  plain  g-damsel-a show  g-damsel-b show  5 wait  60 13 beep
-      0 15 at  g-damsel-b show  g-damsel-a show  5 wait  60 16 beep
-    next
-    21 0 at  1 7 colours flashing  z"  ENTER YOUR INITIALS NOW " type  1 7 colours  7 spaces
+      top-row 15 at  plain  g-damsel-a show  g-damsel-b show  5 wait  60 13 beep
+      top-row 15 at  g-damsel-b show  g-damsel-a show  5 wait  60 16 beep
+    next ;
+: take-initials ( -- )
+    message  blue white colours flashing  z"  ENTER YOUR INITIALS NOW " type  blue white colours  7 spaces
     3 times
       at-initials answer  2 i - hi-name +  c!
-      21  30 i 2* -  at  1 7 colours  key-got emit-char
+      21  30 i 2* -  at  blue white colours  key-got emit-char
       1200  35 i 5 * -  beep
       1 wait
-    next
+    next ;
+
+: new-high ( -- )
+    flash-border  flash-the-news  damsels-dance  take-initials
     score to hi-score
-    21 0 at  7 0 colours  z"          WELL DONE " type  hi-name 3 type-n  10 spaces
+    message  white black colours  z"          WELL DONE " type  hi-name 3 type-n  10 spaces
     fanfare
     border-colour io.border
     10 7 at  plain  18 spaces  40 wait ; noinline
 
-: die ( -- )
+: explode ( -- )
     plain
     20 times
       30  i 1+  beep  x y at  g-bang show
       20 10 beep      x y at  g-mine show
       4 wait
-    next
-    0 0 at  0 7 colours  epitaph type
+    next ;
+: mark-the-spot ( -- )
+    x y at  white black colours  60 rnd* 65 + screen.letter xor-put ;
+: ask-again ( -- )
+    top-row 28 at  black white colours  2 spaces
+    status-line  z"  TRY AGAIN ?  LEVEL " type  level number  blank
+    top-row 22 at  black white colours flashing  z" SCORE " type  score number
+    2 1 at  black white colours  z"  PRESS ANY KEY - I FOR INFO   " type
+    10 9 at  red white colours bright  z"   GAME  OVER  " type ;
+
+: die ( -- )
+    explode
+    status-line  black white colours  epitaph type
     16000 -35 beep
     replay
-    x y at  7 0 colours  60 rnd* 65 + screen.letter xor-put
+    mark-the-spot
     10000 -35 beep
     hi-score score u< if  new-high  then
-    0 28 at  0 7 colours  2 spaces
-    0 0 at  z"  TRY AGAIN ?  LEVEL " type  level number  32 emit-char
-    0 22 at  0 7 colours flashing  z" SCORE " type  score number
-    2 1 at  0 7 colours  z"  PRESS ANY KEY - I FOR INFO   " type
-    10 9 at  2 7 colours bright  z"   GAME  OVER  " type
+    ask-again
     box  90 wait
     hi-line
     await-key
@@ -607,7 +694,7 @@ bytes: out-papers  1 1 2 3 3 4 5 5 ;
 \ Where to start                                                  6-9, 5700-5900
 \ ---------------------------------------------------------------------------
 
-bytes: start-papers   6 5 4 3 2 1 0 6 ;
+bytes: start-papers   yellow cyan green magenta red blue black yellow ;
 bytes: start-mines    50 60 70 80 90 100 20 50 ;
 cells: start-bonuses  0 250 750 1500 2200 2700 3500 4200 ;
 
@@ -616,7 +703,7 @@ cells: start-bonuses  0 250 750 1500 2200 2700 3500 4200 ;
     dup start-papers + c@ to paper
     dup start-mines + c@ to mines
     dup 2* start-bonuses + @ to bonus
-    7 = if  2  else  0  then  to border-colour ;
+    gap-level 1- = if  red  else  black  then  to border-colour ;
 
 : hide-column ( col -- )        22 times  attr  i col screen.colour  c!  next ;
 
@@ -626,7 +713,7 @@ cells: start-bonuses  0 250 750 1500 2200 2700 3500 4200 ;
     32 times
       unseen  31 i - hide-column
       15 64 beep  15 59 beep
-      10 31 i - at  6 rnd* 9 colours  31 i - z"     WHICH LEVEL TO START AT ?   " + c@ emit-char
+      10 31 i - at  6 rnd* contrasting colours  31 i - z"     WHICH LEVEL TO START AT ?   " + c@ emit-char
       11 wait
     next
     13 13 at  plain flashing  '1' emit-char
@@ -645,7 +732,7 @@ cells: start-bonuses  0 250 750 1500 2200 2700 3500 4200 ;
     30 5 for pitch  60 pitch beep  next
     1 to limit ; noinline
 
-: begin-game ( -- )             level 2 > if  select  else  1 start-at  0 to score  then ;
+: begin-game ( -- )             level choice-level 1- > if  select  else  first-level start-at  0 to score  then ;
 
 \ ---------------------------------------------------------------------------
 \ The rescue                                                         8444-8980
@@ -662,10 +749,9 @@ cells: start-bonuses  0 250 750 1500 2200 2700 3500 4200 ;
       '#' reach 0 mark                   '#' reach negate 0 mark
     next ; noinline
 
-: worm-at ( col -- )            0 swap at  7 0 colours  g-worm show  32 emit-char ;
+: worm-at ( col -- )            top-row swap at  white black colours  g-worm show  blank ;
 
-: win ( -- )
-    paper 0 colours  walls  30 wait
+: worm-crawls-out ( -- )
     30  15 times
       dup worm-at  1-
       i 100 * 150 +  dup 8 beep  dup 12 beep  16 beep
@@ -674,52 +760,62 @@ cells: start-bonuses  0 250 750 1500 2200 2700 3500 4200 ;
     16 times
       dup worm-at  dup if  1-  then
       100 8 beep  7 rnd* io.border  100 12 beep  50 16 beep  12 wait
-    next  drop
-    0 0 at  7 9 colours  32 emit-char
-    3 times  paper 0 colours  burst  45 wait  paper 7 colours  burst  45 wait  next
-    paper 0 colours  walls  30 wait
-    0 0 at  0 7 colours  z"   2000 POINTS FOR THE RESCUE !  " type
-    2000 +to score
+    next  drop ;
+: celebrate ( -- )
+    status-line  white contrasting colours  blank
+    3 times  paper black colours  burst  45 wait  paper white colours  burst  45 wait  next ;
+: pay-the-rescue ( -- )
+    status-line  black white colours  z"   2000 POINTS FOR THE RESCUE !  " type
+    rescue-points +to score
     8 times
-      x y at  7 i - 9 colours  man show
+      x y at  7 i - contrasting colours  man show
       14 times  20  57 i - beep  i 7 and io.border  4 wait  next
-    next
-    0 io.border
-    0 7 colours  cls
+    next ;
+: well-done-page ( -- )
+    black io.border
+    black white colours  cls
     1 60 for n  80  n 2 u/ beep  next
-    3 11 at  6 2 colours bright flashing  z" WELL DONE !" type
-    6 4 at   0 7 colours  z" THE WORM IS FREE AT LAST" type
-    12 4 at  z" YOUR SCORE = " type  score number
+    3 11 at  yellow red colours bright flashing  z" WELL DONE !" type
+    6 4 at   black white colours  z" THE WORM IS FREE AT LAST" type
+    12 4 at  z" YOUR SCORE = " type  score number ;
+
+: win ( -- )
+    paper black colours  walls  30 wait
+    worm-crawls-out
+    celebrate
+    paper black colours  walls  30 wait
+    pay-the-rescue
+    well-done-page
     190 wait
     hi-score score u< if  new-high  then
     hi-line
     await-key
-    1 to level
+    first-level to level
     won to outcome ; noinline
 
 \ ---------------------------------------------------------------------------
 \ The title and the instructions, which are this program's own words
 \ ---------------------------------------------------------------------------
 
-: page ( p -- )                 dup io.border  7 colours  cls ;
+: page ( p -- )                 dup io.border  white colours  cls ;
 
 : instructions ( -- )
-    1 page
+    blue page
     2 1 at  z" CROSS THE FIELD TO THE GAP AT" type   3 1 at  z" THE TOP WITHOUT TOUCHING A MINE" type
     6 1 at  z" 6 LEFT  7 RIGHT  8 UP  9 DOWN" type
     9 1 at  z" THE COUNT AT THE TOP LEFT IS OF" type   10 1 at  z" MINES ABOVE, BELOW AND BESIDE" type
     11 1 at  z" YOU. THE FENCE COUNTS AS A MINE" type  12 1 at  z" AND SO DOES A DAMSEL" type
     15 1 at  z" YOU HAVE ONE LIFE" type
-    21 21 at  inverse  z" PRESS A KEY" type
+    bottom-row 21 at  inverse  z" PRESS A KEY" type
     10 wait
     begin  sync  io.pressed 0=  until
     begin  sync  io.pressed  until ; noinline
 
 : title ( -- )
     begin
-      3 page
-      6 11 at  7 0 colours flashing  z" MINED OUT" type
-      10 4 at  0 7 colours  z" PRESS I FOR INSTRUCTIONS" type
+      magenta page
+      6 11 at  white black colours flashing  z" MINED OUT" type
+      10 4 at  black white colours  z" PRESS I FOR INSTRUCTIONS" type
       11 5 at  z" ANY OTHER KEY TO BEGIN" type
       at-title answer  'I' =
     while
@@ -736,7 +832,7 @@ cells: start-bonuses  0 250 750 1500 2200 2700 3500 4200 ;
     begin  outcome 0=  while  wander  outcome 0= if  settle  then  repeat ; noinline
 
 : main ( -- )
-    250 to hi-score  1 to level
+    first-high-score to hi-score  first-level to level
     title
     begin
       begin-game

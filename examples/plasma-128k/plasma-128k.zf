@@ -10,6 +10,8 @@
 \ The two screens
 \ ---------------------------------------------------------------------------
 
+-1 constant true        0 constant false
+
 #7FFD constant paging-port
 
 \ Bit 4 is set as in every write of zf80's own paging; zt writes #07 and #0F.
@@ -30,39 +32,36 @@
 
 : raw-bank! ( value -- )            paging-port p! ;
 
-: flip ( -- )
-    shadow-visible? if
-        page-normal-visible raw-bank!
-        0 to shadow-visible?
-    else
-        page-shadow-visible raw-bank!
-        1 to shadow-visible?
-    then ;
+: show-normal ( -- )                page-normal-visible raw-bank!  false to shadow-visible? ;
+: show-shadow ( -- )                page-shadow-visible raw-bank!  true to shadow-visible? ;
+
+: flip ( -- )                       shadow-visible? if show-normal else show-shadow then ;
 
 \ ---------------------------------------------------------------------------
 \ The plasma
 \ ---------------------------------------------------------------------------
 
+32 constant wave-length
 bytes: wave
   0 1 2 3 4 5 6 7
   7 6 5 4 3 2 1 0
   0 1 2 3 4 5 6 7
   7 6 5 4 3 2 1 0 ;
 
+#40 constant bright
+
 0 value phase-x
 0 value phase-y
 
-: mod32 ( n -- n%32 )               31 and ;
-: 3lshift ( n -- n*8 )              2* 2* 2* ;
+: wrapped ( n -- index )            wave-length 1- and ;
+: wave@ ( n -- height )             wrapped wave + c@ ;
 
-: wave@ ( index -- n )              mod32 wave + c@ ;
+: col-wave ( col -- height )        phase-x + wave@ ;
+: row-wave ( row -- height )        phase-y + wave@ ;
+: colour ( col row -- colour )      row-wave  swap col-wave  xor ;
 
-: plasma-attr ( col row -- attr )
-    phase-y + wave@
-    swap phase-x + wave@
-    xor
-    3lshift
-    #40 or ;
+: as-paper ( colour -- attr )       2* 2* 2* ;
+: plasma-attr ( col row -- attr )   colour as-paper bright or ;
 
 : attr-offset ( col row -- offset ) scr-cols * + ;
 
@@ -78,6 +77,9 @@ bytes: wave
 
 \ A growing phase moves the picture toward column 0 or row 0, so left and
 \ up are +1.
+
+1 constant left
+1 constant up
 
 include io.zf
 
@@ -124,7 +126,7 @@ include music.zf
 
 : main ( -- )
     music.start
-    1 1 head
+    left up head
     begin
         draw-plasma
         flip
