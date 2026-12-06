@@ -1,0 +1,151 @@
+\ The music of the plasma: Bach's Invention No. 4, BWV 775, on two voices
+\ of the AY, with the score and the player of zt's examples/im2-bach.
+\
+\ Everything here is in the module MUSIC. The program starts it with
+\ music.start and plays what is due with music.play-due-frames.
+
+include ay.zf
+
+module music
+
+: start ( -- )
+    ay.tones-only ay.mixer!
+    ay.silent ay.voice-c ay.volume! ;
+
+: play-or-mute ( period voice -- )
+    period if
+        period voice ay.tone!
+        ay.loudest voice ay.volume!
+    else
+        ay.silent voice ay.volume!
+    then ;
+
+\ ---------------------------------------------------------------------------
+\ The song
+\ ---------------------------------------------------------------------------
+
+\ One step is a sixteenth: the period of voice A, then that of voice B,
+\ 0 for a rest. Transcribed for zt from the Mutopia LilyPond source
+\ (typeset by Allen Garvin, public domain).
+
+312 constant song-length
+
+cells: song
+  377 0 336 0 317 0 283 0
+  252 0 238 0 400 0 238 0
+  252 0 283 0 317 0 336 0
+  317 755 317 673 252 635 252 566
+  189 504 189 476 283 800 283 476
+  200 504 200 566 168 635 168 673
+  189 635 168 635 159 504 141 504
+  126 377 119 377 200 673 119 673
+  126 566 141 566 159 400 168 400
+  159 755 189 755 168 377 159 377
+  141 635 126 635 238 566 126 566
+  141 504 159 504 168 476 189 476
+  168 847 212 847 189 424 168 424
+  159 673 141 673 252 635 141 635
+  159 566 168 566 189 504 212 504
+  189 476 168 566 159 504 189 476
+  168 424 159 377 283 673 283 377
+  0 424 0 476 0 504 0 566
+  212 504 189 635 168 566 212 504
+  189 476 168 424 317 755 317 424
+  0 476 0 504 238 566 238 635
+  238 673 238 847 252 755 252 673
+  283 635 283 566 212 1008 238 566
+  252 635 283 673 317 755 336 847
+  317 755 283 951 283 847 283 847
+  283 1695 317 1695 317 1270 317 1131
+  212 1008 212 951 212 847 212 755
+  212 1345 212 755 212 847 212 951
+  212 1008 212 1131 212 1008 212 951
+  212 847 212 755 212 673 212 635
+  212 1131 212 635 212 673 212 755
+  212 847 212 951 212 1008 238 951
+  252 847 283 1008 317 951 336 847
+  212 1198 377 1198 336 0 300 0
+  283 0 252 0 238 1131 252 1008
+  283 951 317 1131 336 1008 377 951
+  238 1345 424 1345 377 0 336 0
+  317 0 283 0 252 1270 224 1270
+  212 635 189 635 168 755 159 755
+  267 898 159 898 168 1068 189 1068
+  212 1345 224 1345 212 1008 224 1068
+  189 1008 212 898 224 847 252 755
+  267 673 252 673 267 673 300 673
+  336 673 377 673 424 673 377 673
+  336 673 300 673 267 673 252 673
+  377 673 212 673 224 673 252 673
+  267 673 300 673 336 673 300 673
+  267 673 252 673 224 673 212 673
+  300 673 168 673 189 673 212 673
+  224 673 252 673 267 673 252 673
+  224 336 212 336 189 377 168 377
+  252 424 159 424 168 449 189 449
+  212 504 224 504 126 377 133 377
+  150 336 168 336 126 317 126 317
+  126 377 189 377 224 336 224 336
+  224 673 252 673 252 504 252 1008
+  252 951 252 847 238 755 212 712
+  377 1198 377 712 300 755 300 847
+  252 951 252 1008 238 1131 283 1131
+  252 1131 238 1131 212 1008 189 951
+  336 1695 189 1695 212 1131 238 1131
+  252 847 283 847 252 635 252 566
+  159 504 168 449 159 400 159 377
+  283 673 283 377 168 400 168 449
+  0 504 0 566 189 635 168 635
+  159 504 141 504 126 377 119 377
+  200 673 119 673 126 566 141 566
+  159 400 168 400 159 755 159 673
+  189 635 189 566 283 504 283 476
+  283 800 189 476 200 504 168 566
+  252 635 200 673 189 635 224 566
+  200 504 200 504 200 1008 189 1008
+  189 951 212 951 238 951 252 847
+  283 951 317 1008 238 1131 400 476
+  377 504 336 566 317 635 283 673
+  252 635 189 566 317 504 317 504
+  336 1008 377 1008 377 1510 377 1510
+  377 1510 377 1510 377 1510 377 1510 ;
+
+0 value song-step
+0 value music-frame
+
+: step-addr ( step -- addr )        2* 2* song + ;
+: step-period-a ( step -- p )       step-addr @ ;
+: step-period-b ( step -- p )       step-addr 2 + @ ;
+
+: at-step-boundary? ( -- f )        music-frame 0= ;
+: bump-frame ( -- )                 music-frame 1+ 7 and to music-frame ;
+
+: wrap-step ( s -- s' )             dup song-length = if drop 0 then ;
+: bump-step ( -- )                  song-step 1+ wrap-step to song-step ;
+
+: load-current-step ( -- )
+    song-step
+    dup step-period-a ay.voice-a play-or-mute
+        step-period-b ay.voice-b play-or-mute ;
+
+: play-frame ( -- )
+    at-step-boundary? if
+        load-current-step
+        bump-step
+    then
+    bump-frame ;
+
+\ zf80's interrupt handler counts frames and cannot run a word, so the
+\ frames it has counted are played from the drawing loop, once a row.
+
+0 value frames-played
+
+: frames-due ( -- n )               frames frames-played - ;
+
+: play-due-frames ( -- )
+    begin frames-due while
+        play-frame
+        1 +to frames-played
+    repeat ;
+
+end

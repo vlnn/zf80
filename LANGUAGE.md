@@ -44,7 +44,8 @@ check both.
 
 ## Program structure
 
-A program is a list of definitions, data and constants, in any order.
+A program is a list of definitions, data and constants, in any order. It
+can be spread over files with `INCLUDE` and grouped into modules.
 
 ```forth
 10 constant size
@@ -370,6 +371,10 @@ create scores  30 ,  10 ,  20 ,
 | `BANK` n | after `CREATE`'s contents, `VARIABLE` name, `VALUE` name or the `;` of a data block: the data lives in RAM page n |
 | `;` `RESIDENT` | after a definition: the word lives in memory that is always there |
 | `;` `WINDOW` n | after a definition: the word is resident and runs with RAM page n in the window |
+| `MODULE` name … `END` | what is defined between them is named module.name outside, and by its plain name inside |
+| `PUBLIC:` name … `;` | in a module: these names stay plain everywhere |
+| `END` attribute | `NOINLINE`, `INLINE`, `BANK` n, `RESIDENT` or `WINDOW` n for every word of the module that does not say otherwise |
+| `INCLUDE` file | reads the file here, once; it is looked for beside this file, then in the library |
 
 After `CREATE`, a number can also be a constant defined earlier in the
 file.
@@ -578,6 +583,109 @@ do `main`, words with `BANK` or `WINDOW`, small words, or words that pass
 more than three values. Data never moves. If the program still does not
 fit, that is an error.
 
+### Modules
+
+A module is a group of definitions with a name. What it defines is known
+outside as `module.name`. Inside it the plain name is enough, and means
+the module's own word before one of the same name outside. So two
+modules can each have a `step` or a `count`, and a library does not take
+names from the program that uses it.
+
+`PUBLIC:` lists the names that are to go by their plain name everywhere.
+The rest stay reachable as `module.name`.
+
+```forth
+module score
+  public: hit total ;
+
+  0 value points
+  10 constant each
+
+  : scaled ( n -- m )   each * ;
+  : hit ( n -- )        scaled +to points ;
+  : total ( -- n )      points ;
+end
+
+: main ( -- a b c )   3 hit  4 hit  total  score.points  score.each ;
+\ main leaves 70 70 10
+```
+
+Words, data, values, constants and vectors are all named this way. A
+module can be opened again further on, and sees what it defined before.
+There are no modules inside modules.
+
+An attribute after `END` applies to every word of the module that says
+nothing on the matter itself: `end noinline`, `end bank 1`, `end
+resident`. Constants and data are not touched by it.
+
+```forth
+module slow
+  : twice ( n -- m )    2* ;
+  : thrice ( n -- m )   dup twice + ; inline
+end noinline
+
+: main ( -- a b )   5 slow.twice  5 slow.thrice ;
+\ main leaves 10 15
+```
+
+### Files
+
+`INCLUDE` and a file name read that file as part of the program, where
+the `INCLUDE` stands and outside any definition or module.
+
+```
+include sprites.zf
+include levels/first.zf
+
+: main ( -- )   …
+```
+
+The file is looked for beside the file that says `INCLUDE`, then in the
+library that comes with the compiler. A file is read once, however many
+times it is named, so a file can include what it needs without asking
+who else has. Definitions can still come in any order, across files too.
+An error in an included file is reported with that file's name.
+
+### The library
+
+The library is zf80 source that comes with the compiler. Each file holds
+one module of the file's name, so including it takes no plain name from
+the program, and a word that is not used takes no room.
+
+`screen.zf` knows the Spectrum's screen in character cells, 24 rows of 32:
+
+| Word | Stack effect | Meaning |
+|---|---|---|
+| `screen.start` | `( -- addr )` | #4000, where the pixels begin |
+| `screen.colours` | `( -- addr )` | #5800, where the colours begin |
+| `screen.font` | `( -- addr )` | #3C00; character c of the ROM is eight bytes at `c 8 * screen.font +` |
+| `screen.pixels` | `( row col -- addr )` | the top byte of a cell's pixels; the next seven are 256 apart |
+| `screen.colour` | `( row col -- addr )` | the byte of a cell's colour |
+| `screen.letter` | `( char -- shape )` | the eight bytes of a character in the ROM |
+| `screen.draw` | `( shape row col -- )` | copies the eight bytes of a shape into a cell |
+
+```forth
+include screen.zf
+
+bytes: box   $FF $81 $81 $81 $81 $81 $81 $FF ;
+
+: main ( -- a b c )   box 3 4 screen.draw  $47 3 4 screen.colour c!
+                      3 4 screen.pixels c@   3 4 screen.pixels 256 + c@   3 4 screen.colour c@ ;
+\ main leaves 255 129 71
+```
+
+`ay.zf` drives the sound chip of the 128:
+
+| Word | Stack effect | Meaning |
+|---|---|---|
+| `ay.set` | `( value register -- )` | writes one register of the chip |
+| `ay.tone!` | `( period voice -- )` | sets the tone period of a voice, twelve bits |
+| `ay.volume!` | `( level voice -- )` | sets the volume of a voice, 0 to 15 |
+| `ay.mixer!` | `( bits -- )` | sets register 7, which voices sound and how |
+| `ay.voice-a` `ay.voice-b` `ay.voice-c` | `( -- n )` | 0, 1 and 2 |
+| `ay.tones-only` | `( -- bits )` | for the mixer: three tones, no noise |
+| `ay.loudest` `ay.silent` | `( -- level )` | 15 and 0 |
+
 ## What `main` returns
 
 `main` may leave values. The compiled program stores them in memory and
@@ -612,6 +720,17 @@ as the machine is on ends its `main` in a loop with no way out, such as
 | `: main 3 times 1 next ;` | TIMES body changes the stack depth by 1 |
 | `: main 3 times + next ;` | stack underflow at '+' inside a loop or IF |
 | `: main i ;` | 'I' outside a TIMES loop |
+| `module m : a ; end : main a ;` | unknown word 'a'; module 'm' has one, reached as m.a |
+| `module m : a ;` | 'MODULE' is not closed with 'END' |
+| `module a module b end end` | a module cannot be inside another |
+| `: main ; end` | END without a MODULE |
+| `module m : a end` | 'END' inside a definition; is a ';' missing? |
+| `module m public: a ; end` | 'a' is made public, but module 'm' does not define it |
+| `public: main ; : main ;` | PUBLIC: belongs inside a module |
+| `module m : a ; : a ; end : main ;` | 'm.a' is already defined |
+| `include nope.zf` | cannot find 'nope.zf' to include |
+| `module m include nope.zf end` | INCLUDE belongs outside a module |
+| `: main include nope.zf ;` | 'INCLUDE' inside a definition; is a ';' missing? |
 | `bytes: t 1 2` | 'BYTES:' is not closed with ';' |
 | `bytes: t 1 c, ;` | expected a number or ';' in BYTES:, found 'c,' |
 | `bytes: t 256 ;` | 256 does not fit in a byte |
@@ -679,7 +798,6 @@ These are in the design and are not accepted today:
 - Naming values inside a body with `{ a b }` and rebinding with `TO`.
 - Byte tags in signatures, such as `( len:b -- )`.
 - `CODE` words and dispatch tables.
-- `MODULE` and `INCLUDE`.
 - A page chosen while the program runs, and moving data from one page
   to another (DESIGN.md, section 14.2).
 - Text output.

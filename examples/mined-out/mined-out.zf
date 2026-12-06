@@ -43,30 +43,25 @@ bytes: hi-name  'I' 'A' 'N' ;
 \ The screen is the board, as in the BASIC: a cell with no pixel set is
 \ clear to walk on, and anything else is a mine to the player.
 
-$4000 constant screen
-$5800 constant attributes
-$3C00 constant font
+include screen.zf
 
 0 value attr           0 value at-row         0 value at-col
 0 value speaker        0 value border-now     variable scratch
 0 value key-got        0 value chosen         0 value reach
 
 : at ( row col -- )              to at-col  to at-row ; noinline
-: pixels ( row col -- addr )    row 24 and 256 *  row 7 and 32 * +  col +  screen + ;
-: colour-of ( row col -- addr ) row 32 * col + attributes + ;
 : advance ( -- )                at-col 1+  dup 32 = if  drop 0  1 +to at-row  then  to at-col ;
 
 : put ( shape -- )
-    attr  at-row at-col colour-of  c!
-    at-row at-col pixels  swap 8 walk  c@ over c!  256 +  next  drop
+    attr  at-row at-col screen.colour  c!
+    at-row at-col screen.draw
     advance ; noinline
 : xor-put ( shape -- )
-    attr  at-row at-col colour-of  c!
-    at-row at-col pixels  swap 8 walk  c@ over c@ xor over c!  256 +  next  drop
+    attr  at-row at-col screen.colour  c!
+    at-row at-col screen.pixels  swap 8 walk  c@ over c@ xor over c!  256 +  next  drop
     advance ; noinline
 
-: letter ( char -- shape )      8 * font + ;
-: emit-char ( char -- )          letter put ; noinline
+: emit-char ( char -- )          screen.letter put ; noinline
 : type ( addr -- )              begin  dup c@  while  dup c@ emit-char  1+  repeat  drop ; noinline
 : type-n ( addr n -- )           walk  c@ emit-char  next ; noinline
 : spaces ( n -- )                times  32 emit-char  next ; noinline
@@ -90,13 +85,13 @@ create digits 6 allot
 : inverse ( -- )                attr  dup $C0 and  over 7 and 8 * or  swap 8 u/ 7 and or  to attr ;
 
 : border ( colour -- )           dup to border-now  speaker or  $FE p! ; noinline
-: recolour ( row col n -- )     row col colour-of  n walk  attr swap c!  next ; noinline
+: recolour ( row col n -- )     row col screen.colour  n walk  attr swap c!  next ; noinline
 : cls ( -- )
-    screen 6144 walk  0 swap c!  next
+    screen.start 6144 walk  0 swap c!  next
     0 0 704 recolour
     attr  border-colour 9 colours  22 0 64 recolour  to attr ; noinline
 
-: space? ( row col -- flag )    pixels  0  8 times  over c@ or  swap 256 + swap  next  nip 0= ; noinline
+: space? ( row col -- flag )    screen.pixels  0  8 times  over c@ or  swap 256 + swap  next  nip 0= ; noinline
 : mined ( row col -- 0|1 )       space? 1+ ; noinline
 
 \ This program's own pictures, eight rows each, and the Spectrum's block
@@ -370,12 +365,12 @@ create trail 4000 allot
 
 : spread-column ( a -- )                                             \ 105-140
     21 19 at  plain  z" MORE MINES" type
-    rn a colour-of c@ trail-attr = 0= if  rn a at  g-spreader show  then
+    rn a screen.colour c@ trail-attr = 0= if  rn a at  g-spreader show  then
     rn 1-  3 rnd* +
-    dup a 1- colour-of c@ trail-attr = 0= if  dup a 1- at  g-mine show  then  drop
+    dup a 1- screen.colour c@ trail-attr = 0= if  dup a 1- at  g-mine show  then  drop
     20 55 beep
     21 19 at  10 spaces
-    rn a colour-of c@ trail-attr = 0= if  rn a at  32 emit-char  then
+    rn a screen.colour c@ trail-attr = 0= if  rn a at  32 emit-char  then
     8 wait  a 1 and wait ; noinline
 
 : spread ( -- )                                                      \ 100-200
@@ -578,8 +573,8 @@ bytes: out-papers  1 1 2 3 3 4 5 5 ;
                                 else  z"  THAT WAS A MINE "  then ;
 
 : box ( -- )                    14 times
-                                  $FF  9 i 9 + pixels 1792 +  c!
-                                  $FF  11 i 9 + pixels  c!
+                                  $FF  9 i 9 + screen.pixels 1792 +  c!
+                                  $FF  11 i 9 + screen.pixels  c!
                                 next ;
 
 : hi-line ( -- )                                                     \ 1200
@@ -641,7 +636,7 @@ bytes: out-papers  1 1 2 3 3 4 5 5 ;
     0 0 at  0 7 colours  epitaph type
     16000 -35 beep
     replay
-    x y at  7 0 colours  60 rnd* 65 + letter xor-put
+    x y at  7 0 colours  60 rnd* 65 + screen.letter xor-put
     10000 -35 beep
     hi-score score u< if  new-high  then
     0 28 at  0 7 colours  2 spaces
@@ -669,7 +664,7 @@ cells: start-bonuses  0 250 750 1500 2200 2700 3500 4200 ;
     dup 2* start-bonuses + @ to bonus
     7 = if  2  else  0  then  to border-colour ;
 
-: hide-column ( col -- )        22 times  attr  i col colour-of  c!  next ;
+: hide-column ( col -- )        22 times  attr  i col screen.colour  c!  next ;
 
 : ask-level ( -- )                                                   \ 5703-5751
     plain  0 22 for row  20  row 5 + beep  row 0 32 recolour  1 wait  next

@@ -26,7 +26,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         costs = word_costs(assembly, _executed(assembly, arguments)) if arguments.profile else None
     except CompileError as error:
         separator = ":" if error.line else ": "
-        return _fail(f"{arguments.source}{separator}{error}")
+        return _fail(f"{error.file or arguments.source}{separator}{error}")
     except OSError as error:
         return _fail(f"{arguments.source}: {error.strerror}")
     except ValueError as error:
@@ -49,7 +49,12 @@ def _compiled(arguments: argparse.Namespace) -> Assembly:
     machine = MACHINES[arguments.machine]
     measured = _counts(arguments, source) if arguments.tune else None
     assembly = compile_source(
-        source, org=arguments.org, level=level, measured=measured, machine=machine
+        source,
+        org=arguments.org,
+        level=level,
+        measured=measured,
+        machine=machine,
+        path=arguments.source,
     )
     _snapshot(assembly, arguments)
     return assembly
@@ -66,7 +71,11 @@ def _counts(arguments: argparse.Namespace, source: str) -> dict[str, int]:
     file = arguments.tune
     if not file.exists():
         counts = measured_block_counts(
-            source, LEVELS[arguments.level], MACHINES[arguments.machine], arguments.org
+            source,
+            LEVELS[arguments.level],
+            MACHINES[arguments.machine],
+            arguments.org,
+            arguments.source,
         )
         file.write_text(json.dumps(counts, indent=2))
     return json.loads(file.read_text())

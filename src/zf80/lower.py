@@ -430,6 +430,10 @@ class _Lowering:
     ) -> None:
         self._values = values
         self._texts: dict[bytes, str] = {}
+        self._qualified: dict[str, list[str]] = {}
+        for qualified in (*definitions, *data, *vectors):
+            if "." in qualified.strip("."):
+                self._qualified.setdefault(qualified.rpartition(".")[2], []).append(qualified)
         self._definitions = definitions
         self._data = data
         self._vectors = vectors
@@ -446,6 +450,23 @@ class _Lowering:
 
     def is_value(self, name: str) -> bool:
         return name in self._values
+
+    def name_in(self, module: str | None, name: str) -> str:
+        """`module.name` where the module has something of that name, else the name."""
+        qualified = f"{module}.{name}"
+        return qualified if module and self._names_something(qualified) else name
+
+    def unknown(self, name: str) -> str:
+        """What to say of a name that means nothing where it is used."""
+        problem = f"unknown word '{name}'"
+        inside = sorted(filter(self._names_something, self._qualified.get(name, ())))
+        if not inside:
+            return problem
+        module = inside[0].removesuffix(f".{name}")
+        return f"{problem}; module '{module}' has one, reached as {inside[0]}"
+
+    def _names_something(self, name: str) -> bool:
+        return name in self._definitions or name in self._data or name in self._vectors
 
     def text(self, content: bytes) -> str:
         """The name of the data that holds a string written in a word. One
@@ -601,7 +622,8 @@ class _WordLowering:
                     self._word(node)
 
     def _word(self, node: WordRef) -> None:
-        name, token = node.name, node.token
+        name, token = self._resolved(node.name), node.token
+        node = replace(node, name=name)
         if name in self._indices:
             self._push(self._indices[name]())
         elif name in self._names:
@@ -648,7 +670,14 @@ class _WordLowering:
             self._emit(Call(routine, results, tuple(self._pop(taken, token))))
             self._push(*results)
         else:
-            raise CompileError(f"unknown word '{name}'", token)
+            raise CompileError(self._lowering.unknown(name), token)
+
+    def _resolved(self, name: str) -> str:
+        """The full name of what a name means here: an index or an input
+        first, then a name of this word's module, then one from outside."""
+        if name in self._indices or name in self._names:
+            return name
+        return self._lowering.name_in(self._definition.module, name)
 
     def _check_data_is_in_reach(self, name: str, token: Token) -> None:
         """Data in a RAM page is only there while a word that runs with
@@ -668,7 +697,7 @@ class _WordLowering:
         return held
 
     def _store_in_value(self, node: To) -> None:
-        name, token = node.value, node.token
+        name, token = self._resolved(node.value), node.token
         if name in self._indices:
             reason = "is the index of a loop"
         elif name in self._names:
@@ -687,6 +716,7 @@ class _WordLowering:
     def _retarget(self, node: Is) -> None:
         """Stores the word's address where the vector keeps its jump target."""
         lowering, token = self._lowering, node.token
+        node = replace(node, target=self._resolved(node.target), vector=self._resolved(node.vector))
         if not lowering.is_vector(node.vector):
             raise CompileError(f"'{node.vector}' is not a vector", token)
         if lowering.has_data(node.target) or lowering.is_vector(node.target):
@@ -888,7 +918,8 @@ class _WordLowering:
                 return 1
             case Number(value):
                 moves, token = value, step.token
-            case WordRef(name):
+            case WordRef(written):
+                name = self._resolved(written)
                 moves, token = self._lowering.constant(name), step.token
                 if moves is None:
                     raise CompileError(f"'{name}' is not a constant, so BY cannot step by it", token)

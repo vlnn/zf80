@@ -11,7 +11,7 @@ from zf80.machines import SPECTRUM_48K, SPECTRUM_128K, Machine
 from zf80.parser import parse
 
 EXAMPLES = Path(__file__).parent.parent / "examples"
-SOURCES = sorted(EXAMPLES.rglob("*.zf"))
+SOURCES = sorted(path for path in EXAMPLES.glob("*/*.zf") if path.stem == path.parent.name)
 TETRIS = EXAMPLES / "tetris" / "tetris.zf"
 WRITTEN_FOR = {"plasma-128k": SPECTRUM_128K}
 
@@ -83,7 +83,7 @@ def machine_of(path: Path) -> Machine:
 
 @pytest.mark.parametrize("path", SOURCES, ids=lambda path: path.stem)
 def test_examples_are_in_the_language_the_compiler_accepts(path):
-    module = lower(parse(path.read_text()), machine_of(path))
+    module = lower(parse(path.read_text(), path), machine_of(path))
 
     assert "main" in module.functions, (
         f"{path.name} should parse and resolve every word it uses, down to its "

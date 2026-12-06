@@ -44,13 +44,15 @@ What is different here:
   rows have a phase each, and a step adds the heading to them. With no key
   touched the pictures are zt's.
 - The music is not played in the interrupt handler. The handler counts
-  the frame and cannot run a word, so `play-due-frames` plays the frames
+  the frame and cannot run a word, so `music.play-due-frames` plays the frames
   it has counted, and the drawing loop calls it once a row.
 - The border does not change colour. im2-bach changes it on every
   interrupt.
 - One `play-or-mute` takes the voice. zt has a word for each voice.
-- The song is in the same file as the program, because there is no way
-  to include a file.
+- The song and the player are a module, `music`, in a file of their own,
+  `music.zf`, which the program includes. The program uses two of its
+  words, `music.start` and `music.play-due-frames`. The words that write
+  to the AY are the library's `ay.zf`, which `music.zf` includes.
 
 ## How it is checked
 

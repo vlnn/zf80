@@ -1,6 +1,8 @@
 import re
-from collections.abc import Collection, Iterator
-from dataclasses import replace
+from collections import ChainMap
+from collections.abc import Collection, Iterator, MutableMapping
+from dataclasses import dataclass, field, replace
+from pathlib import Path
 
 from zf80.errors import CompileError
 from zf80.lexer import Token, tokenize
@@ -30,12 +32,17 @@ RESERVED = frozenset(
         "begin", "until", "again", "while", "repeat", "c,", ",",
         "constant", "variable", "vector", "is", "bank", "resident", "window",
         "inline", "noinline", "value", "to", "+to", "for", "by", "bytes:", "cells:",
+        "module", "end", "include", "public:",
     }
 )
 CELL_SIZE = 2
 CONSTANT_EXPECTED = "expected CONSTANT or VALUE after a number outside a definition"
 STORES_IN_A_VALUE = ("to", "+to")
 NAMES_A_NUMBER = ("constant", "value")
+LIBRARY = Path(__file__).parent / "lib"
+PUBLIC_OUTSIDE = "PUBLIC: belongs inside a module"
+ENDS_A_DEFINITION_EARLY = ("module", "end", "include")
+_Attributes = tuple[int | None, bool, int | None, str | None]
 BLOCK_ITEM_SIZES = {"bytes:": 1, "cells:": CELL_SIZE}
 LEAST_NEGATIVE_BYTE = 0xFF80
 LOOPS = {"times": Times, "walk": Walk}
@@ -98,27 +105,158 @@ def _unfused(tokens: list[Token]) -> Iterator[Token]:
             yield token
 
 
-def parse(source: str) -> Program:
-    tokens = _Tokens(list(_unfused(tokenize(source))))
-    definitions = []
-    data = []
-    vectors = []
-    constants: dict[str, int] = {}
+@dataclass
+class _Read:
+    """What has been read so far: of a program, or of one module of it."""
+
+    definitions: list[Definition] = field(default_factory=list)
+    data: list[Data] = field(default_factory=list)
+    vectors: list[Vector] = field(default_factory=list)
+    constants: MutableMapping[str, int] = field(default_factory=dict)
+    included: set[Path] = field(default_factory=set)
+
+
+def parse(source: str, path: Path | None = None) -> Program:
+    """`path` is the file the source was read from. INCLUDE looks beside it
+    first, and without it only in the library."""
+    read = _Read()
+    if path is not None:
+        read.included.add(path.resolve())
+    _read_file(source, path, None, read)
+    return Program(tuple(read.definitions), tuple(read.data), tuple(read.vectors))
+
+
+def _read_file(source: str, path: Path | None, shown_as: str | None, read: _Read) -> None:
+    tokens = _Tokens(list(_unfused(tokenize(source, shown_as))))
     while tokens:
-        if tokens.next_is("create"):
-            data.append(_data(tokens, constants))
-        elif tokens.next_is_one_of(BLOCK_ITEM_SIZES):
-            data.append(_data_block(tokens, constants))
-        elif tokens.next_is("variable"):
-            data.append(_variable(tokens))
-        elif tokens.next_is("vector"):
-            vectors.append(_vector(tokens))
-        elif tokens.next_is_number() or tokens.next_is_one_of(constants):
-            named = _constant_or_value(tokens, constants)
-            (data if isinstance(named, Data) else definitions).append(named)
+        if tokens.next_is("include"):
+            _include(tokens, path, read)
+        elif tokens.next_is("module"):
+            _module(tokens, read)
+        elif tokens.next_is("end"):
+            raise CompileError("END without a MODULE", tokens.take())
+        elif tokens.next_is("public:"):
+            raise CompileError(PUBLIC_OUTSIDE, tokens.take())
         else:
-            definitions.append(_definition(tokens))
-    return Program(tuple(definitions), tuple(data), tuple(vectors))
+            _item(tokens, read)
+
+
+def _item(tokens: _Tokens, read: _Read) -> None:
+    """Reads one definition, piece of data, vector, constant or value."""
+    constants = read.constants
+    if tokens.next_is("create"):
+        read.data.append(_data(tokens, constants))
+    elif tokens.next_is_one_of(BLOCK_ITEM_SIZES):
+        read.data.append(_data_block(tokens, constants))
+    elif tokens.next_is("variable"):
+        read.data.append(_variable(tokens))
+    elif tokens.next_is("vector"):
+        read.vectors.append(_vector(tokens))
+    elif tokens.next_is_number() or tokens.next_is_one_of(constants):
+        named = _constant_or_value(tokens, constants)
+        (read.data if isinstance(named, Data) else read.definitions).append(named)
+    else:
+        read.definitions.append(_definition(tokens))
+
+
+def _include(tokens: _Tokens, includer: Path | None, read: _Read) -> None:
+    """Reads the file named after INCLUDE where the INCLUDE stands, unless
+    it has been read already."""
+    keyword = tokens.take()
+    name = tokens.take_or_raise(CompileError("INCLUDE needs a file name", keyword))
+    file = _file_named(name, includer)
+    if file.resolve() not in read.included:
+        read.included.add(file.resolve())
+        _read_file(file.read_text(), file, str(file), read)
+
+
+def _file_named(name: Token, includer: Path | None) -> Path:
+    """The file an INCLUDE means: beside the file that says it, or else in the library."""
+    places = ([includer.parent] if includer else []) + [LIBRARY]
+    for place in places:
+        if (place / name.text).is_file():
+            return place / name.text
+    raise CompileError(f"cannot find '{name.text}' to include", name)
+
+
+def _module(tokens: _Tokens, read: _Read) -> None:
+    """Reads MODULE name … END and what follows END. Outside the module its
+    names are module.name, but for the ones a PUBLIC: list makes plain."""
+    keyword = tokens.take()
+    module = _name_after(tokens, keyword).word
+    inside = _Read(constants=ChainMap(_constants_of(module, read), read.constants))
+    public: list[Token] = []
+    while not tokens.next_is("end"):
+        if not tokens:
+            raise CompileError("'MODULE' is not closed with 'END'", keyword)
+        if tokens.next_is("module"):
+            raise CompileError("a module cannot be inside another", tokens.take())
+        if tokens.next_is("include"):
+            raise CompileError("INCLUDE belongs outside a module", tokens.take())
+        if tokens.next_is("public:"):
+            public += _public_names(tokens)
+        else:
+            _item(tokens, inside)
+    tokens.take()
+    _add_module(module, inside, public, _attributes(tokens), read)
+
+
+def _constants_of(module: str, read: _Read) -> dict[str, int]:
+    """The constants an earlier block of this module defined, by their names inside it."""
+    prefix = f"{module}."
+    return {
+        name.removeprefix(prefix): number
+        for name, number in read.constants.items()
+        if name.startswith(prefix)
+    }
+
+
+def _public_names(tokens: _Tokens) -> list[Token]:
+    unclosed = CompileError("'PUBLIC:' is not closed with ';'", tokens.take())
+    names = []
+    while (name := tokens.take_or_raise(unclosed)).word != ";":
+        if name.word == "end":
+            raise unclosed
+        _check_name(name)
+        names.append(name)
+    return names
+
+
+def _add_module(
+    module: str, inside: _Read, public: list[Token], attributes: _Attributes, read: _Read
+) -> None:
+    defined = {named.name for named in (*inside.definitions, *inside.data, *inside.vectors)}
+    for name in public:
+        if name.word not in defined:
+            raise CompileError(
+                f"'{name.text}' is made public, but module '{module}' does not define it", name
+            )
+    plain = {name.word for name in public}
+    constants = inside.constants.maps[0]
+
+    def known_as(name: str) -> str:
+        return name if name in plain else f"{module}.{name}"
+
+    for definition in inside.definitions:
+        word = definition if definition.name in constants else _in_module(definition, attributes)
+        read.definitions.append(replace(word, name=known_as(word.name), module=module))
+    read.data += [replace(data, name=known_as(data.name)) for data in inside.data]
+    read.vectors += [replace(vector, name=known_as(vector.name)) for vector in inside.vectors]
+    read.constants.update({known_as(name): number for name, number in constants.items()})
+
+
+def _in_module(word: Definition, attributes: _Attributes) -> Definition:
+    """The word with what its module says about placement and inlining,
+    wherever the word does not say otherwise itself."""
+    page, resident, window, inlining = attributes
+    paged = page is not None or window is not None
+    placed = word.bank is not None or word.resident or word.window is not None
+    if not placed and not (paged and word.inlining == "inline"):
+        word = replace(word, bank=page, resident=resident, window=window)
+    stays_a_call = word.bank is not None or word.window is not None
+    if word.inlining is None and not (stays_a_call and inlining == "inline"):
+        word = replace(word, inlining=inlining)
+    return word
 
 
 def _data(tokens: _Tokens, constants: dict[str, int]) -> Data:
@@ -254,7 +392,7 @@ def _definition(tokens: _Tokens) -> Definition:
     return Definition(name.word, signature, body, name, page, resident, window, inlining)
 
 
-def _attributes(tokens: _Tokens) -> tuple[int | None, bool, int | None, str | None]:
+def _attributes(tokens: _Tokens) -> _Attributes:
     """Reads the attributes after a definition, in any order: BANK n,
     RESIDENT and WINDOW n say where the word is placed, whether it is to
     stay resident and the page it wants in the window; INLINE and NOINLINE
@@ -369,8 +507,10 @@ def _skip_comment(tokens: _Tokens, opening: Token) -> None:
 
 
 def _node(token: Token, tokens: _Tokens) -> Node:
-    if token.word == ":":
-        raise CompileError("':' inside a definition; is a ';' missing?", token)
+    if token.word == ":" or token.word in ENDS_A_DEFINITION_EARLY:
+        raise CompileError(f"'{token.word.upper()}' inside a definition; is a ';' missing?", token)
+    if token.word == "public:":
+        raise CompileError(PUBLIC_OUTSIDE, token)
     if token.word in LOOPS:
         unclosed = CompileError(
             f"'{token.word.upper()}' is not closed with 'NEXT'", token

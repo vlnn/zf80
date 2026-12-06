@@ -1,0 +1,26 @@
+\ The AY-3-8912 of the Spectrum 128: three voices, each with a tone period
+\ of twelve bits and a volume from 0 to 15.
+\
+\   include ay.zf
+\   ay.tones-only ay.mixer!   period ay.voice-a ay.tone!   ay.loudest ay.voice-a ay.volume!
+
+module ay
+
+$FFFD constant register-port
+$BFFD constant data-port
+
+0 constant voice-a
+1 constant voice-b
+2 constant voice-c
+
+$38 constant tones-only         \ for the mixer: three tones, no noise
+$0F constant loudest
+0   constant silent
+
+: set ( value register -- )     register-port p!  data-port p! ;
+: mixer! ( bits -- )            7 set ;
+: volume! ( level voice -- )    8 + set ;
+: tone! ( period voice -- )     period 255 and    voice 2*     set
+                                period 256 u/     voice 2* 1+  set ;
+
+end
