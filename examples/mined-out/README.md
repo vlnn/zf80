@@ -9,8 +9,9 @@ many are above, below and beside him. There are nine levels and one life.
 uv run zf80 examples/mined-out/mined-out.zf -o mined-out.z80
 ```
 
-The build takes about nine seconds and gives 20 039 bytes of code and data,
-4 000 of them the record of the player's steps. All figures on this page
+The build takes about nine seconds and gives 16 521 bytes of code and data,
+4 000 of them the record of the player's steps. The size and the beeper's
+half wave are of the program as it is now; the other figures on this page
 were measured at commit 8d235bb.
 
 ## Keys
@@ -104,7 +105,7 @@ Checked by hand and not by a test: the snapshot, read back from the
 `.z80` file into the emulator core, was given the keys of both runs and
 agreed after every one. Pictures of its screen were looked at beside the
 original's. The beeper was timed: a beep of pitch 35 has half waves of
-884 T-states where 886 are wanted.
+893 T-states where 886 are wanted.
 
 Not checked: the snapshot has not been loaded in a full Spectrum emulator
 or played by a person, and nobody has heard it. In the emulator core the

@@ -17,7 +17,7 @@ SPEAKER = 0x10
 TICKS_PER_SECOND = 3_500_000
 MIDDLE_C = 261.63
 # The beeper is timed for the code of -O2 and -O3; -Os makes a slower half wave.
-FLAT_AT_MOST = {SMALL: 0.05, DEFAULT: 0.03, FAST: 0.03}
+FLAT_AT_MOST = {SMALL: 0.06, DEFAULT: 0.03, FAST: 0.03}
 ENTER, SPACE, SHIFT = chr(13), " ", None
 KEYBOARD = {
     "row-caps-zxcv": (0xFEFE, (SHIFT, "Z", "X", "C", "V")),

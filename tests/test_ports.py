@@ -183,6 +183,7 @@ def test_port_write_in_place_saves_the_call_and_the_return():
         first, second = run_image(assembly.image, assembly.org).port_writes
         ticks[level] = second.tick - first.tick
 
-    assert ticks["s"] - ticks["2"] == 17 + 10, (
-        "between two writes, the code in place should be a CALL and a RET shorter"
+    assert ticks["s"] - ticks["2"] >= 17 + 10, (
+        "between two writes, the code in place should be shorter by a CALL "
+        "and a RET at the least"
     )

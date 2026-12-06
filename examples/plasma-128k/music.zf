@@ -138,7 +138,8 @@ cells: song
     bump-frame ;
 
 \ zf80's interrupt handler counts frames and cannot run a word, so the
-\ frames it has counted are played from the drawing loop, once a row.
+\ frames it has counted are played by the program, once a picture, right
+\ after the frame it waits for.
 
 0 value frames-played
 

@@ -9,9 +9,9 @@ BWV 775.
 uv run zf80 examples/plasma-128k/plasma-128k.zf --machine 128k -o plasma-128k.z80
 ```
 
-The build takes about a second and gives 2 221 bytes of code and data,
-1 248 of them the song. All figures on this page were measured at commit
-22fe75d.
+The build takes about four seconds and gives 2 175 bytes of code and data,
+1 248 of them the song. The comparisons with zt on this page were made at
+commit 22fe75d; the sizes and times are of the program as it is now.
 
 ## Keys
 
@@ -38,14 +38,21 @@ What is different here:
   `#17` and `#1F` to `#7FFD` where zt's write `#07` and `#0F`: bit 4, the
   48K ROM, stays set as in every write of the compiler's own paging.
 - There is no `DO … LOOP` and no `J`, so a row is a word of its own,
-  `draw-row`, and both loops count down. The hidden screen is filled from
-  its last cell to its first.
+  `draw-row`. The rows count down, and a row is walked from its first
+  cell to its last.
+- A cell is not looked up twice in the wave table. Shifting and
+  brightening go through the XOR, so `note-columns` works out the
+  columns' half of every cell once a picture, 32 bytes of it, and a row
+  is its own half XORed into each. A picture took 321 000 T-states when
+  every cell was worked out whole.
+- The flip waits for the frame with `SYNC`. zt's does not.
 - zt's plasma has one phase and adds 1 to it. Here the columns and the
   rows have a phase each, and a step adds the heading to them. With no key
   touched the pictures are zt's.
 - The music is not played in the interrupt handler. The handler counts
   the frame and cannot run a word, so `music.play-due-frames` plays the frames
-  it has counted, and the drawing loop calls it once a row.
+  it has counted, and the program calls it once a picture, right after
+  the frame it waits for.
 - The border does not change colour. im2-bach changes it on every
   interrupt.
 - One `play-or-mute` takes the voice. zt has a word for each voice.
@@ -70,7 +77,7 @@ two seconds. It checks that:
   for eight frames each, the song starts again after the last, and five
   steps have the periods copied by hand from zt's score;
 - a step sounds less than a quarter of a frame after the interrupt it is
-  due at;
+  due at, which it does by a wide margin;
 - the snapshot names the 128K as its machine.
 
 The periods a step should sound are read from the table in the source, so
@@ -89,11 +96,10 @@ or on a 128, and nobody has heard it.
 
 ## What to expect
 
-- A picture takes about 321 000 T-states, four and a half frames, so the
-  plasma takes eleven steps a second. zt's build takes 5 490 000 T-states
-  a picture.
-- The flip does not wait for the frame, as in zt, so the screens can
-  change part of the way down the picture.
+- A picture takes about 38 000 T-states, a little over half a frame, and
+  then waits for the frame, so the plasma takes fifty steps a second and
+  the screens change between two pictures of the television, never part
+  of the way down one. zt's build takes 5 490 000 T-states a picture.
 - The keys are read once a step.
-- A step of the song sounds from 921 to 14 870 T-states after its
-  interrupt, about a fifth of a frame at most.
+- A step of the song sounds from 421 to 728 T-states after its
+  interrupt, a hundredth of a frame.

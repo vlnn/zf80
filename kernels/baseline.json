@@ -1,7 +1,7 @@
 {
   "k_bits": {
-    "ticks": 93063,
-    "size": 103
+    "ticks": 87723,
+    "size": 98
   },
   "k_bytes": {
     "ticks": 17717,
@@ -12,8 +12,8 @@
     "size": 90
   },
   "k_columns": {
-    "ticks": 144188,
-    "size": 176
+    "ticks": 143417,
+    "size": 174
   },
   "k_crc": {
     "ticks": 32853,
@@ -44,12 +44,12 @@
     "size": 142
   },
   "k_sort": {
-    "ticks": 156560,
-    "size": 250
+    "ticks": 146640,
+    "size": 246
   },
   "k_string": {
-    "ticks": 75081,
-    "size": 137
+    "ticks": 74901,
+    "size": 129
   },
   "k_struct": {
     "ticks": 8393,

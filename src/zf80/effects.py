@@ -12,6 +12,11 @@ IN_PLACE = ("INC", "DEC", "RL", "RR", "SLA", "SRL")
 ROTATE_A = ("RLCA", "RLA")
 LEAVE_A_AS_IT_IS = ("OR A", "AND A")
 TOUCH_NOTHING = ("NOP", "DI", "JP")
+PORT = frozenset("BC")
+PORT_ACCESS = {
+    "IN A,(C)": (PORT, ACCUMULATOR),
+    "OUT (C),A": (PORT | ACCUMULATOR, NONE),
+}
 
 
 class Effect(NamedTuple):
@@ -29,6 +34,8 @@ def effect(mnemonic: str) -> Effect:
         return Effect(ACCUMULATOR, NONE)
     if name in TOUCH_NOTHING:
         return Effect(NONE, NONE)
+    if mnemonic in PORT_ACCESS:
+        return Effect(*PORT_ACCESS[mnemonic])
     if name == "LD":
         return _load(*operands)
     if name in ARITHMETIC:
