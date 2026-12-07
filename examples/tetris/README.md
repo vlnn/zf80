@@ -9,7 +9,7 @@ sound.
 uv run zf80 examples/tetris/tetris.zf -o tetris.z80
 ```
 
-The build takes about two and a half minutes and gives 6.3K of code and
+The build takes about five and a half minutes and gives 6.2K of code and
 data. The figures under "Why the big words say NOINLINE" were measured at
 the commits named there; the others are of the program as it is now.
 

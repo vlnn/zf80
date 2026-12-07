@@ -7,7 +7,7 @@ for the Z80. The design is in [DESIGN.md](DESIGN.md).
 
 The language as the compiler accepts it today is described in
 [LANGUAGE.md](LANGUAGE.md). Section 11 of the design tracks progress: all
-fifteen benchmark kernels are ported, and together they cost 0.892 times
+fifteen benchmark kernels are ported, and together they cost 0.835 times
 what x80cc's builds cost.
 
 ## Usage

@@ -9,7 +9,7 @@ many are above, below and beside him. There are nine levels and one life.
 uv run zf80 examples/mined-out/mined-out.zf -o mined-out.z80
 ```
 
-The build takes about nine seconds and gives 16 466 bytes of code and data,
+The build takes about 22 seconds and gives 16 274 bytes of code and data,
 4 000 of them the record of the player's steps. The size and the beeper's
 half wave are of the program as it is now; the other figures on this page
 were measured at commit 8d235bb.
