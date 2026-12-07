@@ -6,7 +6,7 @@ from pathlib import Path
 
 from zf80.compiler import DEFAULT_ORG, compile_source, measured_block_counts
 from zf80.errors import CompileError
-from zf80.harness import TickBudgetExceeded, executed
+from zf80.harness import Ran, TickBudgetExceeded, executed
 from zf80.instructions import WINDOW, Assembly
 from zf80.labels import word_label
 from zf80.levels import DEFAULT, LEVELS
@@ -60,7 +60,7 @@ def _compiled(arguments: argparse.Namespace) -> Assembly:
     return assembly
 
 
-def _executed(assembly: Assembly, arguments: argparse.Namespace) -> dict[int, int]:
+def _executed(assembly: Assembly, arguments: argparse.Namespace) -> Ran:
     machine = MACHINES[arguments.machine]
     return executed(assembly.image, assembly.org, machine=machine, banks=assembly.banks)
 

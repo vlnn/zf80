@@ -23,7 +23,7 @@ from zf80.ir import (
 from zf80.ranges import CELL_MAX, FULL, value_ranges
 from zf80.errors import CompileError
 from zf80.pauses import delay
-from zf80.runtime import DIVIDERS, MULTIPLIERS, MULTIPLY_TO_DOUBLE, PAUSE, fastest, pause_for
+from zf80.runtime import DIVIDERS, DOUBLE_MULTIPLIERS, MULTIPLIERS, PAUSE, fastest, pause_for
 
 LINES = "lines"
 PRODUCT, HIGH_PRODUCT = "mul", "mulhi"
@@ -170,7 +170,9 @@ class _Expansion:
     def _multiplication(self, item: Binary, together: dict[str, Value]) -> list[Instruction]:
         if self._needs_both_cells(item, together):
             results = self._delivered(item, together, (PRODUCT, HIGH_PRODUCT))
-            return [Call(MULTIPLY_TO_DOUBLE, results, (item.left, item.right))]
+            larger_first = tuple(sorted((item.left, item.right), key=self._largest, reverse=True))
+            routine = fastest(DOUBLE_MULTIPLIERS, tuple(map(self._largest, larger_first)))
+            return [Call(routine, results, larger_first)]
         for value, multiplier in ((item.left, item.right), (item.right, item.left)):
             if isinstance(self._constants.get(multiplier), int):
                 return self._shifts_and_adds(item.result, value, self._constants[multiplier])

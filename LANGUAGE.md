@@ -306,7 +306,8 @@ A double is 32 bits in two cells, the low cell beneath the high one.
 ```
 
 Where the compiler can show that a product fits one cell, `UM*` costs what
-`*` costs and its high cell is the constant 0.
+`*` costs and its high cell is the constant 0. Where it can show that one
+of the two is a byte, the product takes eight steps instead of sixteen.
 
 ### Control flow
 
@@ -325,7 +326,9 @@ Where the compiler can show that a product fits one cell, `UM*` costs what
 | `BEGIN` … `AGAIN` | repeats until an `EXIT` |
 
 A loop body must leave the stack as deep as it found it. Values the body
-changes are carried round the loop.
+changes are carried round the loop. `EXIT` may stand inside a loop, in an
+`IF` as a rule: beneath what it leaves, the word's inputs must lie as the
+loop found them.
 
 ```forth
 : powers ( -- n )   1  begin  2*  dup 1000 >  until ;
@@ -713,12 +716,13 @@ the speaker.
 | Word | Stack effect | Meaning |
 |---|---|---|
 | `sound.beep` | `( duration pitch -- )` | a note: tenths of a millisecond, and semitones from middle C, −35 to 69 |
-| `sound.tone` | `( count delay -- )` | count half waves, each 196 T-states and 41 more for each count of delay |
+| `sound.tone` | `( count delay -- )` | count half waves: 177 T-states each with no delay, 172 and 41 for each count with one |
 | `sound.flip` | `( -- )` | moves the speaker the other way |
 
 The program does nothing else while a beep sounds. The beeper is timed
-for the code of `-O2` and `-O3`; at `-Os` a half wave is 31 T-states
-longer and the highest notes are up to 6% flat.
+for the code of `-O2` and `-O3`; at `-Os` a half wave is 28 T-states
+longer and 2 more for each count of delay, so every note is 5% flat, and
+8% three octaves above middle C.
 
 `text.zf` prints: 24 rows of 32 characters, drawn straight into screen
 memory in the colours that are set. Its words keep their plain names. A

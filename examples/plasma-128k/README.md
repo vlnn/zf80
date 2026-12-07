@@ -9,7 +9,7 @@ BWV 775.
 uv run zf80 examples/plasma-128k/plasma-128k.zf --machine 128k -o plasma-128k.z80
 ```
 
-The build takes about four seconds and gives 2 175 bytes of code and data,
+The build takes about six seconds and gives 2 146 bytes of code and data,
 1 248 of them the song. The comparisons with zt on this page were made at
 commit 22fe75d; the sizes and times are of the program as it is now.
 
@@ -101,5 +101,5 @@ or on a 128, and nobody has heard it.
   the screens change between two pictures of the television, never part
   of the way down one. zt's build takes 5 490 000 T-states a picture.
 - The keys are read once a step.
-- A step of the song sounds from 421 to 728 T-states after its
+- A step of the song sounds from 391 to 609 T-states after its
   interrupt, a hundredth of a frame.

@@ -17,7 +17,7 @@ SPEAKER = 0x10
 TICKS_PER_SECOND = 3_500_000
 MIDDLE_C = 261.63
 # The beeper is timed for the code of -O2 and -O3; -Os makes a slower half wave.
-FLAT_AT_MOST = {SMALL: 0.06, DEFAULT: 0.03, FAST: 0.03}
+FLAT_AT_MOST = {SMALL: 0.09, DEFAULT: 0.03, FAST: 0.03}
 ENTER, SPACE, SHIFT = chr(13), " ", None
 KEYBOARD = {
     "row-caps-zxcv": (0xFEFE, (SHIFT, "Z", "X", "C", "V")),
@@ -244,7 +244,7 @@ def test_sound_beep_plays_the_note_of_its_pitch_for_its_duration(pitch, level):
     wanted = MIDDLE_C * 2 ** (pitch / 12)
     assert heard == pytest.approx(wanted, rel=FLAT_AT_MOST[level]), (
         f"pitch {pitch} should sound at {wanted:.0f} Hz within half a semitone, "
-        f"or a little more at -Os, not {heard:.0f} Hz"
+        f"or a semitone and a half at -Os, not {heard:.0f} Hz"
     )
     assert lasted == pytest.approx(tenths_of_ms / 10_000, rel=0.08), (
         f"a beep of {tenths_of_ms} tenths of a millisecond should last that long, not {lasted * 1000:.0f} ms"

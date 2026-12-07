@@ -8,6 +8,7 @@ for everything.
 from collections.abc import Iterator
 from collections import Counter, defaultdict
 from dataclasses import dataclass, field, replace
+from functools import lru_cache
 from heapq import heapify, heappop, heappush
 from itertools import count
 
@@ -58,7 +59,7 @@ from zf80.bytewise import (
 from zf80.labels import spill_slot
 from zf80.loops import loop_depths
 from zf80.ranges import unsigned_comparisons, value_ranges
-from zf80.runtime import argument_registers, routine_called
+from zf80.runtime import argument_registers, pairs_changed_by, routine_called
 from zf80.liveness import backwards, live_before_instructions, live_out
 
 REGISTERS = ("HL", "DE", "BC")
@@ -74,6 +75,7 @@ OVERLAPS = {pair: {pair, *(s for s in SINGLES if PAIR_OF[s] == pair)} for pair i
     single: {single, PAIR_OF[single]} for single in SINGLES
 }
 SPILL_LIMIT = 64
+JUST_PLACED = 8
 BYTE_MAX = 0xFF
 LOOP_WEIGHT = 8
 BITWISE = ("and", "or", "xor")
@@ -97,8 +99,50 @@ class Allocation:
         return path(binary, self.facts, self.immediates)
 
 
+@dataclass(frozen=True)
+class Routines:
+    """How calls to runtime routines are allowed for. `compact` says which
+    spelling of the routines the program gets, since the compact ones count
+    in B. With `hold`, a value wanted after a routine stays in a register
+    where the routine leaves a pair for it; otherwise it is parked on the
+    stack as it is round a word."""
+
+    compact: bool = False
+    hold: bool = False
+
+    def pairs_through(self, call: Call, value: Value | None = None) -> tuple[str, ...]:
+        """The pairs that are after the call what they were before it, with
+        `value` in them: those the callee does not change and nothing else
+        is passed in."""
+        changed = pairs_changed_by(call.callee, self.compact)
+        passed = dict(zip(argument_registers(call.callee, ABI_REGISTERS), call.arguments))
+        return tuple(
+            pair
+            for pair in DEFAULT_ORDER
+            if pair not in changed and passed.get(pair, value) == value
+        )
+
+    def parked(self, call: Call, wanted_after: list[Value], held_anyway: int) -> list[Value]:
+        """Those of `wanted_after`, listed from the first that could be
+        parked, that go on the stack. A value passed in a pair the callee
+        keeps stays there, and the pairs nothing is passed in take the last
+        of the others, after the `held_anyway` values no stack can take."""
+        if not self.hold:
+            return wanted_after
+        free = self.pairs_through(call)
+        others = [value for value in wanted_after if self.pairs_through(call, value) == free]
+        room = max(0, len(free) - held_anyway)
+        return others[: max(0, len(others) - room)]
+
+    def holds_through(self, call: Call) -> bool:
+        return self.hold and any(self.pairs_through(call, value) for value in (None, *call.arguments))
+
+
 def allocate(
-    function: Function, is_entry: bool = True, addresses_may_stay_in_hl: bool = False
+    function: Function,
+    is_entry: bool = True,
+    addresses_may_stay_in_hl: bool = False,
+    routines: Routines = Routines(),
 ) -> Allocation | None:
     """Assigns registers, or returns None when three pairs are not enough.
 
@@ -114,7 +158,7 @@ def allocate(
     widest = max(len(function.params), 0 if is_entry else function.result_count)
     if widest > len(ABI_REGISTERS):
         return None
-    attempt = _Attempt(function, is_entry, addresses_may_stay_in_hl)
+    attempt = _Attempt(function, is_entry, addresses_may_stay_in_hl, routines)
     allocation, victims = attempt.run((), may_spill=True)
     if allocation is None:
         return None
@@ -127,20 +171,32 @@ def allocate(
     return allocation
 
 
+@lru_cache(maxsize=JUST_PLACED)
+def _read_off(function: Function) -> tuple[frozenset[Value], frozenset[Value]]:
+    """The values that fit a byte and the comparisons the carry answers. A
+    word is placed several ways one after another, and these are the same
+    each time."""
+    known_bytes = frozenset(
+        v for v, (_, high) in value_ranges(function).items() if high <= BYTE_MAX
+    )
+    return known_bytes, unsigned_comparisons(function)
+
+
 class _Attempt:
     """One function's allocation, repeatable with a chosen set of values in memory."""
 
     def __init__(
-        self, function: Function, is_entry: bool, addresses_may_stay_in_hl: bool = False
+        self,
+        function: Function,
+        is_entry: bool,
+        addresses_may_stay_in_hl: bool = False,
+        routines: Routines = Routines(),
     ) -> None:
         self._function = function
         self._is_entry = is_entry
         self._addresses_may_stay_in_hl = addresses_may_stay_in_hl
-        ranges = value_ranges(function)
-        self._known_bytes = frozenset(
-            v for v, (_, high) in ranges.items() if high <= BYTE_MAX
-        )
-        self._unsigned = unsigned_comparisons(function)
+        self._routines = routines
+        self._known_bytes, self._unsigned = _read_off(function)
 
     def run(
         self, forced: tuple[Value, ...], may_spill: bool
@@ -150,7 +206,7 @@ class _Attempt:
         ids = count(
             max(v.id for v in (*defined_values(legal), *immediates, Value(0))) + 1
         )
-        legal = _split_around_calls(legal, immediates, ids)
+        legal = _split_around_calls(legal, immediates, ids, self._routines)
         slots: list[str] = []
         temporaries: set[Value] = set()
         victims: list[Value] = []
@@ -186,6 +242,7 @@ class _Attempt:
                     self._is_entry,
                     single,
                     self._addresses_may_stay_in_hl,
+                    self._routines,
                 )
                 registers, stuck = _coloured(constraints)
                 if registers is not None:
@@ -218,7 +275,7 @@ class _Attempt:
 
 
 def _split_around_calls(
-    function: Function, immediates: dict[Value, int | str], ids
+    function: Function, immediates: dict[Value, int | str], ids, routines: Routines
 ) -> Function:
     """Parks values on the stack across calls instead of holding a pair for them.
 
@@ -226,17 +283,20 @@ def _split_around_calls(
     just before its last use ahead of the call and popped into a new value
     afterwards. Its register is free in between, so that last use can
     overwrite it, and the copy that comes back may land in any pair.
+
+    A routine may leave pairs as they were, and then some of the values can
+    stay where they are instead.
     """
     after_block = live_out(function, immediates)
     blocks = tuple(
-        _split_block(block, after_block[block.name], immediates, ids)
+        _split_block(block, after_block[block.name], immediates, ids, routines)
         for block in function.blocks
     )
     return replace(function, blocks=blocks)
 
 
 def _split_block(
-    block: Block, live_after_block: frozenset[Value], immediates, ids
+    block: Block, live_after_block: frozenset[Value], immediates, ids, routines: Routines
 ) -> Block:
     instructions = list(block.instructions)
     terminator = block.terminator
@@ -250,10 +310,12 @@ def _split_block(
                 terminator=terminator,
             )
             needed = live_before_instructions(rest, live_after_block, immediates)
-            parked = sorted(
-                needed - set(call.results) - live_after_block,
+            needed -= set(call.results)
+            within_the_block = sorted(
+                needed - live_after_block,
                 key=lambda v: (_parking_place(instructions, index, v), v.id),
             )
+            parked = routines.parked(call, within_the_block, len(needed & live_after_block))
             back = {value: Value(next(ids)) for value in parked}
             head = instructions[: index + 1]
             for value in reversed(parked):
@@ -908,7 +970,9 @@ class _Constraints:
         is_entry: bool,
         single: frozenset[Value] = frozenset(),
         copies_share: bool = False,
+        routines: Routines = Routines(),
     ) -> None:
+        self._routines = routines
         self._facts = facts
         self._copies_share = copies_share
         self.single = single
@@ -959,9 +1023,24 @@ class _Constraints:
                     self._wish_abi(returned)
                     held = () if _keeps_everything(item) else live_after - set(returned)
                     self.saved[item] = tuple(sorted(held, key=lambda v: v.id))
+                    for value in self.saved[item]:
+                        self._hold_through(item, value, value in live_after_block)
         entering = live_before_instructions(block, live_after_block, self._unregistered)
         for param in block.params:
             self._definition(param, entering | set(block.params))
+
+    def _hold_through(self, call: Call, value: Value, outlives_the_block: bool) -> None:
+        """A value that outlives its block is in a register through the
+        call in any case, and saved round it if need be, so it only wishes
+        for a pair the call leaves as it was. One that could have been
+        parked was left in a register to be in such a pair."""
+        pairs = self._routines.pairs_through(call, value)
+        if outlives_the_block:
+            self.preferred[value].extend(pairs)
+            return
+        for pair in REGISTERS:
+            if pair not in pairs:
+                self.forbidden[value].update(OVERLAPS[pair])
 
     def _inputs(
         self, function: Function, after_block: dict[str, frozenset[Value]]

@@ -38,6 +38,8 @@ IDLE = {("XOR n", 0), ("OR n", 0), ("AND n", BYTE_MASK), ("ADD A,n", 0), ("SUB n
 SETS_FLAGS_AS_OR_A = ("XOR n", "OR n", "AND n")
 SETS_EVERY_FLAG = ("ADD A,", "SUB ", "AND ", "OR ", "XOR ", "CP ", "SLA ", "SRL ", "CALL")
 READS_A_FLAG = ("ADC ", "SBC ", "RLA", "RL ", "RR ")
+READS_CARRY_ALONE = (*READS_A_FLAG, "JP C,", "JP NC,")
+STEPS_OF_ONE_REGISTER = tuple(f"{step} {register}" for step in ("INC", "DEC") for register in SINGLES)
 SETS_ZERO_FOR_HL = ("SBC HL,", "ADC HL,")
 STORES = ("LD (", "EX (SP)")
 CELL_LOADS = {f"LD {pair},(nn)": pair for pair in PAIRS}
@@ -223,11 +225,15 @@ def _reads_a_flag(mnemonic: str) -> bool:
 
 
 def _flags_go_unread(
-    items: list[Item], successors: list[tuple[int, ...] | None], starts: tuple[int, ...] | None
+    items: list[Item],
+    successors: list[tuple[int, ...] | None],
+    starts: tuple[int, ...] | None,
+    but_carry: bool = False,
 ) -> bool:
     """Whether on every path from `starts` the flags are set again, or the
     word returns, before any of them is read. A word reads no flag it is
-    entered with and hands none back."""
+    entered with and hands none back. `but_carry` asks it of every flag but
+    the carry, which a step of one register leaves alone and sets the rest."""
     if starts is None:
         return False
     seen: set[int] = set()
@@ -243,14 +249,21 @@ def _flags_go_unread(
             if restored is None:
                 return False
             index = restored
-        elif _reads_a_flag(mnemonic):
+        elif _reads_a_flag(mnemonic) and not (but_carry and mnemonic.startswith(READS_CARRY_ALONE)):
             return False
-        if mnemonic.startswith(SETS_EVERY_FLAG):
+        if mnemonic.startswith(SETS_EVERY_FLAG) or (but_carry and mnemonic in STEPS_OF_ONE_REGISTER):
             continue
         if successors[index] is None:
             return False
         pending += successors[index]
     return True
+
+
+def flags_go_unread_after(items: list[Item], index: int, but_carry: bool = False) -> bool:
+    """Whether no flag the instruction at `index` leaves is read before it
+    is set again or the word returns; with `but_carry`, no flag but the carry."""
+    successors = _successors(items)
+    return _flags_go_unread(items, successors, successors[index], but_carry)
 
 
 def _where_flags_come_back(items: list[Item], saved: int) -> int | None:

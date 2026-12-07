@@ -228,12 +228,19 @@ VOWEL_COUNT = (
 )
 
 
+# CP n and a relative jump: 7 T-states when it goes on, 12 when it jumps.
+GOES_ON, JUMPS = 7 + 7, 7 + 12
+COUNTS, ADVANCES = 6, 27
+
+
 @pytest.mark.parametrize(
     ("character", "ticks_per_character"),
     [
-        pytest.param("x", 5 * 17 + 27, id="five-failed-comparisons-then-advance"),
-        pytest.param("a", 17 + 6 + 27, id="first-comparison-hits-count-then-advance"),
-        pytest.param("u", 5 * 17 + 6 + 27, id="last-comparison-hits-and-falls-into-the-count"),
+        pytest.param("x", 4 * GOES_ON + JUMPS + ADVANCES, id="five-failed-comparisons-then-advance"),
+        pytest.param("a", JUMPS + COUNTS + ADVANCES, id="first-comparison-hits-count-then-advance"),
+        pytest.param(
+            "u", 5 * GOES_ON + COUNTS + ADVANCES, id="last-comparison-hits-and-falls-into-the-count"
+        ),
     ],
 )
 def test_byte_compared_with_several_constants_costs_a_compare_and_a_jump_each(

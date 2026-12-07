@@ -10,7 +10,8 @@ from collections.abc import Iterable, Iterator
 from dataclasses import dataclass, replace
 from functools import cache
 
-from zf80.instructions import Item, Label, instruction
+from zf80.effects import effect
+from zf80.instructions import Instruction, Item, Label, instruction
 from zf80.labels import FRAME_COUNTER, word_label
 from zf80.pauses import delay
 
@@ -19,10 +20,12 @@ BYTE_MAX = 0xFF
 CELL_MAX = 0xFFFF
 BYTE_BITS = 8
 CELL_BITS = 16
+EVERY_PAIR = frozenset({"HL", "DE", "BC"})
 
 MULTIPLY = "runtime multiply"
 MULTIPLY_BYTES = "runtime multiply bytes"
 MULTIPLY_TO_DOUBLE = "runtime multiply to double"
+MULTIPLY_BY_BYTE_TO_DOUBLE = "runtime multiply by byte to double"
 DIVIDE = "runtime divide"
 DIVIDE_BY_BYTE = "runtime divide by byte"
 DIVIDE_BY_SMALL = "runtime divide by small"
@@ -55,7 +58,9 @@ class Routine:
     and one that is `never_called` only ever stands there. A routine that
     `keeps_everything` leaves every register and flag as it found them, so
     a call to it saves none. `takes` names the register pair each argument
-    arrives in, which is HL then DE unless the routine wants another."""
+    arrives in, which is HL then DE unless the routine wants another.
+    `changes` is the register pairs it may return with changed, read off
+    its code; a caller keeps what it holds in the others."""
 
     name: str
     returns: tuple[str, ...]
@@ -72,8 +77,20 @@ class Routine:
         """The routine without its label and its return."""
         return self.items[1:-1]
 
+    @property
+    def changes(self) -> frozenset[str]:
+        return frozenset() if self.keeps_everything else _pairs_written_by(self.body)
+
     def accepts(self, largest: tuple[int, int]) -> bool:
         return all(value <= limit for value, limit in zip(largest, self.limits))
+
+
+@cache
+def _pairs_written_by(body: tuple[Item, ...]) -> frozenset[str]:
+    written = frozenset().union(
+        *(effect(item.opcode.mnemonic).writes for item in body if isinstance(item, Instruction))
+    )
+    return frozenset(pair for pair in EVERY_PAIR if written & set(pair))
 
 
 def _routine(
@@ -162,6 +179,32 @@ def _multiply_to_double(name: str) -> Iterator[Item]:
     yield from _code("DEC A", ("JP NZ,nn", again))
 
 
+def _add_into_a_if_carry(name: str, step: int) -> Iterator[Item]:
+    """Adds DE to A:HL when the multiplier's bit was set. The sum cannot
+    reach the bits of the multiplier still waiting in A: after k steps the
+    product so far is less than 2 to the 16 + k."""
+    skip = _local(name, f"skip{step}")
+    yield from _code(("JP NC,nn", skip), "ADD HL,DE", ("ADC A,n", 0))
+    yield Label(skip)
+
+
+def _byte_step(name: str, step: int) -> Iterator[Item]:
+    yield from _code("ADD HL,HL", "RLA")
+    yield from _add_into_a_if_carry(name, step)
+
+
+def _multiply_by_byte_to_double(name: str, spelled_out: bool = True) -> Iterator[Item]:
+    """HL times E as 24 bits in DE:HL. A starts as the multiplier and is
+    replaced by the product's third byte a bit at a time."""
+    yield from _code("LD A,E", "EX DE,HL", ("LD HL,nn", 0))
+    if spelled_out:
+        for step in range(BYTE_BITS):
+            yield from _byte_step(name, step)
+    else:
+        yield from _counted(name, BYTE_BITS, list(_byte_step(name, 0)))
+    yield from _code("LD E,A", ("LD D,n", 0))
+
+
 def _divide(name: str) -> Iterator[Item]:
     """HL by DE. The dividend leaves A:C a bit at a time into the remainder in
     HL, and the quotient enters A:C behind it. A remainder that outgrows HL is
@@ -248,6 +291,12 @@ def _table(spelled_out: bool) -> dict[str, Routine]:
         _routine(MULTIPLY_BYTES, PRODUCT, (BYTE_MAX, BYTE_MAX), multiply_bytes(MULTIPLY_BYTES)),
         _routine(MULTIPLY, PRODUCT, (CELL_MAX, CELL_MAX), multiply(MULTIPLY)),
         _routine(
+            MULTIPLY_BY_BYTE_TO_DOUBLE,
+            DOUBLE_PRODUCT,
+            (CELL_MAX, BYTE_MAX),
+            _multiply_by_byte_to_double(MULTIPLY_BY_BYTE_TO_DOUBLE, spelled_out),
+        ),
+        _routine(
             MULTIPLY_TO_DOUBLE,
             DOUBLE_PRODUCT,
             (CELL_MAX, CELL_MAX),
@@ -283,6 +332,7 @@ def _table(spelled_out: bool) -> dict[str, Routine]:
 ROUTINES = _table(spelled_out=True)
 COMPACT = _table(spelled_out=False)
 MULTIPLIERS = (MULTIPLY_BYTES, MULTIPLY)
+DOUBLE_MULTIPLIERS = (MULTIPLY_BY_BYTE_TO_DOUBLE, MULTIPLY_TO_DOUBLE)
 DIVIDERS = (DIVIDE_BYTE_BY_SMALL, DIVIDE_BYTES, DIVIDE_BY_SMALL, DIVIDE_BY_BYTE, DIVIDE)
 
 
@@ -313,6 +363,16 @@ def routine_called(callee: str) -> Routine | None:
     if callee.startswith(f"{PAUSE} "):
         return _pause(callee)
     return ROUTINES.get(callee)
+
+
+def pairs_changed_by(callee: str, compact: bool) -> frozenset[str]:
+    """The register pairs a call to `callee` may change: any of them if it
+    is a word, and what its code writes if it is a routine, which depends
+    on whether the routines are the compact ones."""
+    routine = routine_called(callee)
+    if routine is None:
+        return EVERY_PAIR
+    return (COMPACT.get(callee, routine) if compact else routine).changes
 
 
 def argument_registers(callee: str, by_convention: tuple[str, ...]) -> tuple[str, ...]:

@@ -35,7 +35,7 @@ from zf80.labels import block_label, result_slot, seldom_label, word_label
 from zf80.levels import DEFAULT, Level
 from zf80.liveness import backwards, live_out
 from zf80.peephole import tidy
-from zf80.runtime import argument_registers, routine_called
+from zf80.runtime import argument_registers, pairs_changed_by, routine_called
 from zf80.regalloc import ABI_REGISTERS, ACCUMULATOR, OVERLAPS, Allocation
 
 HIGH = {"HL": "H", "DE": "D", "BC": "B"}
@@ -66,7 +66,7 @@ Move = tuple[str, str | int]
 
 
 def register_code(allocation: Allocation, level: Level = DEFAULT) -> list[Item]:
-    code = _RegisterCode(allocation, level.copied_test_limit, not level.compact_routines)
+    code = _RegisterCode(allocation, level.copied_test_limit, level.compact_routines)
     return tidy(list(code.items()), _returned_in(allocation))
 
 
@@ -112,6 +112,10 @@ def parallel_moves(moves: list[Move]) -> list[Item]:
         else:
             items += _rotation(pending)
     return [*items, *constants]
+
+
+def _pairs_written_by(moves: list[Move]) -> set[str]:
+    return {PAIR_OF.get(to, to) for to, source in moves if to != source}
 
 
 EXCHANGE = (("HL", "DE"), ("DE", "HL"))
@@ -161,11 +165,11 @@ class _RegisterCode:
         self,
         allocation: Allocation,
         copied_test_limit: int,
-        short_routines_in_place: bool = True,
+        compact_routines: bool = False,
     ) -> None:
         self._allocation = allocation
         self._copied_test_limit = copied_test_limit
-        self._short_routines_in_place = short_routines_in_place
+        self._compact_routines = compact_routines
         self._facts = allocation.facts
         self._zero_high: set[str] = set()
         self._flags_from: Instruction | None = None
@@ -304,18 +308,19 @@ class _RegisterCode:
         return through is None or callee in through
 
     def _call_keeping_registers(self, call: Call) -> Iterator[Item]:
-        held = [self._register(value) for value in self._allocation.saved[call]]
-        saved = list(dict.fromkeys(PAIR_OF.get(register, register) for register in held))
+        """The pairs holding what is wanted after the call are saved round
+        it, those of them that passing the arguments or the callee changes."""
+        passing: list[Move] = [
+            (register, self._source(argument))
+            for argument, register in zip(
+                call.arguments, argument_registers(call.callee, ABI_REGISTERS)
+            )
+        ]
+        changed = _pairs_written_by(passing) | pairs_changed_by(call.callee, self._compact_routines)
+        saved = [pair for pair in self._pairs_held_through(call) if pair in changed]
         for register in saved:
             yield instruction(f"PUSH {register}")
-        yield from parallel_moves(
-            [
-                (register, self._source(argument))
-                for argument, register in zip(
-                    call.arguments, argument_registers(call.callee, ABI_REGISTERS)
-                )
-            ]
-        )
+        yield from parallel_moves(passing)
         yield from self._entered(call.callee)
         yield from parallel_moves(
             [
@@ -326,11 +331,15 @@ class _RegisterCode:
         for register in reversed(saved):
             yield instruction(f"POP {register}")
 
+    def _pairs_held_through(self, call: Call) -> list[str]:
+        held = [self._register(value) for value in self._allocation.saved[call]]
+        return list(dict.fromkeys(PAIR_OF.get(register, register) for register in held))
+
     def _entered(self, callee: str) -> Iterator[Item]:
         """A call, or the routine itself where it is short and speed counts."""
         routine = routine_called(callee)
         in_place = routine is not None and routine.short
-        if in_place and (self._short_routines_in_place or routine.never_called):
+        if in_place and (routine.never_called or not self._compact_routines):
             yield from self._written_here(routine.body)
         else:
             yield instruction("CALL nn", word_label(callee))

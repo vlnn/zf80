@@ -261,9 +261,9 @@ bytes: title-inks   red yellow green cyan blue magenta ;
 : block-dy ( b -- dy )      block-y + c@ ;
 
 : fits ( offset x y -- flag )
-  true  offset piece-blocks for b
-    b block-dx x +  b block-dy y +  free? and
-  next ; noinline
+  offset piece-blocks for b
+    b block-dx x +  b block-dy y +  free? 0= if  false exit  then
+  next  true ; noinline
 
 : put-block ( cx cy -- )    cy above? if exit then  ink  cx cy cell  c! ;
 : place ( offset x y -- )

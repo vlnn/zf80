@@ -93,9 +93,9 @@ def test_executed_follows_the_program_through_its_pages(source, machine):
     assembly, counts = ran(source, machine)
     outcome = run_image(assembly.image, assembly.org, machine=machine, banks=assembly.banks)
 
-    assert sum(count * assembly.timing[place] for place, count in counts.items()) == outcome.ticks, (
+    assert (set(counts) <= set(assembly.timing), sum(counts.ticks.values())) == (True, outcome.ticks), (
         "every instruction that ran, in a page or not, should be counted at "
-        "its location, so the counts add up to the run's T-states"
+        "its location, so what was spent there adds up to the run's T-states"
     )
 
 

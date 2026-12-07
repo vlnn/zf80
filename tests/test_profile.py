@@ -8,7 +8,7 @@ from zf80.compiler import compile_source, measured_block_counts
 from zf80.harness import executed, run_image
 from zf80.instructions import Label, assemble, instruction
 from zf80.labels import word_written_in
-from zf80.levels import DEFAULT
+from zf80.levels import DEFAULT, LEVELS
 from zf80.lower import lower
 from zf80.optimize import optimize
 from zf80.parser import parse
@@ -50,6 +50,23 @@ def test_executed_counts_how_often_each_instruction_ran():
     )
 
 
+def test_executed_keeps_the_t_states_spent_at_each_instruction():
+    assembly = assemble(
+        [
+            instruction("LD B,n", 3),
+            Label("again"),
+            instruction("DJNZ e", "again"),
+            instruction("RET"),
+        ],
+        ORG,
+    )
+
+    assert executed(assembly.image, ORG).ticks == {ORG: 7, ORG + 2: 13 + 13 + 8, ORG + 4: 10}, (
+        "an instruction that takes one time when it jumps and another when it "
+        "does not should be charged what each of its runs really took"
+    )
+
+
 def test_assembly_records_what_each_instruction_costs():
     assembly = counted_loop()
 
@@ -58,9 +75,10 @@ def test_assembly_records_what_each_instruction_costs():
     )
 
 
+@pytest.mark.parametrize("level", sorted(LEVELS))
 @pytest.mark.parametrize("source", [FIB, SCAN, ": main 0 20 times i + next ;"])
-def test_word_costs_account_for_every_t_state_of_the_run(source):
-    assembly = compile_source(source)
+def test_word_costs_account_for_every_t_state_of_the_run(source, level):
+    assembly = compile_source(source, level=LEVELS[level])
     costs = word_costs(assembly, executed(assembly.image, assembly.org))
 
     assert sum(cost.ticks for cost in costs) == run_image(assembly.image, assembly.org).ticks, (

@@ -93,10 +93,10 @@ have, so the letters have only been seen in a stand-in font.
 ## What to expect
 
 - The machine stops for a little under a second at each new piece while
-  it chooses a place: a piece costs 3.1 million T-states, drawing
+  it chooses a place: a piece costs 2.9 million T-states, drawing
   included.
 - A tick ends with the frame it finishes its work in, and a tick on
   which the field is redrawn or a place is chosen has more than a frame
   of work. So the game runs slower than its fifty ticks a second suggest:
-  its first 6 000 frames, two minutes, hold 3 122 ticks. The processor
-  works for 56% of that time and waits for the frame for the rest.
+  its first 6 000 frames, two minutes, hold 3 221 ticks. The processor
+  works for 54% of that time and waits for the frame for the rest.

@@ -546,6 +546,8 @@ class _WordLowering:
         self._exited = False
         self._exit_counts: list[int] = []
         self._aliases: dict[Value, Value] = {}
+        self._carried_by_open_loops: list[set[Value]] = []
+        self._left_beneath_in_loops: list[list[Value]] = []
         self._blocks: list[Block] = []
         self._open("entry", ())
 
@@ -559,6 +561,9 @@ class _WordLowering:
                 f"EXIT in '{self._definition.name}' leaves a different number "
                 "of values than its end"
             )
+        for beneath in self._left_beneath_in_loops:
+            if [self._original(value) for value in beneath] != self._params[: len(beneath)]:
+                raise self._left_beneath(beneath)
         function = Function(
             self._definition.name,
             tuple(self._params),
@@ -592,13 +597,34 @@ class _WordLowering:
             )
         beneath = self._stack[: len(self._stack) - expected]
         if beneath != self._params[: len(beneath)]:
-            raise self._error(
-                f"'{name}' leaves {_plural(len(beneath), 'value')} "
-                "beneath its results"
-            )
+            if not self._may_prove_to_be_the_inputs(beneath):
+                raise self._left_beneath(beneath)
+            self._left_beneath_in_loops.append(beneath)
         if beneath and not self._named_input_used:
             raise self._error(f"'{name}' does not consume all of its inputs")
         return tuple(self._stack[len(beneath) :])
+
+    def _may_prove_to_be_the_inputs(self, beneath: list[Value]) -> bool:
+        """Inside a loop the stack holds the loop's own values. Which of
+        them are inputs the loop leaves alone is known when it is closed,
+        so an EXIT above them is judged then."""
+        carried = set().union(*self._carried_by_open_loops)
+        return len(beneath) <= len(self._params) and all(
+            value == param or value in carried for value, param in zip(beneath, self._params)
+        )
+
+    def _original(self, value: Value) -> Value:
+        """What a value carried round loops was before the outermost of
+        them, if none of them changes it."""
+        while value in self._aliases:
+            value = self._aliases[value]
+        return value
+
+    def _left_beneath(self, beneath: list[Value]) -> CompileError:
+        return self._error(
+            f"'{self._definition.name}' leaves {_plural(len(beneath), 'value')} "
+            "beneath its results"
+        )
 
     def _error(self, message: str) -> CompileError:
         return CompileError(message, self._definition.token)
@@ -843,6 +869,7 @@ class _WordLowering:
         pointer = [self._value() for _ in start]
         before = list(self._stack)
         carried = [self._value() for _ in before]
+        self._carried_by_open_loops.append(set(carried))
         entry = len(self._blocks)
         self._close(Jump(head, ()))
         self._open(head, ())
@@ -874,6 +901,7 @@ class _WordLowering:
             self._loop_nodes(node, len(carried))
             self._loop_indices.pop()
             index = self._binary("sub", counter, self._const(1))
+        self._carried_by_open_loops.pop()
         stepped = [self._binary("add", address, self._const(step)) for address in pointer]
         changing = [k for k, value in enumerate(self._stack) if value != carried[k]]
 
@@ -989,6 +1017,7 @@ class _WordLowering:
         )
         before = list(self._stack)
         carried = [self._value() for _ in before]
+        self._carried_by_open_loops.append(set(carried))
         entry = len(self._blocks)
         self._close(Jump(head, ()))
         self._open(head, ())
@@ -1013,6 +1042,7 @@ class _WordLowering:
                 self._loops_open -= 1
             back = len(self._blocks)
             self._close(Jump(head, ()))
+        self._carried_by_open_loops.pop()
         drift = len(self._stack) - len(carried)
         if drift:
             raise CompileError(

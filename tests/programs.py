@@ -301,6 +301,38 @@ PROGRAMS = [
         id="recursion-with-two-inputs",
     ),
     pytest.param(
+        ": find ( wanted -- flag ) 3 times i wanted = if -1 exit then next 0 ; "
+        ": main 1 find 7 find ;",
+        (0xFFFF, 0),
+        id="exit-from-a-loop-in-a-word-with-named-inputs",
+    ),
+    pytest.param(
+        ": both ( a b -- n ) 4 times i a = if 3 times i b = if 100 exit then next then next 0 ; "
+        ": main 2 1 both 2 5 both ;",
+        (100, 0),
+        id="exit-from-a-loop-inside-a-loop",
+    ),
+    pytest.param(
+        ": counted ( n -- m ) 0 begin 1+ dup n = if exit then dup 9 = until ; "
+        ": main 4 counted 20 counted ;",
+        (4, 9),
+        id="exit-from-a-begin-loop-above-a-named-input",
+    ),
+    pytest.param(
+        "create t 3 c, 5 c, 8 c, "
+        ": index-of ( b -- i ) 0 3 for k t k + c@ b = if k exit then next -1 ; "
+        ": main 5 index-of 4 index-of ;",
+        (1, 0xFFFF),
+        id="exit-from-a-for-loop-with-its-index",
+    ),
+    pytest.param(
+        "create t 3 c, 5 c, 8 c, "
+        ": holds? ( b -- flag ) t 3 walk c@ b = if -1 exit then next 0 ; "
+        ": main 8 holds? 4 holds? ;",
+        (0xFFFF, 0),
+        id="exit-from-a-walk",
+    ),
+    pytest.param(
         ": even ( n -- f ) dup 1 < if drop 1 exit then 1- odd ; "
         ": odd ( n -- f ) dup 1 < if drop 0 exit then 1- even ; "
         ": main 6 even 7 even + 10 + ;",
@@ -645,6 +677,26 @@ PROGRAMS = [
         "create b 1 allot : main 49 b c! b c@ 1000 um* ;",
         (49000, 0),
         id="multiply-to-a-double-that-fits-a-cell",
+    ),
+    pytest.param(
+        "create w 2 allot : main 50000 w ! w @ 75 um* ;",
+        (14448, 57),
+        id="multiply-a-cell-by-a-constant-below-256-to-a-double",
+    ),
+    pytest.param(
+        "create w 2 allot : main 50000 w ! 255 w @ um* ;",
+        (36016, 194),
+        id="multiply-a-constant-below-256-by-a-cell-to-a-double",
+    ),
+    pytest.param(
+        "create b 1 allot create w 2 allot : main 200 b c! 65535 w ! b c@ w @ um* ;",
+        (65336, 199),
+        id="multiply-a-byte-by-a-cell-to-a-double",
+    ),
+    pytest.param(
+        "create b 1 allot create w 2 allot : main 200 b c! 65535 w ! w @ b c@ um* ;",
+        (65336, 199),
+        id="multiply-a-cell-by-a-byte-to-a-double",
     ),
     pytest.param(
         "create b 1 allot : main 177 b c! b c@ 63 and 1000 um* ;",

@@ -4,6 +4,7 @@ from collections import Counter
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 
+from zf80.harness import Ran
 from zf80.instructions import Assembly
 from zf80.labels import FAR_PREFIX, PAGE_IN, WORD_PREFIX, word_written_in
 from zf80.lower import prelude_words
@@ -32,12 +33,12 @@ def block_counts(assembly: Assembly, executed: Mapping[int, int]) -> dict[str, i
     }
 
 
-def word_costs(assembly: Assembly, executed: Mapping[int, int]) -> list[WordCost]:
+def word_costs(assembly: Assembly, executed: Ran) -> list[WordCost]:
     """T-states by the word each instruction was written in, dearest first."""
     owners = _owners(assembly)
     ticks: Counter[str] = Counter()
-    for address, count in executed.items():
-        ticks[owners[address]] += count * assembly.timing[address]
+    for address, spent in executed.ticks.items():
+        ticks[owners[address]] += spent
     entered = {
         name.removeprefix(WORD_PREFIX): executed.get(assembly.location(name), 0)
         for name in assembly.symbols
