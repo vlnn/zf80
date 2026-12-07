@@ -232,7 +232,7 @@ def test_cli_tuning_reuses_the_counts_already_in_the_file(tmp_path, mocker):
     counts_file = tmp_path / "loop.counts"
     counts = measured_block_counts(LOOPING)
     counts_file.write_text(json.dumps(counts))
-    measuring = mocker.patch("zf80.cli.measured_block_counts")
+    measuring = mocker.patch("zf80.cli.raced")
     compiling = mocker.spy(cli, "compile_source")
 
     main([str(path), "--tune", str(counts_file)])

@@ -2,16 +2,18 @@ import argparse
 import json
 import sys
 from collections.abc import Sequence
+from dataclasses import replace
 from pathlib import Path
 
-from zf80.compiler import DEFAULT_ORG, compile_source, measured_block_counts
+from zf80.compiler import DEFAULT_ORG, compile_source
 from zf80.errors import CompileError
 from zf80.harness import Ran, TickBudgetExceeded, executed
 from zf80.instructions import WINDOW, Assembly
 from zf80.labels import word_label
-from zf80.levels import DEFAULT, LEVELS
+from zf80.levels import DEFAULT, LEVELS, Level
 from zf80.machines import MACHINES, SPECTRUM_48K
 from zf80.profile import report, word_costs
+from zf80.racing import SETTINGS, raced
 from zf80.snapshot import sna_snapshot, z80_snapshot
 
 STACK_TOP = 0x0000
@@ -47,7 +49,9 @@ def _compiled(arguments: argparse.Namespace) -> Assembly:
     source = arguments.source.read_text()
     level = LEVELS[arguments.level]
     machine = MACHINES[arguments.machine]
-    measured = _counts(arguments, source) if arguments.tune else None
+    measured = None
+    if arguments.tune:
+        level, measured = _tuning(arguments, source)
     assembly = compile_source(
         source,
         org=arguments.org,
@@ -65,20 +69,21 @@ def _executed(assembly: Assembly, arguments: argparse.Namespace) -> Ran:
     return executed(assembly.image, assembly.org, machine=machine, banks=assembly.banks)
 
 
-def _counts(arguments: argparse.Namespace, source: str) -> dict[str, int]:
-    """Counts from the file, measured and written there first if it does
-    not exist yet."""
+def _tuning(arguments: argparse.Namespace, source: str) -> tuple[Level, dict[str, int]]:
+    """The level and the counts to build with, from the file. If it does
+    not exist yet the program is first run with a few global settings, and
+    the counts of the fastest go there, with the settings if they are not
+    the level's own."""
     file = arguments.tune
+    level = LEVELS[arguments.level]
     if not file.exists():
-        counts = measured_block_counts(
-            source,
-            LEVELS[arguments.level],
-            MACHINES[arguments.machine],
-            arguments.org,
-            arguments.source,
+        settings, counts = raced(
+            source, level, MACHINES[arguments.machine], arguments.org, arguments.source
         )
-        file.write_text(json.dumps(counts, indent=2))
-    return json.loads(file.read_text())
+        file.write_text(json.dumps(counts | ({SETTINGS: settings} if settings else {}), indent=2))
+    recorded = json.loads(file.read_text())
+    settings = recorded.pop(SETTINGS, {})
+    return replace(level, **settings), recorded
 
 
 def _symbol_map(assembly: Assembly) -> str:
@@ -124,7 +129,8 @@ def _parser() -> argparse.ArgumentParser:
         type=Path,
         metavar="FILE",
         help="weigh blocks by how often they ran; counts are read from FILE, "
-        "or measured and written to it if it does not exist",
+        "or measured and written to it if it does not exist, with the "
+        "fastest of a few global settings the program was run with",
     )
     parser.add_argument(
         "--format",
