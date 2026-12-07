@@ -9,7 +9,7 @@ from zf80.labels import data_label
 from zf80.lower import lower
 from zf80.optimize import optimize, tidied
 from zf80.parser import parse
-from zf80.reuse import Cell, reading_once, summed_once
+from zf80.reuse import Cell, reading_once, reading_one_cell_once, summed_once
 
 
 def optimized(source):
@@ -21,10 +21,9 @@ def extents_of(module):
 
 
 def rewrites(module, function):
-    yield from reading_once(function, extents_of(module))
-    summed = summed_once(function)
-    if summed is not None:
-        yield summed
+    extents = extents_of(module)
+    yield from filter(None, [reading_once(function, extents), summed_once(function)])
+    yield from reading_one_cell_once(function, extents)
 
 
 def count(function, kind):
@@ -34,7 +33,7 @@ def count(function, kind):
 def read_once(source, word="main"):
     module = optimized(source)
     function = module.functions[word]
-    return next(reading_once(function, extents_of(module)), function)
+    return reading_once(function, extents_of(module)) or function
 
 
 @pytest.mark.parametrize(("source", "expected"), PROGRAMS)
@@ -185,7 +184,7 @@ def test_a_known_cell_is_not_fetched_again(source, word, kind, left):
 def test_a_cell_that_may_have_changed_is_fetched_again(source, word):
     module = optimized(source)
 
-    assert list(reading_once(module.functions[word], extents_of(module))) == [], (
+    assert reading_once(module.functions[word], extents_of(module)) is None, (
         "nothing should be offered where a store or a call may have changed the cell"
     )
 
@@ -250,4 +249,14 @@ def test_a_sum_made_on_every_way_here_is_not_made_again(source, word, additions)
 def test_a_sum_not_made_on_every_way_here_is_made_again(source):
     assert summed_once(optimized(source).functions["w"]) is None, (
         "nothing should be replaced where no earlier result is always there"
+    )
+
+
+def test_each_of_a_few_known_cells_is_also_offered_alone():
+    module = optimized("create x 4 allot : main 5 x ! 7 x 2 + ! x @ x 2 + @ + x @ + ;")
+    alone = list(reading_one_cell_once(module.functions["main"], extents_of(module)))
+
+    assert sorted(count(rewritten, Load16) for rewritten in alone) == [1, 2], (
+        "with two cells known, one rewrite should spare both fetches of the "
+        "first and keep the fetch of the second, and the other the reverse"
     )

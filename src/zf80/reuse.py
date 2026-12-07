@@ -81,15 +81,20 @@ class Cell:
 Known = dict[Cell, Value]
 
 
-def reading_once(function: Function, extents: Mapping[str, int]) -> Iterator[Function]:
-    """Every way of fetching known cells once: all of them, then each
-    alone when they are few. `extents` gives the size of each piece of
-    data by its label."""
+def reading_once(function: Function, extents: Mapping[str, int]) -> Function | None:
+    """The function with every known cell fetched once, or None when no
+    fetch can be spared. `extents` gives the size of each piece of data by
+    its label."""
     everything = _Memory(function, extents).rewritten()
-    if everything is None:
-        return
-    rewritten, reused = everything
-    yield rewritten
+    return None if everything is None else everything[0]
+
+
+def reading_one_cell_once(function: Function, extents: Mapping[str, int]) -> Iterator[Function]:
+    """The function with one known cell fetched once and the others as
+    they were, for each cell when they are few. A word with no register
+    for all of them may have one for the cell that is read most."""
+    everything = _Memory(function, extents).rewritten()
+    reused = set() if everything is None else everything[1]
     if 1 < len(reused) <= MOST_CELLS_TRIED_ALONE:
         for cell in sorted(reused, key=repr):
             alone = _Memory(function, extents, cell).rewritten()

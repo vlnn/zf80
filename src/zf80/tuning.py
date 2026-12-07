@@ -16,7 +16,7 @@ from zf80.levels import DEFAULT, Level
 from zf80.lower import ENTRY
 from zf80.optimize import tidied
 from zf80.placement import Estimate, block_weights, estimate, placed
-from zf80.reuse import reading_once, summed_once
+from zf80.reuse import reading_once, reading_one_cell_once, summed_once
 from zf80.unrolling import odd_pass_first, repeatable, repeated, unrollable, unrolled
 
 
@@ -84,11 +84,16 @@ def _first_that_pays(
     extents: Mapping[str, int],
 ) -> tuple[Estimate, Function] | None:
     """The rewrite worth most among those of a loop, or, when none of
-    those pays, among those that reuse a cell or a sum. Reuse holds
-    values in registers, so the loops are given theirs first."""
+    those pays, among those that reuse every known cell or every repeated
+    sum, or, when those do not pay either, among those that reuse one
+    cell. Reuse holds values in registers, so the loops are given theirs
+    first. Each kind is only built and placed when the one before it
+    came to nothing, since placing a word is what a build spends its
+    time on."""
     kinds = (
         _loop_rewrites(function, level.unroll_limit, trusting_layout),
         _reuse_rewrites(function, extents),
+        map(tidied, reading_one_cell_once(function, extents)),
     )
     for rewrites in kinds:
         costs = [(_estimated(rewrite, is_entry, level), rewrite) for rewrite in rewrites]
@@ -131,8 +136,7 @@ def worth_most(now: Estimate, rewrites: Sequence[Estimate], ticks_per_byte: int)
 
 
 def _reuse_rewrites(function: Function, extents: Mapping[str, int]) -> Iterator[Function]:
-    yield from map(tidied, reading_once(function, extents))
-    yield from map(tidied, filter(None, [summed_once(function)]))
+    yield from map(tidied, filter(None, [reading_once(function, extents), summed_once(function)]))
 
 
 def _loop_rewrites(

@@ -454,8 +454,11 @@ def test_an_odd_count_runs_one_pass_and_then_rounds(count):
     ((header, peeled),) = odd_pass_first(main, PLENTY)
     peeled = tidied(peeled)
     (loop,) = [loop for loop in natural_loops(peeled) if loop.header == header]
-    candidate, keeping_its_counter = repeatable(peeled, PLENTY)
-    in_rounds = [tidied(repeated(peeled, way)) for way in (candidate, keeping_its_counter)]
+    candidate, _ = repeatable(peeled, PLENTY)
+    in_rounds = [
+        tidied(repeated(peeled, replace(candidate, keeps_counter=keeps)))
+        for keeps in (False, True)
+    ]
     results = {
         run_function(replace(module, functions={"main": rewritten}), "main")
         for rewritten in (main, peeled, *in_rounds)

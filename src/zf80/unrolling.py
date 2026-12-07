@@ -103,7 +103,9 @@ def repeatable(function: Function, limit: int) -> Iterator[Repeated]:
     divides its passes, leaves it a loop, and whose copies of the body fit
     `limit` instructions. A loop whose count is not known is offered in
     rounds of two, with one more copy for the pass left over. Each is
-    offered with a counter of its own for the rounds and with the one it has."""
+    offered with a counter of its own for the rounds and with the one it
+    has: which is cheaper turns on the registers, and only placing the
+    word tells."""
     for loop in _plain_counted_loops(function):
         passes = known_passes(function, loop)
         size = _size(function, loop)
