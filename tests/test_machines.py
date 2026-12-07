@@ -128,3 +128,18 @@ def test_a_machine_without_paging_ignores_port_writes():
     assert run_image(assembly.image, ORG, machine=SPECTRUM_48K).page == 0, (
         "on the 48K a write to #7FFD should page nothing"
     )
+
+
+@pytest.mark.parametrize(
+    ("machine", "expected"),
+    [
+        pytest.param(SPECTRUM_128K, (0, 4, 6, 1, 3, 7), id="128k"),
+        pytest.param(SCORPION, SCORPION.bank_pages, id="scorpion"),
+        pytest.param(SPECTRUM_48K, (), id="48k"),
+    ],
+)
+def test_pages_are_filled_with_those_that_run_at_full_speed_first(machine, expected):
+    assert machine.pages_to_fill == expected, (
+        "code should go to the pages the ULA does not slow down before the "
+        "odd pages of a 128K, which it does"
+    )

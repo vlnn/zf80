@@ -155,7 +155,7 @@ def _homes(module: Module, codes: dict[str, list[Item]], machine: Machine) -> di
         sizes,
         {name: _words_reached(module.functions[name]) for name in banked},
         {**module.banks, **data},
-        pages=machine.bank_pages,
+        pages=machine.pages_to_fill,
         capacity=PAGE_SIZE,
     )
     return {**module.banks, **floating}

@@ -49,7 +49,8 @@ class PageField:
 @dataclass(frozen=True)
 class Machine:
     """`frame_ticks` is the T-states from one frame interrupt to the next
-    and `line_ticks` those of one scan line."""
+    and `line_ticks` those of one scan line. `contended` are the RAM pages
+    the ULA shares with the screen, where code runs slower."""
 
     name: str
     pages: int
@@ -57,6 +58,7 @@ class Machine:
     z80_hardware: int
     frame_ticks: int = FRAME_OF_A_48K
     line_ticks: int = LINE_OF_A_48K
+    contended: tuple[int, ...] = ()
 
     @property
     def is_paged(self) -> bool:
@@ -87,6 +89,12 @@ class Machine:
         the memory that is always there."""
         fixed = (ALWAYS_AT_4000, ALWAYS_AT_8000)
         return tuple(page for page in range(self.pages) if page not in fixed)
+
+    @property
+    def pages_to_fill(self) -> tuple[int, ...]:
+        """The pages code can be put in, in the order to fill them: those
+        that run at full speed first."""
+        return tuple(sorted(self.bank_pages, key=lambda page: (page in self.contended, page)))
 
     def port_values(self, page: int) -> dict[int, int]:
         return {field.port: field.value_for(page) for field in self.fields}
@@ -134,6 +142,7 @@ SPECTRUM_128K = Machine(
     z80_hardware=4,
     frame_ticks=70_908,
     line_ticks=228,
+    contended=(1, 3, 5, 7),
 )
 SCORPION = Machine(
     "scorpion",

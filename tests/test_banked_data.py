@@ -183,8 +183,9 @@ def test_moved_word_goes_past_a_page_that_data_has_filled():
     org = WINDOW - STACK_ROOM - len(whole.image) + 1
     assembly = compile_source(source, org=org, machine=SPECTRUM_128K)
 
-    assert (assembly.moved, assembly.pages["word:setup"]) == (("setup",), 1), (
-        "page 0 has no room left beside the data, so the moved word should go to page 1"
+    assert (assembly.moved, assembly.pages["word:setup"]) == (("setup",), 4), (
+        "page 0 has no room left beside the data, so the moved word should "
+        "go to page 4, the next one that runs at full speed"
     )
 
 
