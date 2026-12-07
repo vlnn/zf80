@@ -3,13 +3,14 @@
 from dataclasses import dataclass, replace
 from functools import lru_cache
 
-from zf80.instructions import Instruction, Label, size_of
+from zf80.instructions import Instruction, Item, Label, size_of
 from zf80.ir import Call, Function, Load16, Store16
 from zf80.labels import PASSES_PER_ARRIVAL, block_label, is_seldom
 from zf80.levels import DEFAULT, Level
 from zf80.loops import Loop, dominators, natural_loops
 from zf80.regalloc import LOOP_WEIGHT, Allocation, Routines, allocate
 from zf80.regcode import register_code
+from zf80.slots import in_operands
 from zf80.unrolling import known_passes
 
 REMEMBERED = 4096
@@ -103,15 +104,30 @@ def weighted_ticks(allocation: Allocation, level: Level = DEFAULT) -> int:
 
 def estimate(allocation: Allocation, level: Level = DEFAULT) -> Estimate:
     """The weighted T-states of the generated code and its bytes."""
-    weights = label_weights(allocation.function)
+    code = word_code(allocation, level)
+    total = sum(
+        item.opcode.ticks * weight
+        for item, weight in zip(code, _item_weights(code, label_weights(allocation.function)))
+        if isinstance(item, Instruction)
+    )
+    return Estimate(total, size_of(code))
+
+
+def word_code(allocation: Allocation, level: Level = DEFAULT) -> list[Item]:
+    """The word's code, each spill slot inside the load of it that runs most."""
     code = register_code(allocation, level)
-    weight, total = 1, 0
+    return in_operands(code, _item_weights(code, label_weights(allocation.function)))
+
+
+def _item_weights(code: list[Item], weights: dict[str, int]) -> list[int]:
+    """How often each item of the code runs for one run of the word."""
+    weight = 1
+    weighed: list[int] = []
     for item in code:
         if isinstance(item, Label):
             weight = weight_from(item.name, weights, weight)
-        elif isinstance(item, Instruction):
-            total += item.opcode.ticks * weight
-    return Estimate(total, size_of(code))
+        weighed.append(weight)
+    return weighed
 
 
 def label_weights(function: Function) -> dict[str, int]:

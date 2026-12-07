@@ -56,9 +56,9 @@ from zf80.machines import PAGE_AT_START, SPECTRUM_48K, Machine
 from zf80.lower import ENTRY, words_referred_to
 from zf80.errors import CompileError
 from zf80.jumps import shortened
-from zf80.placement import label_weights, placed
+from zf80.placement import label_weights, placed, word_code
 from zf80.regalloc import ABI_REGISTERS
-from zf80.regcode import register_code
+from zf80.slots import slots_in_operands
 from zf80.runtime import (
     COMPACT,
     NEED_THE_FRAME_INTERRUPT,
@@ -191,10 +191,11 @@ def _function_code(
     if allocation is None:
         return list(_code(function, module)), list(_slots(function))
     slots = list(_result_slots(function))
+    code = word_code(allocation, level)
     for slot in allocation.spill_slots:
-        slots += [Label(slot), Space(SLOT_SIZE)]
-    code = shortened(register_code(allocation, level), label_weights(function), level)
-    return code, slots
+        if slot not in slots_in_operands(code):
+            slots += [Label(slot), Space(SLOT_SIZE)]
+    return shortened(code, label_weights(function), level), slots
 
 
 def _switching_pages(

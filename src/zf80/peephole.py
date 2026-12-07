@@ -4,8 +4,19 @@ from collections.abc import Callable, Sequence
 from itertools import islice, takewhile
 
 from zf80.effects import ALL, effect
+from zf80.flow import ENDS, JUMP, JUMPS, RETURN
+from zf80.flow import live_after as _live_after
+from zf80.flow import mnemonic_of as _mnemonic
+from zf80.flow import successors as _successors
 from zf80.instructions import Instruction, Item, Label, instruction
 from zf80.labels import FRAME_COUNTER, is_timing
+from zf80.slots import (
+    on_the_paths_that_lack_them,
+    sunk_to_the_branch_that_loads,
+    without_loads_nothing_reads,
+    without_stores_nothing_loads,
+    without_what_is_already_there,
+)
 
 SINGLES = "ABCDEHL"
 PAIRS = ("BC", "DE", "HL")
@@ -20,11 +31,7 @@ PLAIN_LOADS = (
     | {f"LD {register},n" for register in SINGLES}
     | {f"LD {pair},nn" for pair in PAIRS}
 )
-JUMP = "JP nn"
-JUMPS = "JP"
 CALL = "CALL nn"
-RETURN = "RET"
-ENDS = (RETURN, "HALT")
 ON_ZERO = ("JP Z,nn", "JP NZ,nn")
 COMPARE, MASK, TEST_A = "CP n", "AND n", "OR A"
 BYTE_MASK = 0xFF
@@ -72,10 +79,6 @@ def tidy(items: Sequence[Item], returned: frozenset[str]) -> list[Item]:
         items = improved
 
 
-def _mnemonic(item: Item) -> str | None:
-    return item.opcode.mnemonic if isinstance(item, Instruction) else None
-
-
 def _without_jumps_to_what_follows(items: list[Item]) -> list[Item]:
     return [
         item
@@ -91,29 +94,6 @@ def _jumps_to_what_follows(items: list[Item], index: int) -> bool:
     following = islice(items, index + 1, None)
     labels = takewhile(lambda later: isinstance(later, Label), following)
     return item.operand in {label.name for label in labels}
-
-
-def _positions(items: list[Item]) -> dict[str, int]:
-    return {item.name: index for index, item in enumerate(items) if isinstance(item, Label)}
-
-
-def _successors(items: list[Item]) -> list[tuple[int, ...] | None]:
-    """Where control goes after each item; None where it may leave the word."""
-    positions = _positions(items)
-
-    def after(index: int, item: Item) -> tuple[int, ...] | None:
-        mnemonic = _mnemonic(item) or ""
-        falls_through = (index + 1,) if index + 1 < len(items) else None
-        if mnemonic in ENDS:
-            return ()
-        if not mnemonic.startswith(JUMPS):
-            return falls_through
-        if item.operand not in positions or falls_through is None:
-            return None
-        target = (positions[item.operand],)
-        return target if mnemonic == JUMP else target + falls_through
-
-    return [after(index, item) for index, item in enumerate(items)]
 
 
 def _without_repeated_loads(items: list[Item]) -> list[Item]:
@@ -173,38 +153,6 @@ def _without_dead_loads(items: list[Item], returned: frozenset[str]) -> list[Ite
 def _loads_unread(item: Item, read_later: frozenset[str]) -> bool:
     mnemonic = _mnemonic(item)
     return mnemonic in PLAIN_LOADS and not effect(mnemonic).writes & read_later
-
-
-def _live_after(items: list[Item], returned: frozenset[str]) -> list[frozenset[str]]:
-    """Registers that may be read after each item before being overwritten."""
-    successors = _successors(items)
-    before: list[frozenset[str]] = [frozenset()] * len(items)
-    after: list[frozenset[str]] = [frozenset()] * len(items)
-    changed = True
-    while changed:
-        changed = False
-        for index in reversed(range(len(items))):
-            leaving = successors[index]
-            after[index] = (
-                ALL
-                if leaving is None
-                else frozenset().union(*(before[later] for later in leaving))
-            )
-            live = _live_before(after[index], _mnemonic(items[index]), returned)
-            if live != before[index]:
-                before[index], changed = live, True
-    return after
-
-
-def _live_before(
-    after: frozenset[str], mnemonic: str | None, returned: frozenset[str]
-) -> frozenset[str]:
-    if mnemonic is None:
-        return after
-    if mnemonic == RETURN:
-        return returned
-    reads, writes = effect(mnemonic)
-    return after - writes | reads
 
 
 def _instruction_after(items: list[Item], index: int) -> Instruction | None:
@@ -628,10 +576,15 @@ STEPS: tuple[Step, ...] = (
     _without_idle_arithmetic,
     _with_masks_joined,
     _without_reloads,
+    without_what_is_already_there,
+    without_stores_nothing_loads,
+    on_the_paths_that_lack_them,
+    sunk_to_the_branch_that_loads,
 )
 STEPS_BY_WHAT_IS_READ_LATER = (
     _reading_zero_from_the_subtraction,
     _with_bytes_moved,
     _with_constants_where_wanted,
     _without_dead_loads,
+    without_loads_nothing_reads,
 )
