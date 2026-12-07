@@ -11,11 +11,12 @@ from zf80.induction import (
     scaled_reductions,
 )
 from zf80.ir import Function, Module
-from zf80.labels import block_label
+from zf80.labels import block_label, data_label
 from zf80.levels import DEFAULT, Level
 from zf80.lower import ENTRY
 from zf80.optimize import tidied
 from zf80.placement import Estimate, block_weights, estimate, placed
+from zf80.reuse import reading_once, summed_once
 from zf80.unrolling import repeatable, repeated, unrollable, unrolled
 
 
@@ -28,8 +29,9 @@ def tuned(
     """`measured` maps block labels to how often each block ran; without it
     the pass counts are estimated from the loops. With `trusting_layout`
     off, no rewrite is tried that assumes where the data ends up."""
+    extents = {data_label(name): len(content) for name, content in module.data.items()}
     functions = {
-        name: _tuned(_weighed(function, measured), name == ENTRY, level, trusting_layout)
+        name: _tuned(_weighed(function, measured), name == ENTRY, level, trusting_layout, extents)
         for name, function in module.functions.items()
     }
     return replace(module, functions=functions)
@@ -57,18 +59,43 @@ def _estimated(function: Function, is_entry: bool, level: Level) -> Estimate:
 
 
 def _tuned(
-    function: Function, is_entry: bool, level: Level, trusting_layout: bool = True
+    function: Function,
+    is_entry: bool,
+    level: Level,
+    trusting_layout: bool = True,
+    extents: Mapping[str, int] | None = None,
 ) -> Function:
+    """`extents` gives the size of each piece of data by its label, which
+    tells stores to one piece from fetches of another."""
     best, cost = function, _estimated(function, is_entry, level)
     while True:
-        costs = [
-            (_estimated(rewrite, is_entry, level), rewrite)
-            for rewrite in _rewrites(best, level.unroll_limit, trusting_layout)
-        ]
-        choice = worth_most(cost, [found for found, _ in costs], level.ticks_per_byte)
-        if choice is None:
+        chosen = _first_that_pays(best, cost, is_entry, level, trusting_layout, extents or {})
+        if chosen is None:
             return best
-        cost, best = costs[choice]
+        cost, best = chosen
+
+
+def _first_that_pays(
+    function: Function,
+    cost: Estimate,
+    is_entry: bool,
+    level: Level,
+    trusting_layout: bool,
+    extents: Mapping[str, int],
+) -> tuple[Estimate, Function] | None:
+    """The rewrite worth most among those of a loop, or, when none of
+    those pays, among those that reuse a cell or a sum. Reuse holds
+    values in registers, so the loops are given theirs first."""
+    kinds = (
+        _loop_rewrites(function, level.unroll_limit, trusting_layout),
+        _reuse_rewrites(function, extents),
+    )
+    for rewrites in kinds:
+        costs = [(_estimated(rewrite, is_entry, level), rewrite) for rewrite in rewrites]
+        choice = worth_most(cost, [found for found, _ in costs], level.ticks_per_byte)
+        if choice is not None:
+            return costs[choice]
+    return None
 
 
 def _on_pointers(function: Function, trusting_layout: bool) -> Iterator[Function]:
@@ -103,7 +130,12 @@ def worth_most(now: Estimate, rewrites: Sequence[Estimate], ticks_per_byte: int)
     return max(worthwhile, key=rate, default=None)
 
 
-def _rewrites(
+def _reuse_rewrites(function: Function, extents: Mapping[str, int]) -> Iterator[Function]:
+    yield from map(tidied, reading_once(function, extents))
+    yield from map(tidied, filter(None, [summed_once(function)]))
+
+
+def _loop_rewrites(
     function: Function, unroll_limit: int, trusting_layout: bool = True
 ) -> Iterator[Function]:
     for reduced in map(tidied, (*reductions(function), *scaled_reductions(function))):
