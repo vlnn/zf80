@@ -12,10 +12,18 @@ from zf80.placement import block_weights
 from zf80.runtime import is_routine
 
 STACK_ROOM = 256
+STACK_MARGIN = 8
 WORTH_A_PAGE = 24
 MOST_PUT_BACK_TRIES = 8
 
 Build = TypeVar("Build")
+
+
+def stack_room(need: int | None) -> int:
+    """The bytes left to the stack below the paged window: what the call
+    graph says the stack needs and a margin for whoever loads the
+    program, or the old fixed guess where nothing bounds the need."""
+    return STACK_ROOM if need is None else need + STACK_MARGIN
 
 
 class PagesFull(ValueError):

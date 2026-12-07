@@ -1,6 +1,6 @@
 import pytest
 
-from zf80.banking import STACK_ROOM
+from zf80.banking import stack_room
 from zf80.compiler import compile_source
 from zf80.errors import CompileError
 from zf80.harness import run_image
@@ -180,11 +180,12 @@ def test_moved_word_goes_past_a_page_that_data_has_filled():
         ": main seed @ setup 100 times step next first + ;"
     )
     whole = compile_source(source, machine=SPECTRUM_128K)
-    org = WINDOW - STACK_ROOM - len(whole.image) + 1
+    org = WINDOW - stack_room(whole.stack_need) - len(whole.image) + 1
     assembly = compile_source(source, org=org, machine=SPECTRUM_128K)
 
-    assert (assembly.moved, assembly.pages["word:setup"]) == (("setup",), 1), (
-        "page 0 has no room left beside the data, so the moved word should go to page 1"
+    assert (assembly.moved, assembly.pages["word:setup"]) == (("setup",), 4), (
+        "page 0 has no room left beside the data, so the moved word should "
+        "go to page 4, the next one that runs at full speed"
     )
 
 

@@ -7,7 +7,7 @@ from runtime_models import DIVISIONS, EXPECTED
 from zf80 import runtime
 from zf80.harness import run_image
 from zf80.instructions import Bytes, Label, assemble, instruction
-from zf80.labels import FRAME_COUNTER, word_label
+from zf80.labels import FRAME_COUNTER, PAGE_IN, PAGE_NOW, word_label
 
 ORG = 0x8000
 SMALL = (1, 2, 7, 100, 128)
@@ -146,10 +146,18 @@ def test_port_in_routine_returns_the_answer_of_the_port_in_bc_as_a_byte(table, p
 def test_routines_that_touch_the_machine_are_marked_as_acting():
     acting = {name for name, routine in runtime.ROUTINES.items() if routine.acts}
 
-    assert acting == {runtime.PORT_OUT, runtime.PORT_IN, runtime.SYNC, runtime.FRAMES}, (
-        "port access, waiting for a frame and reading the frame counter do "
-        "something besides computing, so a call to one must never be "
-        "dropped or worked out when compiling"
+    assert acting == {
+        runtime.PORT_OUT,
+        runtime.PORT_IN,
+        runtime.SYNC,
+        runtime.FRAMES,
+        runtime.PAGE_READ,
+        runtime.PAGE_WRITE,
+    }, (
+        "port access, waiting for a frame, reading the frame counter and "
+        "reading or changing the page in the window do something besides "
+        "computing, so a call to one must never be dropped or worked out "
+        "when compiling"
     )
 
 
@@ -236,8 +244,15 @@ def test_routine_leaves_the_pairs_it_is_not_said_to_change(name, compact):
         instruction("CALL nn", word_label(name)),
         instruction("RET"),
     ]
-    counter = [Label(FRAME_COUNTER), Bytes(bytes(2))]
-    image = assemble([*caller, *table[name].items, *counter], ORG).image
+    beside = [
+        Label(FRAME_COUNTER),
+        Bytes(bytes(2)),
+        Label(PAGE_NOW),
+        Bytes(bytes(1)),
+        Label(PAGE_IN),
+        instruction("RET"),
+    ]
+    image = assemble([*caller, *table[name].items, *beside], ORG).image
     registers = run_image(image, ORG).registers
     after = {"HL": registers.hl, "DE": registers.de, "BC": registers.bc}
     left = EVERY_PAIR - runtime.pairs_changed_by(name, compact)

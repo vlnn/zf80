@@ -9,7 +9,7 @@ BWV 775.
 uv run zf80 examples/plasma-128k/plasma-128k.zf --machine 128k -o plasma-128k.z80
 ```
 
-The build takes about six seconds and gives 2 146 bytes of code and data,
+The build takes about 22 seconds and gives 2 136 bytes of code and data,
 1 248 of them the song. The comparisons with zt on this page were made at
 commit 22fe75d; the sizes and times are of the program as it is now.
 

@@ -41,7 +41,10 @@ cells: counts
 variable filler
 
 : flip ( -- )                   io.speaker 16 xor  dup to io.speaker  io.border-colour or  #FE p! ;
-: tone ( count delay -- )       count times  flip  delay times  i filler c!  next  next ; noinline
+\ 0 PAUSE is no code. It keeps the loops as they are written, which the
+\ tables above count on.
+: tone ( count delay -- )
+    count times  0 pause  flip  delay times  0 pause  i filler c!  next  next ; noinline
 : beep ( duration pitch -- )
     35 + 2*
     dup counts + @  rot um*  16 * swap 4096 u/ +

@@ -273,7 +273,8 @@ class Assembly:
     """`timing` gives the T-states of the instruction at each location,
     `banks` what goes into each RAM page from the window's start, `pages`
     the page of each label that is in one, and `moved` the words the
-    compiler itself placed in pages."""
+    compiler itself placed in pages. `stack_need` is the most bytes its
+    stack holds at once, or None when that has no bound or was not asked."""
 
     org: int
     image: bytes
@@ -282,6 +283,7 @@ class Assembly:
     banks: dict[int, bytes] = field(default_factory=dict)
     pages: dict[str, int] = field(default_factory=dict)
     moved: tuple[str, ...] = ()
+    stack_need: int | None = None
 
     def location(self, label: str) -> int:
         return location(self.pages.get(label), self.symbols[label])

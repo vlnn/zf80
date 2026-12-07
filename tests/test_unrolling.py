@@ -5,6 +5,7 @@ from ir_interpreter import run_function
 from programs import PROGRAMS
 
 from zf80.codegen import generate
+from zf80.compiler import compile_source
 from zf80.harness import run_image
 from zf80.instructions import assemble
 from zf80.ir import Call, Load8
@@ -18,7 +19,9 @@ from zf80.tuning import tuned
 from zf80.unrolling import (
     Counted,
     Repeated,
+    counts_down,
     known_passes,
+    odd_pass_first,
     repeatable,
     repeated,
     unrollable,
@@ -210,7 +213,19 @@ def test_repeating_a_loop_that_was_repeated_before_preserves_results(source, exp
         pytest.param(BUFFER_SUM.format(n=7), PLENTY, [], id="an-odd-count"),
         pytest.param(BUFFER_SUM.format(n=16), 12, [2], id="two-copies-just-fit"),
         pytest.param(BUFFER_SUM.format(n=16), 11, [], id="two-copies-do-not-fit"),
-        pytest.param("create b 1 allot : main 0 b c@ times 1+ next ;", PLENTY, [], id="unknown-count"),
+        pytest.param("create b 1 allot : main 0 b c@ times 1+ next ;", PLENTY, [2], id="unknown-count"),
+        pytest.param(
+            "create b 1 allot : main 0 b c@ times 1+ next ;",
+            12,
+            [2],
+            id="unknown-count-whose-three-copies-just-fit",
+        ),
+        pytest.param(
+            "create b 1 allot : main 0 b c@ times 1+ next ;",
+            11,
+            [],
+            id="unknown-count-with-no-room-for-the-pass-left-over",
+        ),
         pytest.param(
             "create b 1 allot : main b c@ 3 times 16 times 1+ next next ;",
             PLENTY,
@@ -222,9 +237,12 @@ def test_repeating_a_loop_that_was_repeated_before_preserves_results(source, exp
 def test_repeatable_offers_the_factors_that_divide_a_count_and_fit(source, limit, expected):
     main = main_of(source)
 
-    assert [candidate.factor for candidate in repeatable(main, limit)] == expected, (
+    offered = repeatable(main, limit)
+
+    assert [c.factor for c in offered if not c.keeps_counter] == expected, (
         "repeatable should offer to double the body of a loop whose count "
-        "is even, leaves at least two rounds, and whose two copies fit the limit"
+        "is even and leaves at least two rounds, or is not known, and whose "
+        "copies fit the limit"
     )
 
 
@@ -297,3 +315,209 @@ def test_small_level_does_not_repeat_loop_bodies():
     blocks = [len(module.functions["main"].blocks) for module in (plain, tuned(plain, SMALL))]
 
     assert blocks[1] <= blocks[0], "-Os should not copy the body of a loop"
+
+
+SUM_TO = "create n {count} , : main 0 n @ times i 1+ + next ;"
+
+
+def counting_loops(function, keeps_counter=False):
+    """Every loop that counts down, as one to run in rounds whatever its count."""
+    for loop in natural_loops(function):
+        if counts_down(function, loop):
+            yield Repeated(loop, None, 2, keeps_counter)
+
+
+def even_loops(function):
+    for loop in natural_loops(function):
+        passes = known_passes(function, loop)
+        if passes and passes % 2 == 0:
+            yield Repeated(loop, passes, 2, keeps_counter=True)
+
+
+@pytest.mark.parametrize(("source", "expected"), PROGRAMS)
+@pytest.mark.parametrize("tidy", [False, True], ids=["raw", "tidied"])
+@pytest.mark.parametrize(
+    "candidates",
+    [even_loops, lambda function: counting_loops(function, keeps_counter=True)],
+    ids=["even-count", "odd-pass-first"],
+)
+def test_testing_the_counter_every_second_pass_preserves_results(source, expected, tidy, candidates):
+    module = optimized(source)
+    results = set()
+    for name, function in module.functions.items():
+        for candidate in candidates(function):
+            rewritten = repeated(function, candidate)
+            functions = module.functions | {name: tidied(rewritten) if tidy else rewritten}
+            results.add(run_function(replace(module, functions=functions), "main"))
+
+    assert results <= {expected}, (
+        "a loop that tests its own counter once for two passes should "
+        "compute what the loop computed"
+    )
+
+
+@pytest.mark.parametrize("count", range(10))
+def test_a_count_read_from_memory_runs_its_odd_pass_before_rounds_on_its_own_counter(count):
+    module = optimized(SUM_TO.format(count=count))
+    main = module.functions["main"]
+    (candidate,) = counting_loops(main, keeps_counter=True)
+    rewritten = tidied(repeated(main, candidate))
+    (loop,) = [loop for loop in natural_loops(rewritten) if loop.header == candidate.loop.header]
+    header = next(block for block in rewritten.blocks if block.name == loop.header)
+
+    assert (run_function(replace(module, functions={"main": rewritten}), "main"), len(header.params)) == (
+        (count * (count + 1) // 2,),
+        2,
+    ), f"{count} passes should add up 1 to {count} with no counter beside the loop's own"
+
+
+def test_repeatable_offers_every_loop_both_with_a_counter_for_rounds_and_with_its_own():
+    offered = list(repeatable(main_of(BUFFER_SUM.format(n=16)), PLENTY))
+
+    assert [(c.factor, c.keeps_counter) for c in offered] == [(2, False), (2, True)], (
+        "the tuner should be given both ways of counting the rounds to weigh"
+    )
+
+
+@pytest.mark.parametrize(("source", "expected"), PROGRAMS)
+@pytest.mark.parametrize("tidy", [False, True], ids=["raw", "tidied"])
+def test_rounds_followed_by_the_pass_left_over_preserve_results(source, expected, tidy):
+    module = optimized(source)
+    results = set()
+    for name, function in module.functions.items():
+        for candidate in counting_loops(function):
+            rewritten = repeated(function, candidate)
+            functions = module.functions | {name: tidied(rewritten) if tidy else rewritten}
+            results.add(run_function(replace(module, functions=functions), "main"))
+
+    assert results <= {expected}, (
+        "a loop run in rounds of two with the odd pass after them should "
+        "compute what the loop computed, whatever its count"
+    )
+
+
+@pytest.mark.parametrize(("source", "expected"), PROGRAMS)
+def test_rounds_of_rounds_with_what_is_left_over_preserve_results(source, expected):
+    module = optimized(source)
+    results = set()
+    for name, function in module.functions.items():
+        for candidate in counting_loops(function):
+            once = tidied(repeated(function, candidate))
+            for again in counting_loops(once):
+                functions = module.functions | {name: tidied(repeated(once, again))}
+                results.add(run_function(replace(module, functions=functions), "main"))
+
+    assert results <= {expected}, (
+        "rounds of four with up to three passes left over should compute "
+        "what the loop computed"
+    )
+
+
+@pytest.mark.parametrize("count", range(10))
+def test_a_count_read_from_memory_runs_every_pass_once(count):
+    module = optimized(SUM_TO.format(count=count))
+    main = module.functions["main"]
+    (candidate,) = counting_loops(main)
+    once = tidied(repeated(main, candidate))
+    (again,) = [c for c in counting_loops(once) if c.loop.header == candidate.loop.header]
+    results = {
+        run_function(replace(module, functions={"main": rewritten}), "main")
+        for rewritten in (once, tidied(repeated(once, again)))
+    }
+
+    assert results == {(count * (count + 1) // 2,)}, (
+        f"{count} passes in rounds of two or four should add up 1 to {count}"
+    )
+
+
+def test_rounds_of_an_unknown_count_start_at_half_of_it_and_test_its_low_bit():
+    main = main_of(SUM_TO.format(count=5))
+    (candidate,) = counting_loops(main)
+    rewritten = repeated(main, candidate)
+    ops = [
+        getattr(item, "op", None)
+        for block in rewritten.blocks
+        if block.name not in candidate.loop.blocks and ".copy" not in block.name
+        for item in block.instructions
+    ]
+
+    assert ("shr1" in ops, "and" in ops) == (True, True), (
+        "the rounds should be counted from half the count, and the pass "
+        "left over run when the count's low bit is set"
+    )
+
+
+@pytest.mark.parametrize("count", [5, 7, 9, 31])
+def test_an_odd_count_runs_one_pass_and_then_rounds(count):
+    module = optimized(BUFFER_SUM.format(n=count))
+    main = module.functions["main"]
+    ((header, peeled),) = odd_pass_first(main, PLENTY)
+    peeled = tidied(peeled)
+    (loop,) = [loop for loop in natural_loops(peeled) if loop.header == header]
+    candidate, _ = repeatable(peeled, PLENTY)
+    in_rounds = [
+        tidied(repeated(peeled, replace(candidate, keeps_counter=keeps)))
+        for keeps in (False, True)
+    ]
+    results = {
+        run_function(replace(module, functions={"main": rewritten}), "main")
+        for rewritten in (main, peeled, *in_rounds)
+    }
+
+    assert (known_passes(peeled, loop), candidate.factor, len(results)) == (count - 1, 2, 1), (
+        f"with one pass written out first the loop should count {count - 1} "
+        "passes, take rounds of two, and compute what it computed"
+    )
+
+
+@pytest.mark.parametrize(
+    ("source", "limit"),
+    [
+        pytest.param(BUFFER_SUM.format(n=16), PLENTY, id="an-even-count"),
+        pytest.param(BUFFER_SUM.format(n=3), PLENTY, id="one-round-is-not-a-loop"),
+        pytest.param(BUFFER_SUM.format(n=7), 17, id="three-copies-do-not-fit"),
+        pytest.param("create b 1 allot : main 0 b c@ times 1+ next ;", PLENTY, id="unknown-count"),
+        pytest.param(": main 0 7 times 5 + next ;", PLENTY, id="a-pass-that-would-be-worked-out-now"),
+    ],
+)
+def test_no_odd_pass_is_written_out_where_it_would_not_leave_rounds_that_fit(source, limit):
+    assert list(odd_pass_first(main_of(source), limit)) == [], (
+        "odd_pass_first should offer nothing for an even or unknown count, "
+        "for fewer than two rounds, for copies past the limit, or for a "
+        "loop that takes only constants"
+    )
+
+
+@pytest.mark.parametrize("count", [0, 1, 2, 3, 6, 7])
+def test_a_compiled_loop_of_unknown_count_runs_every_pass(count):
+    source = (
+        f"create n {count} , create t 32 allot "
+        ": main ( -- sum ) n @ times i 3 * t i 2* + ! next 0 7 times t i 2* + @ + next ;"
+    )
+    assembly = compile_source(source)
+
+    run = run_image(assembly.image, assembly.org)
+
+    assert run.registers.hl == sum(3 * i for i in range(count)), (
+        f"a loop of {count} passes should store 3 * i for every i below {count}"
+    )
+
+
+WAITS = "create n 200 , variable filler : main ( -- ) n @ times {} i filler c! next ;"
+
+
+@pytest.mark.parametrize(
+    ("marker", "offered"),
+    [
+        pytest.param("", True, id="no-pause"),
+        pytest.param("0 pause", False, id="pause-of-nothing"),
+        pytest.param("8 pause", False, id="pause"),
+    ],
+)
+def test_a_loop_with_a_pause_even_of_nothing_is_never_run_in_rounds(marker, offered):
+    main = main_of(WAITS.format(marker))
+
+    assert bool(list(repeatable(main, PLENTY))) == offered, (
+        "a loop timed by hand should be offered no rounds, and 0 PAUSE "
+        "should mark it as one though it is no code"
+    )

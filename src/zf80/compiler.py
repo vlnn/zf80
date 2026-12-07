@@ -3,7 +3,7 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass, replace
 from pathlib import Path
 
-from zf80.banking import STACK_ROOM, PagesFull, coldest_first, fitted
+from zf80.banking import PagesFull, coldest_first, fitted, stack_room
 from zf80.codegen import generate
 from zf80.harness import executed
 from zf80.instructions import (
@@ -21,6 +21,7 @@ from zf80.machines import SPECTRUM_48K, Machine
 from zf80.optimize import optimize
 from zf80.parser import parse
 from zf80.profile import block_counts
+from zf80.stack import stack_need
 from zf80.tuning import tuned
 
 DEFAULT_ORG = 0x8000
@@ -106,8 +107,11 @@ def _builder(
             return assembled(finished(optimized, False))
 
     def assembled(module: Module) -> _Built:
-        assembly = assemble(generate(module, level, machine), org)
-        return _Built(replace(assembly, moved=module.floating), module)
+        items = generate(module, level, machine)
+        assembly = replace(
+            assemble(items, org), moved=module.floating, stack_need=stack_need(items)
+        )
+        return _Built(assembly, module)
 
     return built
 
@@ -135,16 +139,18 @@ def _resident_end(assembly: Assembly) -> int:
 
 def _resident_limit(assembly: Assembly, machine: Machine) -> int:
     """Where what is always in memory has to end: below the stack's room
-    on a paged machine, and below the interrupt jump in a program that
-    has the frame interrupt set up."""
-    below_the_stack = WINDOW - STACK_ROOM if machine.is_paged else MEMORY_SIZE
+    on a paged machine, which is what the program's own calls need, and
+    below the interrupt jump in a program that has the frame interrupt
+    set up."""
+    room = stack_room(assembly.stack_need)
+    below_the_stack = WINDOW - room if machine.is_paged else MEMORY_SIZE
     if INTERRUPT_HANDLER in assembly.symbols:
         return min(below_the_stack, machine.interrupt_jump)
     return below_the_stack
 
 
 def _leaves_the_window(built: _Built) -> bool:
-    return _resident_end(built.assembly) <= WINDOW - STACK_ROOM
+    return _resident_end(built.assembly) <= WINDOW - stack_room(built.assembly.stack_need)
 
 
 def _calls_of_movable_words(lowered: Module, build: _Builder, machine: Machine) -> dict[str, int]:

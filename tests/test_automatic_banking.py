@@ -1,7 +1,7 @@
 import pytest
 from programs import PROGRAMS
 
-from zf80.banking import MOST_PUT_BACK_TRIES, STACK_ROOM, PagesFull, coldest_first, fitted
+from zf80.banking import MOST_PUT_BACK_TRIES, PagesFull, coldest_first, fitted, stack_room
 from zf80.compiler import compile_source, measured_block_counts
 from zf80.harness import run_image
 from zf80.instructions import WINDOW, ImageTooLarge
@@ -9,7 +9,11 @@ from zf80.lower import lower
 from zf80.machines import SCORPION, SPECTRUM_48K, SPECTRUM_128K
 from zf80.parser import parse
 
-RESIDENT_END = WINDOW - STACK_ROOM
+
+
+def resident_end(assembly):
+    """Where what is always in memory has to end for this program's stack."""
+    return WINDOW - stack_room(assembly.stack_need)
 BODY = "3 * 7 + dup 5 * xor " * 6
 PAGED = [SPECTRUM_128K, SCORPION]
 
@@ -175,7 +179,7 @@ def test_fitted_gives_up_when_moving_everything_is_not_enough():
 def overflowing(source, machine, by):
     """The program built where all of it resident would be `by` bytes too long."""
     whole = compile_source(source)
-    org = RESIDENT_END - len(whole.image) + by
+    org = resident_end(whole) - len(whole.image) + by
     return compile_source(source, org=org, machine=machine)
 
 
@@ -209,7 +213,7 @@ def test_program_with_words_moved_computes_what_it_did_before(machine, by):
 
     assert (
         result(assembly, machine),
-        assembly.org + len(assembly.image) <= RESIDENT_END,
+        assembly.org + len(assembly.image) <= resident_end(assembly),
     ) == (run_image(whole.image, whole.org).word(whole.symbols["slot:main.r0"]), True), (
         "moving words to pages should leave the result alone and leave room "
         "for the stack below the window"
@@ -286,7 +290,8 @@ MISJUDGED = " ".join(
 
 
 def org_overflowing(source, by):
-    return RESIDENT_END - len(compile_source(source).image) + by
+    whole = compile_source(source)
+    return resident_end(whole) - len(whole.image) + by
 
 
 def test_loop_of_unknown_length_is_guessed_shorter_than_twenty_passes():

@@ -52,6 +52,15 @@ def spill_slot(function: str, value: Value) -> str:
     return f"slot:{function}.s{value.id}"
 
 
+SPILL_SLOT = re.compile(r"slot:.*\.s\d+")
+
+
+def is_spill_slot(label: object) -> bool:
+    """Whether the label is the slot of a spilled value, which only the
+    word's own loads and stores of it reach."""
+    return isinstance(label, str) and SPILL_SLOT.fullmatch(label) is not None
+
+
 def result_slot(function: str, index: int) -> str:
     return f"slot:{function}.r{index}"
 

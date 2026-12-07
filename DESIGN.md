@@ -1782,37 +1782,136 @@ before the last record.
   HL would be a byte and 4 T-states less. A port number that stays the
   same round a loop is loaded into BC on every pass.
 
+**After milestone 7: what came next.** The six entries that stood under
+"What comes next" are worked through. The fifteen kernels:
+
+| | T-states before | Now | Of x80cc before | Now | Bytes before | Now |
+|---|---:|---:|---:|---:|---:|---:|
+| k_columns | 142 134 | 135 498 | 0.93 | 0.89 | 170 | 164 |
+| k_long | 21 507 | 12 704 | 0.40 | 0.24 | 225 | 198 |
+| k_muldiv | 122 253 | 121 659 | 0.68 | 0.67 | 289 | 287 |
+| k_sieve | 233 083 | 203 131 | 1.05 | 0.91 | 138 | 133 |
+| k_sort | 146 544 | 118 884 | 0.95 | 0.77 | 244 | 316 |
+| k_string | 70 114 | 69 906 | 0.94 | 0.94 | 121 | 113 |
+| k_struct | 8 359 | 7 242 | 0.94 | 0.81 | 154 | 138 |
+| The fifteen | 1 163 912 | 1 088 942 | 0.892 | 0.835 | 1 974 | 1 982 |
+
+The other eight cost what they did. At `-Os` the suite is at 1.007× in
+1 223 bytes, at `-O3` at 0.823× in 4 479.
+
+- **Scaled induction variables** (`induction.py`). Every value of a loop
+  is read as scale × variable + offset + one fixed addend. The values
+  with one scale and one addend, such as the fields of record `i`, share
+  a parameter stepped by scale × step, and each is that parameter moved
+  on by its offset. A counted loop can now end on a value stepped by
+  another amount than the counter's, when the count is known and the
+  value does not come round again. k_struct written with
+  `i 5 * points +` costs 7 370 where it cost 10 521, within 2% of the
+  stepped port, which a test holds it to. The port itself went from
+  8 359 to 7 630 because its loops now end on their pointers. In k_long the low cell of `i 1000 um*` is
+  stepped by 1000: 21 507 to 14 114.
+- **A value in a register on one path and in memory on another**
+  (`slots.py`). The allocator still keeps a spilled value in memory for
+  its whole life. What changed is where the loads and stores stand, and
+  that is settled on the word's machine code, where it can be seen
+  which pair still holds what. A load of a spill slot goes where the
+  pair holds the slot's value however control arrived, and moves to the
+  one way in that lost it where the others kept it. A store goes where
+  the slot already holds the value or nothing loads it again, moves to
+  the one way in that made a new value, and sinks past a conditional
+  jump to the side that loads the slot. k_sieve neither stores nor
+  loads its outer pointer on a pass that skips the inner loop: 233 083
+  to 205 883. This does not make the allocator split a value's life: a
+  pair it gave to something else on the cold path is still lost.
+- **Cheaper spills.** A slot's two bytes are the operand of the load of
+  it that runs most, `LD pair,nn` under the slot's label, 10 T-states
+  where `LD HL,(nn)` takes 16 and `LD DE,(nn)` 20; the estimate sees it.
+  A value stored at the bottom of a loop is not loaded by the test
+  copied there, which is the first rule above. k_sort 146 544 to
+  137 922, k_long 14 114 to 12 704. **Not done:** byte slots read
+  through A. A spilled byte still takes a pair and a cell's slot.
+- **Reading memory once** (`reuse.py`). A cell or byte that was fetched
+  or stored is known until a store that may be to the same place, a
+  call of a word, or a change of page. A fetch of it is then the value
+  at hand, and a store of what it holds is dropped. Where the ways into
+  a block bring different values the block takes the cell's value as a
+  parameter, and a branch hands it over by way of a new block. Two
+  places are told apart when they are one address moved by amounts that
+  do not overlap, or lie inside two pieces of data. An operation on the
+  same two values as one that always runs first is that one's result.
+  Both are rewrites the tuner weighs, tried once no rewrite of a loop
+  pays. The gain on the kernels is small, 296 T-states in k_sort,
+  because the values then want registers: k_bits with `left` and `buf`
+  held needs a fourth pair, and with either one alone the estimate is a
+  quarter worse.
+- **More loops in rounds** (`unrolling.py`). An odd count has its first
+  pass written out and takes rounds after it. A count that is not known
+  takes rounds of two counted from half of it, then the pass left over
+  when its low bit is set. Either can instead keep the counter it has
+  and test it every second pass, with the odd pass of an unknown count
+  run first; the tuner is offered both. k_sort's inner loop tests its
+  counter every second pass: 137 626 to 118 884, and 97 bytes more.
+- **`0 PAUSE` marks a loop as timed by hand.** At `-O3` the beeper's
+  delay loop, whose count is not known, was run two passes to a test and
+  every note came out a fourth sharp. A loop with a `PAUSE` in it was
+  already compiled as written; `0 PAUSE` is no code and now does the
+  same. `TONE` says it in both its loops.
+- **A page chosen at run time** (section 14.2). `n PAGED word` is the
+  page read, the page changed, an ordinary call and the page changed
+  back, so the word may be written into its caller. It needs the paging
+  routine in resident memory whether or not any word has an entry.
+  `pages.move` in the library copies between pages by way of 64 bytes
+  of resident memory.
+- **Racing settings** (`racing.py`). When `--tune FILE` first measures a
+  program it builds and runs it as its level has it, then with words
+  over 8 and over 24 instructions kept calls, with no test copied to a
+  loop's bottom, and with no loop written out, each build tuned by its
+  own counts. The fastest wins, the level as it is on a tie, and its
+  settings go into FILE with the counts. `-Os` is not raced.
+- **Uncontended pages first.** A machine names its contended pages, the
+  odd ones for the 128K. Moved words fill pages 0, 4 and 6 before 1, 3
+  and 7. The harness still counts no contention.
+- **The stack's room from the call graph** (`stack.py`). The deepest the
+  stack can get is read off the program's machine code: every way
+  through the calls, what is pushed, two bytes a return address, the
+  frame interrupt on top, and a call through a vector as the deepest
+  word whose address is taken. Resident memory may end below that and a
+  margin of 8 bytes. A word that reaches itself has no bound, and then
+  the 256 bytes stand, as for k_fib. Thirteen kernels need 4 bytes and
+  k_muldiv 10; the plasma needs 16 and Mined Out 30.
+- **What it costs to build.** Every rewrite the tuner weighs is a word
+  placed, and there are more of them: the plasma builds in 22 seconds
+  where it took 7, Mined Out in 22 where it took 8, and the Tetris in
+  about 340 where it took 190. The plasma is 2 136 bytes where it was
+  2 146, Mined Out 16 274 where it was 16 466, the Tetris 6 217 where it
+  was 6 412. Their T-states were not measured again; the tests that play
+  them against their references pass.
+
 ### What comes next
 
-**Where the par gate stands.** The suite is at 0.892× of x80cc at `-O2`
-and no kernel is over 1.05×. The tests enforce both conditions.
+**Where the par gate stands.** The suite is at 0.835× of x80cc at `-O2`
+and no kernel is over 0.98×. The tests enforce the two conditions of
+section 2.2.
 
-0. **A value in a register on one path and in memory on another.** The
-   allocator keeps a spilled value in memory for its whole life. k_sieve
-   stores and reloads its outer pointer on every pass for the sake of an
-   inner loop entered on one pass in six (33 000 T-states). The other
-   kernels that spill, k_sort, k_string, k_bits, k_long and k_calls, may
-   gain from the same.
-1. **Scaled induction variables.** A value that is linear in a loop
-   counter, such as `i 5 * base +`, becomes a stepped pointer. This takes
-   the indexed k_struct from 1.22× to about where the stepped port is,
-   and applies to every array of cells or records.
-2. **Cheaper spills.** A spill slot becomes the operand of the instruction
-   that reads it (`LD HL,nn` patched in place, 10 T-states against 16 or
-   20), which the design allows everywhere. Byte values get byte slots
-   read through A. A value stored at the bottom of a loop is not loaded
-   again by the test copied there. Touches every kernel that spills:
-   k_long, k_sort, k_sieve, k_string, k_bits, k_calls.
-3. **Reading memory once.** Value numbering for sums, and reuse of a
-   fetched cell or byte while no store can have changed it (k_sort's swap,
-   k_columns' double `C@`).
-4. **More for loops in rounds.** An odd count, with the odd pass written
-   out before the rounds. A count that is not constant, with the rounds
-   followed by the passes left over.
-5. **What milestone 7 left.** A page chosen at run time (section 14.2).
-   Racing a few global settings in the emulator for programs that
-   terminate. Preferring uncontended pages. Sizing the stack's room from
-   the call graph.
+0. **Build time.** A build is two to three times as long as it was. The
+   tuner places a word afresh for every rewrite it weighs. Rewrites of
+   one loop could be weighed on that loop alone, and a placement could
+   start from the last one.
+1. **Splitting a value's life in the allocator.** The loads and stores
+   of a spilled value are now on the paths that need them, but the
+   allocator does not know that, and gives the pair away where it could
+   have kept the value. It also cannot carry a byte in a single
+   register round a loop beside three pairs, which is what k_bits wants
+   for `left` and `buf`.
+2. **Byte slots read through A,** left from "Cheaper spills".
+3. **What section 14.2 left open.** Nothing checks an address handed to
+   a `PAGED` word, nothing lays two pages out alike, and the 128K's
+   second screen is not touched.
+4. **Contention in the harness,** so that what the pages cost can be
+   measured and not only avoided.
+5. **The interrupt table and the stack.** The table lies 255 bytes
+   below the window whatever the stack needs, and a 48K program's stack
+   is not kept clear of its data.
 
 Debts to clear along the way, none of them tied to a kernel:
 
@@ -1832,6 +1931,11 @@ Debts to clear along the way, none of them tied to a kernel:
   pressure is left.
 - Merging blocks and threading branches still rescan a word once per
   step, which is what is left of the slowness on large words.
+- Loads and stores of a cell through BC and DE where HL would be a byte
+  and 4 T-states less. A port number that stays the same round a loop is
+  loaded into BC on every pass.
+- Racing tries each setting alone. Two that only pay together are not
+  found.
 
 ## 12. Risks and open points
 
@@ -1967,6 +2071,12 @@ loaded in an emulator that draws the border, which is where contended
 memory and the border's own timing show.
 
 ### 14.2 A page chosen at run time, and data moved between pages
+
+Built 2026-12-07 as proposed below, both steps; the record is in section
+11 under "what came next". The three points under "Open" are still open:
+an address handed to a `PAGED` word is not checked, and the test of
+`PAGED` gets two pages laid out alike by putting nothing but one piece
+of data in each.
 
 Proposed 2026-12-05. It is what is left of the proposal that gave
 `WINDOW n`, which was decided the same day and is recorded in section 11.

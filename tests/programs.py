@@ -920,4 +920,34 @@ PROGRAMS = [
         (6,),
         id="vector-passing-three-values-each-way",
     ),
+    pytest.param(
+        "create t 16 allot "
+        ": main 8 times i 3 * t i 2* + ! next 0 8 times t i 2* + @ + next ;",
+        (84,),
+        id="cells-reached-by-a-doubled-index",
+    ),
+    pytest.param(
+        "create p 20 allot "
+        ": main 4 times i p i 5 * + ! i 7 + p i 5 * + 4 + c! next "
+        "0 4 times p i 5 * + @ p i 5 * + 4 + c@ + + next ;",
+        (40,),
+        id="records-reached-by-an-index-times-their-size",
+    ),
+    pytest.param(
+        "create t 16 allot "
+        ": main 0 0 begin dup 8 < while dup 2* t + over swap ! swap over 3 * + swap 1+ repeat "
+        "drop t 6 + @ + ;",
+        (87,),
+        id="index-scaled-before-it-is-stepped",
+    ),
+    pytest.param(
+        "create n 6 , create t 16 allot : main n @ times i t i 2* + ! next t 10 + @ ;",
+        (5,),
+        id="doubled-index-under-a-count-read-from-memory",
+    ),
+    pytest.param(
+        ": main 0 0 begin dup 16 < while dup 3 * rot + swap 2 + repeat drop ;",
+        (168,),
+        id="index-stepped-by-two-and-tripled",
+    ),
 ]

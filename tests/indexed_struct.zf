@@ -1,0 +1,21 @@
+create points 80 allot
+
+: point ( i -- addr )    5 * points + ;
+: .y ( point -- addr )   2 + ;
+: .color ( point -- addr )   4 + ;
+
+: fill ( -- )
+  16 times
+    i 3 *    i point !
+    40 i -   i point .y !
+    i 7 and  i point .color c!
+  next ;
+
+: total ( -- sum )
+  0 16 times
+    i point .color c@ if  i point @  i point .y @  -  +  then
+  next ;
+
+: k_struct ( -- sum )    fill total ;
+
+: main ( -- sum )        k_struct ;

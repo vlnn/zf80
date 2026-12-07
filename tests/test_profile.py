@@ -134,7 +134,7 @@ def test_report_has_a_line_per_word_with_calls_t_states_and_share():
     ), "the report should head its columns and give calls, T-states and share per word"
 
 
-BYTE_COUNTED = "create b 1 allot : main 200 b c! 0 b c@ times 1+ next ;"
+BYTE_COUNTED = "create b 200 c, : main 0 b c@ times 0 pause 1+ next ;"
 
 
 def test_measured_block_counts_come_from_running_the_program_untuned():

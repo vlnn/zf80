@@ -87,13 +87,12 @@ class _Expansion:
 
     def _pause(self, call: Call) -> list[Instruction]:
         """A pause of a count known now becomes the code of that exact
-        length, which takes no argument when the program runs."""
+        length, which takes no argument when the program runs. A pause of
+        nothing is no code, and stays to mark its loop as timed by hand."""
         (count,) = call.arguments
         ticks = self._only_value(count)
         if ticks is None:
             raise CompileError("PAUSE needs a number of T-states that is known when compiling")
-        if ticks == 0:
-            return []
         if delay(ticks) is None:
             raise CompileError(
                 f"PAUSE cannot take exactly {ticks} T-states; it can take 4, "

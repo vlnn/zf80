@@ -56,12 +56,13 @@ from zf80.machines import PAGE_AT_START, SPECTRUM_48K, Machine
 from zf80.lower import ENTRY, words_referred_to
 from zf80.errors import CompileError
 from zf80.jumps import shortened
-from zf80.placement import label_weights, placed
+from zf80.placement import label_weights, placed, word_code
 from zf80.regalloc import ABI_REGISTERS
-from zf80.regcode import register_code
+from zf80.slots import slots_in_operands
 from zf80.runtime import (
     COMPACT,
     NEED_THE_FRAME_INTERRUPT,
+    NEED_THE_PAGING_ROUTINE,
     ROUTINES,
     Routine,
     argument_registers,
@@ -127,7 +128,7 @@ def generate(
         *_routines_called([*resident, *in_pages], level),
         *_vectors(module),
         *(_frame_interrupt() if in_frames else ()),
-        *_far_entries(entered, machine),
+        *_far_entries(entered, machine, _calls_one_of(module, NEED_THE_PAGING_ROUTINE)),
         *slots,
         *_data(module),
         *in_pages,
@@ -155,7 +156,7 @@ def _homes(module: Module, codes: dict[str, list[Item]], machine: Machine) -> di
         sizes,
         {name: _words_reached(module.functions[name]) for name in banked},
         {**module.banks, **data},
-        pages=machine.bank_pages,
+        pages=machine.pages_to_fill,
         capacity=PAGE_SIZE,
     )
     return {**module.banks, **floating}
@@ -191,10 +192,11 @@ def _function_code(
     if allocation is None:
         return list(_code(function, module)), list(_slots(function))
     slots = list(_result_slots(function))
+    code = word_code(allocation, level)
     for slot in allocation.spill_slots:
-        slots += [Label(slot), Space(SLOT_SIZE)]
-    code = shortened(register_code(allocation, level), label_weights(function), level)
-    return code, slots
+        if slot not in slots_in_operands(code):
+            slots += [Label(slot), Space(SLOT_SIZE)]
+    return shortened(code, label_weights(function), level), slots
 
 
 def _switching_pages(
@@ -222,12 +224,15 @@ def _switching_pages(
     return [switching(item) for item in code]
 
 
-def _far_entries(entered: dict[str, int], machine: Machine) -> Iterator[Item]:
+def _far_entries(
+    entered: dict[str, int], machine: Machine, paging_by_hand: bool = False
+) -> Iterator[Item]:
     """For each word that has to find a page in the window, an entry that
     brings the page in, calls the word and puts the caller's page back;
     then the paging routine they share and the byte that remembers which
-    page is in."""
-    if not entered:
+    page is in. A program that says PAGED has the routine and the byte
+    whether or not any word has an entry."""
+    if not entered and not paging_by_hand:
         return
     for name, page in sorted(entered.items()):
         yield Label(far_label(name))
@@ -284,8 +289,12 @@ def _datum(name: str, content: bytes) -> Iterator[Item]:
 
 
 def _needs_the_frame_interrupt(module: Module) -> bool:
+    return _calls_one_of(module, NEED_THE_FRAME_INTERRUPT)
+
+
+def _calls_one_of(module: Module, routines: tuple[str, ...]) -> bool:
     return any(
-        isinstance(item, Call) and item.callee in NEED_THE_FRAME_INTERRUPT
+        isinstance(item, Call) and item.callee in routines
         for function in module.functions.values()
         for block in function.blocks
         for item in block.instructions
