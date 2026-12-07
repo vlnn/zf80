@@ -306,7 +306,8 @@ A double is 32 bits in two cells, the low cell beneath the high one.
 ```
 
 Where the compiler can show that a product fits one cell, `UM*` costs what
-`*` costs and its high cell is the constant 0.
+`*` costs and its high cell is the constant 0. Where it can show that one
+of the two is a byte, the product takes eight steps instead of sixteen.
 
 ### Control flow
 

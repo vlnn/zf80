@@ -23,9 +23,11 @@ def placed(
     Addresses of cells are first kept out of HL. Only if that leaves values
     in memory is letting them stay there tried as well, and the cheaper code
     of the two wins. A word that calls a routine which leaves register pairs
-    alone is placed both with values held in them and with values parked on
-    the stack, and again the cheaper code wins. The answer for a word is
-    remembered, since tuning asks about the same one again and again.
+    alone is placed with values held in them. If that leaves values in
+    memory it is placed once more with those values parked on the stack,
+    its addresses where the first placement had them, and again the cheaper
+    code wins. The answer for a word is remembered, since tuning asks about
+    the same one again and again.
     """
     return _placed(function, tuple(sorted(function.passes.items())), is_entry, level)
 
@@ -36,18 +38,17 @@ def _placed(
 ) -> Allocation | None:
     """`passes` is part of what is remembered: two words alike in everything
     else can still weigh their blocks differently."""
-    candidates = [
-        allocation
-        for routines in _treatments_of_routines(function, level)
-        for allocation in _with_addresses_either_way(function, is_entry, routines)
-    ]
-    return min(candidates, key=lambda a: weighted_ticks(a, level), default=None)
-
-
-def _treatments_of_routines(function: Function, level: Level) -> list[Routines]:
     parking = Routines(level.compact_routines)
     holding = replace(parking, hold=True)
-    return [parking, holding] if any(map(holding.holds_through, _calls(function))) else [parking]
+    if not any(map(holding.holds_through, _calls(function))):
+        return _with_addresses_either_way(function, is_entry, level, parking)[1]
+    stay, held = _with_addresses_either_way(function, is_entry, level, holding)
+    if held is None:
+        return _with_addresses_either_way(function, is_entry, level, parking)[1]
+    if not held.spill_slots:
+        return held
+    parked = allocate(function, is_entry, stay, parking)
+    return min(_present(held, parked), key=lambda a: weighted_ticks(a, level))
 
 
 def _calls(function: Function) -> list[Call]:
@@ -57,13 +58,22 @@ def _calls(function: Function) -> list[Call]:
 
 
 def _with_addresses_either_way(
-    function: Function, is_entry: bool, routines: Routines
-) -> list[Allocation]:
+    function: Function, is_entry: bool, level: Level, routines: Routines
+) -> tuple[bool, Allocation | None]:
+    """The cheaper placement of the two, and whether it is the one whose
+    addresses may stay in HL."""
     apart = allocate(function, is_entry, routines=routines)
     if not _reaches_cells(function) or (apart is not None and not apart.spill_slots):
-        return [] if apart is None else [apart]
+        return False, apart
     staying = allocate(function, is_entry, addresses_may_stay_in_hl=True, routines=routines)
-    return [allocation for allocation in (apart, staying) if allocation is not None]
+    if apart is None or staying is None:
+        return staying is not None, apart or staying
+    stay = weighted_ticks(staying, level) < weighted_ticks(apart, level)
+    return stay, staying if stay else apart
+
+
+def _present(*allocations: Allocation | None) -> list[Allocation]:
+    return [allocation for allocation in allocations if allocation is not None]
 
 
 def _reaches_cells(function: Function) -> bool:

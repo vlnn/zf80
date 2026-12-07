@@ -8,6 +8,7 @@ for everything.
 from collections.abc import Iterator
 from collections import Counter, defaultdict
 from dataclasses import dataclass, field, replace
+from functools import lru_cache
 from heapq import heapify, heappop, heappush
 from itertools import count
 
@@ -74,6 +75,7 @@ OVERLAPS = {pair: {pair, *(s for s in SINGLES if PAIR_OF[s] == pair)} for pair i
     single: {single, PAIR_OF[single]} for single in SINGLES
 }
 SPILL_LIMIT = 64
+JUST_PLACED = 8
 BYTE_MAX = 0xFF
 LOOP_WEIGHT = 8
 BITWISE = ("and", "or", "xor")
@@ -169,6 +171,17 @@ def allocate(
     return allocation
 
 
+@lru_cache(maxsize=JUST_PLACED)
+def _read_off(function: Function) -> tuple[frozenset[Value], frozenset[Value]]:
+    """The values that fit a byte and the comparisons the carry answers. A
+    word is placed several ways one after another, and these are the same
+    each time."""
+    known_bytes = frozenset(
+        v for v, (_, high) in value_ranges(function).items() if high <= BYTE_MAX
+    )
+    return known_bytes, unsigned_comparisons(function)
+
+
 class _Attempt:
     """One function's allocation, repeatable with a chosen set of values in memory."""
 
@@ -183,11 +196,7 @@ class _Attempt:
         self._is_entry = is_entry
         self._addresses_may_stay_in_hl = addresses_may_stay_in_hl
         self._routines = routines
-        ranges = value_ranges(function)
-        self._known_bytes = frozenset(
-            v for v, (_, high) in ranges.items() if high <= BYTE_MAX
-        )
-        self._unsigned = unsigned_comparisons(function)
+        self._known_bytes, self._unsigned = _read_off(function)
 
     def run(
         self, forced: tuple[Value, ...], may_spill: bool

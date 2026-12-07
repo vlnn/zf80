@@ -1714,10 +1714,78 @@ sources were gone over for what no compiler would find.
 - **`at` and `spaces` are `NOINLINE` in the library,** as both games had
   them: either is used in a hundred places.
 
+**After milestone 7: what the last two records left undone.** They ended
+with four things not done or not fixed. All four are done now.
+
+| | Bytes before | Now | T-states of work before | Now |
+|---|---:|---:|---|---|
+| Plasma | 2 175 | 2 146 | 37 400 a frame | the same |
+| Mined Out | 16 634 | 16 466 | 34 308 884 for the recorded nine levels | 33 226 755 |
+| Tetris | 6 561 | 6 412 | 184 578 203 for the reference game | 171 764 552 |
+| The fifteen kernels | 2 029 | 1 974 | 1 181 340 | 1 163 912 |
+
+The times are read from the emulator's clock with the waits for the frame
+left out, before and now. Before is with the games printing through the
+text library, which cost Mined Out 1.5 million T-states over the table
+before the last record.
+
+- **`EXIT` inside a loop of a word with named inputs.** Inside a loop the
+  values carried round it are the loop's parameters, so an input lying
+  beneath what `EXIT` leaves was not recognised as the input. Whether it
+  is one is only known when the loop is closed and its parameters turn
+  out to be what came in, so that is when the question is now asked. The
+  Tetris's `fits` leaves at the first block that does not fit, which is
+  12.6 million T-states less for the reference game and 29 bytes more.
+- **`UM*` by a byte takes eight steps.** `runtime multiply by byte to
+  double` shifts the byte out through A and adds the cell into a 24-bit
+  sum. The expansion puts the larger operand first and takes the fastest
+  routine both fit. Mined Out works a million T-states less over the
+  recorded levels and is 73 bytes more.
+- **`JR`, `DJNZ` and `RET cc`.** An instruction may have two times, the
+  second for when it does not jump, and a relative operand the assembler
+  works out and refuses when it is out of reach. `jumps.py` shortens a
+  word's jumps when its code is otherwise final: every jump in reach at
+  `-Os`; at `-O2` and `-O3` no jump back, since a taken `JR` is 2
+  T-states slower, every conditional jump forward, which is 3 faster
+  when it is not taken, and a jump that is nearly always taken only
+  where the estimate of what it loses is within the level's
+  `short_jump_loss`. `DEC B / JP NZ` becomes `DJNZ` wherever it reaches,
+  and a jump whose target is a `RET` becomes the return. A jump to a
+  timing label stays as it is, so a pause is still exact. The harness
+  notes the T-states of every instruction as it runs, which is what the
+  profile now adds up. The Tetris has 117 `JR`, 6 `DJNZ` and 5 `RET cc`;
+  Mined Out 158, 5 and 23.
+- **A conditional jump forward that is taken more often than not** loses
+  by this: k_bits is 0.6% slower and k_sieve 0.5%, which puts k_sieve at
+  1.05× of x80cc. The other kernels gain more than these lose.
+- **Routines say which pairs they change,** by their code: the effects
+  table is asked about every instruction of a routine. `P!` changes
+  none, `P@` and `FRAMES` only HL, the multiplication of bytes HL, the
+  divisions by a byte HL and DE; the compact spellings count in B, so
+  the answer depends on the level. A call saves only the pairs that
+  passing its arguments or the routine changes. The allocator leaves a
+  value in a register through such a call instead of parking it on the
+  stack, and binds it to the pairs the call leaves it. A word is placed
+  that way first, and with everything parked as before only if holding
+  leaves values in memory; then the cheaper code wins. k_muldiv: 134 921
+  to 122 253 T-states. The plasma pushes 11 times where it pushed 22.
+- **What it costs to build.** Placing a word a third way made the plasma
+  take six seconds where it took four. The Tetris takes 172 where it
+  took 169, because the ranges of a word's values are now worked out
+  once for all the ways it is placed and not once for each.
+- **The beeper, again.** Its half wave lost a `PUSH` and a `POP` and its
+  jumps changed: 177 T-states with no delay and 172 and 41 a count with
+  one, where it was 196 and 41. Both tables were worked out again. At
+  `-Os` the relative jump back makes a count 43 T-states, so every note
+  there is 5% flat.
+- **Still not done:** loads and stores of a cell through BC and DE where
+  HL would be a byte and 4 T-states less. A port number that stays the
+  same round a loop is loaded into BC on every pass.
+
 ### What comes next
 
-**Where the par gate stands.** The suite is at 0.918× of x80cc at `-O2`
-and no kernel is over 1.04×. The tests enforce both conditions.
+**Where the par gate stands.** The suite is at 0.892× of x80cc at `-O2`
+and no kernel is over 1.05×. The tests enforce both conditions.
 
 0. **A value in a register on one path and in memory on another.** The
    allocator keeps a spilled value in memory for its whole life. k_sieve
@@ -1735,20 +1803,13 @@ and no kernel is over 1.04×. The tests enforce both conditions.
    read through A. A value stored at the bottom of a loop is not loaded
    again by the test copied there. Touches every kernel that spills:
    k_long, k_sort, k_sieve, k_string, k_bits, k_calls.
-3. **Calls that say what they destroy.** Runtime routines declare the
-   registers they use, so values in the others stay where they are
-   (k_muldiv). A routine can already say it destroys nothing, which
-   `PAUSE` and `SYNC` do.
-4. **Reading memory once.** Value numbering for sums, and reuse of a
+3. **Reading memory once.** Value numbering for sums, and reuse of a
    fetched cell or byte while no store can have changed it (k_sort's swap,
    k_columns' double `C@`).
-5. **More for loops in rounds.** An odd count, with the odd pass written
+4. **More for loops in rounds.** An odd count, with the odd pass written
    out before the rounds. A count that is not constant, with the rounds
    followed by the passes left over.
-6. **Routines that say which registers they destroy,** of which only
-   "none" exists. A port access needs BC and A and nothing else, and a
-   count kept in BC is pushed round each one for want of another pair.
-7. **What milestone 7 left.** A page chosen at run time (section 14.2).
+5. **What milestone 7 left.** A page chosen at run time (section 14.2).
    Racing a few global settings in the emulator for programs that
    terminate. Preferring uncontended pages. Sizing the stack's room from
    the call graph.
