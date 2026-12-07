@@ -1,0 +1,29 @@
+\ Moving bytes from one RAM page to another.
+\
+\   include pages.zf
+\   level 1  screen-copy 3  768 pages.move     768 bytes, page 1 to page 3
+\
+\ Only one page is in the window at a time, so the bytes go by way of a
+\ buffer that is always in memory, 64 at a time. Both addresses are in
+\ the window, #C000 to #FFFF. MOVE has to be called from a word that is
+\ not itself in a page.
+
+module pages
+
+64 constant most
+create buffer 64 allot
+
+variable src        variable src-page
+variable dst        variable dst-page
+variable left
+
+: copy ( a b n -- )     n times  a i + c@  b i + c!  next ;
+: part ( m -- )
+    src @ buffer m  src-page @ paged copy
+    buffer dst @ m  dst-page @ paged copy
+    src @ m + src !   dst @ m + dst !   left @ m - left ! ;
+: move ( a a-page b b-page n -- )
+    n left !   b-page dst-page !   b dst !   a-page src-page !   a src !
+    begin  left @  while  left @ most min part  repeat ;
+
+end

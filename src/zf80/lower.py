@@ -29,7 +29,16 @@ from zf80.labels import data_label, vector_label, word_label, word_named_by
 from zf80.lexer import Token
 from zf80.machines import SPECTRUM_48K, Machine
 from zf80.parser import parse
-from zf80.runtime import FRAMES, PAUSE, PORT_IN, PORT_OUT, SYNC, is_routine
+from zf80.runtime import (
+    FRAMES,
+    PAGE_READ,
+    PAGE_WRITE,
+    PAUSE,
+    PORT_IN,
+    PORT_OUT,
+    SYNC,
+    is_routine,
+)
 from zf80.syntax import (
     Begin,
     Data,
@@ -37,6 +46,7 @@ from zf80.syntax import (
     For,
     If,
     Is,
+    Paged,
     Node,
     Number,
     Print,
@@ -112,6 +122,28 @@ ROUTINE_WORDS = {
 }
 
 
+def _check_paged_has_pages(lowering: "_Lowering", functions: dict[str, Function]) -> None:
+    for name, token in lowering.paged_without_pages.items():
+        if name in functions:
+            raise CompileError(
+                "PAGED needs a machine with RAM pages; this is built for the "
+                f"{lowering.machine.name}",
+                token,
+            )
+
+
+def _words_named(body: tuple[Node, ...]) -> Iterator[str]:
+    """Every name a word's body mentions, inside its loops and arms too."""
+    for node in body:
+        match node:
+            case WordRef(name) | Paged(name):
+                yield name
+            case Is(target):
+                yield target
+        for inner in ("body", "rest", "then_body", "else_body"):
+            yield from _words_named(getattr(node, inner, ()))
+
+
 def lower(program: Program, machine: Machine = SPECTRUM_48K) -> Module:
     _check_no_core_word_is_defined(program)
     definitions = _by_name(_prelude().definitions + program.definitions)
@@ -123,9 +155,11 @@ def lower(program: Program, machine: Machine = SPECTRUM_48K) -> Module:
     for definition in program.definitions:
         lowering.function(definition.name)
     functions = _reachable_from_entry(lowering)
+    _check_paged_has_pages(lowering, functions)
     banks = _pages(program.definitions, functions, machine)
     windows = _windows(program.definitions, functions, machine)
-    resident = frozenset(d.name for d in program.definitions if d.resident)
+    asked_to_stay = {d.name for d in program.definitions if d.resident}
+    resident = frozenset(asked_to_stay | lowering.paged_residents.intersection(functions))
     return Module(
         functions,
         data,
@@ -443,6 +477,9 @@ class _Lowering:
         self.machine = machine
         self._functions: dict[str, Function] = {}
         self._in_progress: set[str] = set()
+        self.paged_residents: set[str] = set()
+        self.paged_without_pages: dict[str, Token] = {}
+        self._kept_with_their_callees: set[str] = set()
 
     def defines(self, name: str) -> bool:
         return name in self._definitions
@@ -487,6 +524,40 @@ class _Lowering:
 
     def data_page(self, name: str) -> int | None:
         return self._data_pages.get(name)
+
+    def check_can_be_paged(self, name: str, caller: Definition, token: Token) -> None:
+        """PAGED changes the page in the window, so neither the word that
+        says it nor the word it runs may live there or ask for a page. On
+        a machine without pages it is only noted: a library word that
+        says PAGED is no error in a program that never reaches it."""
+        if not self.machine.is_paged:
+            self.paged_without_pages.setdefault(caller.name, token)
+        if self.has_data(name) or self.is_vector(name):
+            raise CompileError(f"'{name}' is not a word PAGED can call", token)
+        if not self.defines(name):
+            raise CompileError(f"unknown word '{name}'", token)
+        called = self._definitions[name]
+        if called.bank is not None or called.window is not None:
+            raise CompileError(
+                f"'{name}' has a page of its own, and PAGED would give it another", token
+            )
+        if caller.bank is not None:
+            raise CompileError(
+                f"'{caller.name}' is placed in a page and cannot change the page it runs in",
+                token,
+            )
+
+    def keep_resident(self, caller: str, called: str) -> None:
+        """The word that says PAGED must stay out of the pages, and so
+        must the word it runs and all that one calls."""
+        self.paged_residents.add(caller)
+        pending = [called]
+        while pending:
+            name = pending.pop()
+            if name not in self._kept_with_their_callees and name in self._definitions:
+                self._kept_with_their_callees.add(name)
+                pending += _words_named(self._definitions[name].body)
+        self.paged_residents |= self._kept_with_their_callees
 
     def is_vector(self, name: str) -> bool:
         return name in self._vectors
@@ -648,6 +719,8 @@ class _WordLowering:
                     self._retarget(node)
                 case To():
                     self._store_in_value(node)
+                case Paged():
+                    self._paged(node)
                 case WordRef():
                     self._word(node)
 
@@ -752,6 +825,21 @@ class _WordLowering:
             self._emit(Store16(stored, self._const(data_label(name))))
             return
         raise CompileError(f"'{name}' {reason}, so {token.word.upper()} cannot store in it", token)
+
+    def _paged(self, node: Paged) -> None:
+        """Runs the word with the page on the stack in the window: notes
+        the page that is there, brings the other in, and puts the first
+        back when the word is done."""
+        lowering, token = self._lowering, node.token
+        name = self._resolved(node.word)
+        lowering.check_can_be_paged(name, self._definition, token)
+        (page,) = self._pop(1, token)
+        before = self._value()
+        self._emit(Call(PAGE_READ, (before,), ()))
+        self._emit(Call(PAGE_WRITE, (), (page,)))
+        self._word(WordRef(name, token))
+        self._emit(Call(PAGE_WRITE, (), (before,)))
+        lowering.keep_resident(self._definition.name, name)
 
     def _retarget(self, node: Is) -> None:
         """Stores the word's address where the vector keeps its jump target."""

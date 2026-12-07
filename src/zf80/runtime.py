@@ -12,7 +12,7 @@ from functools import cache
 
 from zf80.effects import effect
 from zf80.instructions import Instruction, Item, Label, instruction
-from zf80.labels import FRAME_COUNTER, word_label
+from zf80.labels import FRAME_COUNTER, PAGE_IN, PAGE_NOW, word_label
 from zf80.pauses import delay
 
 SMALL_MAX = 0x80
@@ -44,6 +44,10 @@ PORT_ANSWER = "port answer"
 FRAME_COUNT = "frame count"
 # The routines that need the frame interrupt set up before they are used.
 NEED_THE_FRAME_INTERRUPT = (SYNC, FRAMES)
+PAGE_READ = "runtime page read"
+PAGE_WRITE = "runtime page write"
+PAGE_NUMBER = "page number"
+NEED_THE_PAGING_ROUTINE = (PAGE_READ, PAGE_WRITE)
 PRODUCT = ("mul",)
 DOUBLE_PRODUCT = ("mul", "mulhi")
 QUOTIENT_AND_REMAINDER = ("udiv", "umod")
@@ -109,6 +113,16 @@ def _port_out() -> Iterator[Item]:
     """The low byte of HL to the port in BC, where it has to be for all
     sixteen bits of it to reach the address bus."""
     yield from _code("LD A,L", "OUT (C),A")
+
+
+def _page_read() -> Iterator[Item]:
+    """The page in the window, as a byte in HL."""
+    yield from _code(("LD A,(nn)", PAGE_NOW), "LD L,A", ("LD H,n", 0))
+
+
+def _page_write() -> Iterator[Item]:
+    """Brings the page whose number is the low byte of HL into the window."""
+    yield from _code("LD A,L", ("CALL nn", PAGE_IN))
 
 
 def _sync() -> Iterator[Item]:
@@ -325,6 +339,8 @@ def _table(spelled_out: bool) -> dict[str, Routine]:
             keeps_everything=True,
         ),
         _routine(FRAMES, (FRAME_COUNT,), (CELL_MAX, CELL_MAX), _frames(), acts=True, short=True),
+        _routine(PAGE_READ, (PAGE_NUMBER,), (CELL_MAX, CELL_MAX), _page_read(), acts=True, short=True),
+        _routine(PAGE_WRITE, (), (CELL_MAX, CELL_MAX), _page_write(), acts=True, short=True),
     ]
     return {routine.name: routine for routine in routines}
 

@@ -62,6 +62,7 @@ from zf80.slots import slots_in_operands
 from zf80.runtime import (
     COMPACT,
     NEED_THE_FRAME_INTERRUPT,
+    NEED_THE_PAGING_ROUTINE,
     ROUTINES,
     Routine,
     argument_registers,
@@ -127,7 +128,7 @@ def generate(
         *_routines_called([*resident, *in_pages], level),
         *_vectors(module),
         *(_frame_interrupt() if in_frames else ()),
-        *_far_entries(entered, machine),
+        *_far_entries(entered, machine, _calls_one_of(module, NEED_THE_PAGING_ROUTINE)),
         *slots,
         *_data(module),
         *in_pages,
@@ -223,12 +224,15 @@ def _switching_pages(
     return [switching(item) for item in code]
 
 
-def _far_entries(entered: dict[str, int], machine: Machine) -> Iterator[Item]:
+def _far_entries(
+    entered: dict[str, int], machine: Machine, paging_by_hand: bool = False
+) -> Iterator[Item]:
     """For each word that has to find a page in the window, an entry that
     brings the page in, calls the word and puts the caller's page back;
     then the paging routine they share and the byte that remembers which
-    page is in."""
-    if not entered:
+    page is in. A program that says PAGED has the routine and the byte
+    whether or not any word has an entry."""
+    if not entered and not paging_by_hand:
         return
     for name, page in sorted(entered.items()):
         yield Label(far_label(name))
@@ -285,8 +289,12 @@ def _datum(name: str, content: bytes) -> Iterator[Item]:
 
 
 def _needs_the_frame_interrupt(module: Module) -> bool:
+    return _calls_one_of(module, NEED_THE_FRAME_INTERRUPT)
+
+
+def _calls_one_of(module: Module, routines: tuple[str, ...]) -> bool:
     return any(
-        isinstance(item, Call) and item.callee in NEED_THE_FRAME_INTERRUPT
+        isinstance(item, Call) and item.callee in routines
         for function in module.functions.values()
         for block in function.blocks
         for item in block.instructions

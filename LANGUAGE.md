@@ -393,6 +393,7 @@ create scores  30 ,  10 ,  20 ,
 | `BANK` n | after `CREATE`'s contents, `VARIABLE` name, `VALUE` name or the `;` of a data block: the data lives in RAM page n |
 | `;` `RESIDENT` | after a definition: the word lives in memory that is always there |
 | `;` `WINDOW` n | after a definition: the word is resident and runs with RAM page n in the window |
+| n `PAGED` word | in a definition: runs the word with RAM page n in the window, n being any value |
 | `MODULE` name … `END` | what is defined between them is named module.name outside, and by its plain name inside |
 | `PUBLIC:` name … `;` | in a module: these names stay plain everywhere |
 | `END` attribute | `NOINLINE`, `INLINE`, `BANK` n, `RESIDENT` or `WINDOW` n for every word of the module that does not say otherwise |
@@ -595,6 +596,29 @@ directly and are inlined into each other, wherever their code is. A word
 with no attribute needs no page and is called directly from anywhere.
 `main` may say `WINDOW` too.
 
+`PAGED` is for a page that is only known when the program runs.
+`n PAGED word` runs the word with page n in the window and then puts
+back the page that was there. The word has no page of its own, so it
+names no data in one; it is handed an address:
+
+```forth
+create first-level   11 , bank 1
+create second-level  22 , bank 3
+
+: first ( -- addr )     first-level ; window 1
+: second ( -- addr )    second-level ; window 3
+: size ( level -- n )   @ ;
+
+: main ( -- a b )       first 1 paged size   second 3 paged size ;
+\ built for the 128k
+\ main leaves 11 22
+```
+
+The word that says `PAGED`, the word it runs and the words that one
+calls are never moved to a page by the compiler, and a word placed with
+`BANK` cannot say it. Nothing checks that the address handed over means
+anything in page n.
+
 A program that fits needs none of this, and nothing moves. When the
 resident part is too long, the compiler moves words to pages by itself,
 the least often called first, until it fits, and says which ones it
@@ -765,6 +789,28 @@ include text.zf
 \ main leaves 10 15
 ```
 
+`pages.zf` moves bytes from one RAM page to another. Only one page is in
+the window at a time, so they go by way of 64 bytes of resident memory:
+
+| Word | Stack effect | Meaning |
+|---|---|---|
+| `pages.move` | `( from from-page to to-page n -- )` | copies n bytes at an address in one page to an address in another |
+
+```forth
+include pages.zf
+
+create plan   1 c,  2 c,  3 c,  4 c, bank 1
+create copy   4 allot bank 4
+
+: source ( -- addr )   plan ; window 1
+: target ( -- addr )   copy ; window 4
+: last ( -- b )        copy 3 + c@ ; window 4
+
+: main ( -- b )        source 1 target 4 4 pages.move  last ;
+\ built for the 128k
+\ main leaves 4
+```
+
 `ay.zf` drives the sound chip of the 128:
 
 | Word | Stack effect | Meaning |
@@ -876,6 +922,10 @@ Placing words in pages is checked against the machine:
 | 128k | `: f ( a -- b ) 1+ ; window 5 : main 1 f ;` | the 128k has no RAM page 5 for the window; it has 0, 1, 3, 4, 6, 7 |
 | 128k | `: f ( a b c d -- e ) + + + ; window 1 : main 1 2 3 4 f ;` | 'f' runs with a page in the window and passes more than three values one way |
 | 128k | `: f ( a b c d -- e ) + + + ; bank 1 : main 1 2 3 4 f ;` | 'f' is placed in a page and passes more than three values one way |
+| 48k | `: f ( a -- n ) @ ; : main 0 1 paged f ;` | PAGED needs a machine with RAM pages; this is built for the 48k |
+| 128k | `: f ( a -- n ) @ ; bank 1 : main 0 1 paged f ;` | 'f' has a page of its own, and PAGED would give it another |
+| 128k | `: f ( a -- n ) @ ; : g ( -- n ) 0 1 paged f ; bank 3 : main g ;` | 'g' is placed in a page and cannot change the page it runs in |
+| 128k | `: main 1 paged ;` | PAGED needs the name of a word after it |
 
 Every message comes with the line and column of the word that caused it.
 
@@ -889,6 +939,4 @@ These are in the design and are not accepted today:
 - Naming values inside a body with `{ a b }` and rebinding with `TO`.
 - Byte tags in signatures, such as `( len:b -- )`.
 - `CODE` words and dispatch tables.
-- A page chosen while the program runs, and moving data from one page
-  to another (DESIGN.md, section 14.2).
 - Expressions outside definitions, other than a literal before `CONSTANT`.

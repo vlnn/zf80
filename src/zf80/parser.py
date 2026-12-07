@@ -15,6 +15,7 @@ from zf80.syntax import (
     Is,
     Node,
     Number,
+    Paged,
     Print,
     Program,
     Signature,
@@ -31,7 +32,7 @@ RESERVED = frozenset(
         ":", ";", "(", ")", "--",
         "times", "walk", "next", "if", "else", "then", "create", "allot",
         "begin", "until", "again", "while", "repeat", "c,", ",",
-        "constant", "variable", "vector", "is", "bank", "resident", "window",
+        "constant", "variable", "vector", "is", "bank", "resident", "window", "paged",
         "inline", "noinline", "value", "to", "+to", "for", "by", "bytes:", "cells:",
         "module", "end", "include", "public:",
     }
@@ -538,6 +539,8 @@ def _node(token: Token, tokens: _Tokens) -> Node:
         raise CompileError("IS needs a word before it", token)
     if token.word in STORES_IN_A_VALUE:
         return _store_in_a_value(token, tokens)
+    if token.word == "paged":
+        return _paged(token, tokens)
     if token.string is not None:
         text = token.string.encode("latin-1") + b"\0"
         return Text(text, token) if token.is_data else Print(text, token)
@@ -592,6 +595,16 @@ def _retargeting(target: Token, tokens: _Tokens) -> Is:
     if vector.word in RESERVED or _literal_value(vector.text) is not None:
         raise missing
     return Is(target.word, vector.word, target)
+
+
+def _paged(keyword: Token, tokens: _Tokens) -> Paged:
+    missing = CompileError("PAGED needs the name of a word after it", keyword)
+    if not tokens or tokens.next_is_one_of(BLOCK_CLOSERS):
+        raise missing
+    word = tokens.take()
+    if word.word in RESERVED or word.string is not None or _literal_value(word.text) is not None:
+        raise missing
+    return Paged(word.word, keyword)
 
 
 def _as_cell(value: int, token: Token) -> int:

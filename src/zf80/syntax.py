@@ -77,6 +77,15 @@ class Is:
 
 
 @dataclass(frozen=True)
+class Paged:
+    """n PAGED word: the word is run with RAM page n in the window, and
+    the page that was there is put back afterwards."""
+
+    word: str
+    token: Token = _position()
+
+
+@dataclass(frozen=True)
 class Text:
     """A string written in a word: its characters and the zero byte after them."""
 
@@ -101,7 +110,7 @@ class To:
     token: Token = _position()
 
 
-Node = Number | WordRef | Text | Print | Times | Walk | For | If | Begin | Is | To
+Node = Number | WordRef | Text | Print | Times | Walk | For | If | Begin | Is | To | Paged
 
 
 @dataclass(frozen=True)

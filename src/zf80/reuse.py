@@ -43,7 +43,7 @@ from zf80.ir import (
 )
 from zf80.loops import dominators, predecessors
 from zf80.ranges import FULL, value_ranges
-from zf80.runtime import routine_called
+from zf80.runtime import PAGE_WRITE, routine_called
 
 CELL_COUNT = 0x10000
 BYTE_MAX = 0xFF
@@ -319,8 +319,10 @@ class _Memory:
 
 def _may_store(callee: str) -> bool:
     """A word may store anywhere. No routine of the runtime stores where a
-    fetch can reach: the frame counter is read through a routine of its own."""
-    return routine_called(callee) is None
+    fetch can reach: the frame counter is read through a routine of its
+    own. The one that changes the page in the window counts all the same,
+    since every address there then holds something else."""
+    return routine_called(callee) is None or callee == PAGE_WRITE
 
 
 class _Addresses:
