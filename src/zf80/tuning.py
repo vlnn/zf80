@@ -17,7 +17,7 @@ from zf80.lower import ENTRY
 from zf80.optimize import tidied
 from zf80.placement import Estimate, block_weights, estimate, placed
 from zf80.reuse import reading_once, summed_once
-from zf80.unrolling import repeatable, repeated, unrollable, unrolled
+from zf80.unrolling import odd_pass_first, repeatable, repeated, unrollable, unrolled
 
 
 def tuned(
@@ -148,3 +148,13 @@ def _loop_rewrites(
         yield tidied(unrolled(function, counted))
     for wanted in repeatable(function, unroll_limit):
         yield tidied(repeated(function, wanted))
+    for header, with_a_pass_first in odd_pass_first(function, unroll_limit):
+        yield from _in_rounds_after_a_pass(tidied(with_a_pass_first), header, unroll_limit)
+
+
+def _in_rounds_after_a_pass(function: Function, header: str, unroll_limit: int) -> Iterator[Function]:
+    """The loop under `header`, which had an odd count before its first
+    pass was written out, run in rounds."""
+    for wanted in repeatable(function, unroll_limit):
+        if wanted.loop.header == header:
+            yield tidied(repeated(function, wanted))

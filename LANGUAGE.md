@@ -275,7 +275,18 @@ This paints eight bands of 38 lines down the border of one frame. The
 bands start 8 591 T-states apart: the 8 512 of the pause and 79 for the
 loop and the write, the same every time. A loop with a `PAUSE` in it is
 compiled as it is written, never written out or doubled, so that every
-pass of it takes the same time.
+pass of it takes the same time. `0 PAUSE` is no code and still does
+that, for a loop that is timed by what its own passes take:
+
+```forth
+variable filler
+: wait ( n -- )   times  0 pause  i filler c!  next ;
+: main ( -- n )   100 wait  filler c@ ;
+\ main leaves 0
+```
+
+Without it the compiler may run such a loop two passes to a test, which
+is faster and so shorter.
 
 None of the words for the machine is reserved: `P!`, `P@`, `SYNC`,
 `FRAMES`, `LINES` and `PAUSE`. A program that defines a word, data or a
