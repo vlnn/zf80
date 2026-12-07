@@ -28,8 +28,8 @@
     "size": 73
   },
   "k_long": {
-    "ticks": 21507,
-    "size": 225
+    "ticks": 14114,
+    "size": 222
   },
   "k_memset": {
     "ticks": 25457,
@@ -52,8 +52,8 @@
     "size": 121
   },
   "k_struct": {
-    "ticks": 8359,
-    "size": 154
+    "ticks": 7630,
+    "size": 147
   },
   "k_sum": {
     "ticks": 3767,

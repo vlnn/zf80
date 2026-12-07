@@ -4,7 +4,12 @@ from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import replace
 from math import inf
 
-from zf80.induction import bound_replacements, exit_replacements, reductions
+from zf80.induction import (
+    bound_replacements,
+    exit_replacements,
+    reductions,
+    scaled_reductions,
+)
 from zf80.ir import Function, Module
 from zf80.labels import block_label
 from zf80.levels import DEFAULT, Level
@@ -101,7 +106,7 @@ def worth_most(now: Estimate, rewrites: Sequence[Estimate], ticks_per_byte: int)
 def _rewrites(
     function: Function, unroll_limit: int, trusting_layout: bool = True
 ) -> Iterator[Function]:
-    for reduced in map(tidied, reductions(function)):
+    for reduced in map(tidied, (*reductions(function), *scaled_reductions(function))):
         yield reduced
         yield from map(tidied, exit_replacements(reduced))
         yield from _on_pointers(reduced, trusting_layout)
