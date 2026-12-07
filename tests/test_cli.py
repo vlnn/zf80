@@ -3,6 +3,7 @@ import json
 import pytest
 
 from zf80 import cli
+from zf80.banking import stack_room
 from zf80.cli import main
 from zf80.compiler import compile_source, measured_block_counts
 from zf80.levels import DEFAULT, FAST, LEVELS, SMALL
@@ -349,7 +350,8 @@ OVERFLOWING = (
 
 
 def org_leaving_room_for_all_but(source, bytes_too_many):
-    return 0xC000 - 256 - len(compile_source(source).image) + bytes_too_many
+    whole = compile_source(source)
+    return 0xC000 - stack_room(whole.stack_need) - len(whole.image) + bytes_too_many
 
 
 @pytest.fixture
