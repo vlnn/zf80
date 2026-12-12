@@ -5,7 +5,6 @@ module whole
   public: ² *small ½ √ u≥ positive? bit floored ;
 
   #8000 constant bias               \ lifts every signed cell into the unsigned ones, in order
-  #4000 constant highest-square     \ the largest power of four in a cell
 
   : ½ ( n -- n )                    u2/ ;
   : u≥ ( a b -- flag )              u< 0= ;
@@ -45,36 +44,20 @@ module whole
   \ unsigned first, since `/` would call the whole division routine.
   : floored ( n d -- q )            n bias +  d u/  bias d u/  - ; inline
 
-  \ A square root is found a bit at a time, from the highest square down. The
-  \ steps are written out in halves so that each one's square is a constant.
+  \ A square root is found a bit at a time, from the highest square down:
+  \ the largest power of four in a cell, then a quarter of it, and so on to 1.
   : √ ( n -- root )
-    : ¼ ( n -- n )                    ½ ½ ;
-    : sixteenth ( n -- n )            ¼ ¼ ;
-    : middle-square ( -- n )          highest-square sixteenth sixteenth ;
-
-    : four-steps ( n root square -- n root )
-      : two-steps ( n root square -- n root )
-        : step ( n root square -- n root )
-          : trial ( root square -- n )      + ;
-
-          n  root square trial  u< if
-            n  root ½
-          else
-            n  root square trial -   root ½ square +
-          then
-        ;
-
-        n root square step
-        square ¼ step
-      ;
-
-      n root square two-steps
-      square sixteenth two-steps
+    : step ( n root square -- n root )
+      n  root square +  u< if
+        n  root ½
+      else
+        n  root square + -   root ½ square +
+      then
     ;
 
     0
-    highest-square four-steps
-    middle-square four-steps
+    #4000 step  #1000 step  #0400 step  #0100 step
+    #0040 step  #0010 step  #0004 step  #0001 step
     nip
   ; noinline
 end

@@ -3,6 +3,7 @@ that takes none of its short cuts. examples/raytracer/README.md says what
 each short cut is and what the figures here are."""
 
 import os
+from math import isqrt
 from pathlib import Path
 
 import pytest
@@ -65,6 +66,16 @@ def test_a_square_comes_out_of_the_quarter_squares(n):
     assert left == n * n % CELL, (
         f"{n} ² should leave its square, {n * n % CELL}, from the table of "
         f"quarter squares; it left {left}"
+    )
+
+
+@pytest.mark.parametrize("n", [0, 1, 2, 3, 4, 15, 16, 17, 255, 256, 1599, 1600, 1601, 32767, 32768, 65535])
+def test_a_square_root_is_the_whole_number_whose_square_is_not_over(n):
+    left = left_by(f": main ( -- root ) {n} √ ;")
+
+    assert left == isqrt(n), (
+        f"{n} √ should leave {isqrt(n)}, the largest whole number whose square "
+        f"is not over {n}; it left {left}"
     )
 
 
