@@ -1907,6 +1907,13 @@ The other eight cost what they did. At `-Os` the suite is at 1.007× in
   16 bits takes 803 T-states where it took 1 378, and the raytracer 71.6
   million where it took 72.7. No kernel uses either word on a constant,
   so the baseline stands.
+- **The other examples in files.** Tetris, Mined Out and the plasma are
+  a file for each of their parts, as the raytracer is. What stood under
+  a heading is a file that includes the files it uses. None is a module,
+  so no word changed its name. Each word is written in the word of its
+  own part that alone uses it; in Tetris a part is what stands under one
+  of the plain headings inside a file. They build to the bytes they had:
+  6 217, 16 274 and 2 136.
 
 ### What comes next
 

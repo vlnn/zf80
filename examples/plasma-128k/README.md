@@ -13,6 +13,10 @@ The build takes about 22 seconds and gives 2 136 bytes of code and data,
 1 248 of them the song. The comparisons with zt on this page were made at
 commit 22fe75d; the sizes and times are of the program as it is now.
 
+`plasma-128k.zf` is the program's own loop. It includes `screens.zf`, the
+two screens and the flip, `plasma.zf`, the picture, `steering.zf`, the
+keys, and `music.zf`.
+
 ## Keys
 
 Q moves the plasma up, A down, O left and P right. Two keys give a
