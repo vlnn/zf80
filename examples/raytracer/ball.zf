@@ -1,0 +1,177 @@
+\ The spheres, and where a ray meets the nearest of them.
+
+include whole.zf
+include ray.zf
+include scene.zf
+
+module ball
+  \ centre x y z, radius, radius squared, and its box: the least and the
+  \ greatest dx, then dy, of the rays that can reach it, which `survey` finds
+  create table     -30 , -20 , 210 , 40 , 1600 ,   0 , 0 ,  0 , 0 ,
+                    45 , -38 , 165 , 22 ,  484 ,   0 , 0 ,  0 , 0 ,
+  2 constant count
+  18 constant size                  \ nine cells
+  2 constant margin                 \ a block, for what whole numbers lose
+
+  0 constant miss                   \ no place on a ray
+  -1 constant farthest              \ beyond every place on a ray, unsigned
+  0 constant nothing
+  1 constant first-id               \ a sphere's id is this and its place in the table
+  8 constant slack                  \ taken off both sides of a division so that neither overflows
+
+  0 value nearest   0 value nearest-t
+
+  : spheres ( -- first count )      table count ;
+  : centre-x ( s -- n )             @ ;
+  : centre-y ( s -- n )             cell+ @ ;
+  : centre-z ( s -- n )             2 cells + @ ;
+  : radius ( s -- n )               3 cells + @ ;
+  : radius² ( s -- n )              4 cells + @ ;
+  : x-span ( s -- addr )            5 cells + ;
+  : y-span ( s -- addr )            7 cells + ;
+  : id ( s -- id )                  table - first-id + ;
+
+  : survey ( -- )
+    : outline ( s -- )
+      : span! ( centre s addr -- )
+        : on-screen ( n z -- d )          n ray.depth *  z / ; noinline
+
+        \ A sphere lies between its front and its back. A point of it to one
+        \ side of the eye looks farthest from the middle at the front, and
+        \ nearest the middle at the back.
+        : far-out ( n s -- d )
+          : front ( s -- z )                s centre-z  s radius - ;
+
+          n  s front  on-screen
+        ;
+
+        : far-in ( n s -- d )
+          : back ( s -- z )                 s centre-z  s radius + ;
+
+          n  s back  on-screen
+        ;
+
+        : least ( n s -- d )
+          n positive? if  n s far-in  else  n s far-out  then
+          margin -
+        ;
+
+        : greatest ( n s -- d )
+          n positive? if  n s far-out  else  n s far-in  then
+          margin +
+        ;
+
+        centre s radius -  s least     addr !
+        centre s radius +  s greatest  addr cell+ !
+      ;
+
+      s centre-x  s  s x-span  span!
+      s centre-y  s  s y-span  span!
+    ;
+
+    spheres for s by size
+      s outline
+    next
+  ; noinline
+
+  \ How far the ray's place at t lies from the centre. The three axes are
+  \ squared and summed as they come: holding all six cells at once cost
+  \ the innermost word some 400 T-states in moves between registers.
+  : off-x ( s t -- n )              s centre-x  t ray.x-at - ;
+  : off-y ( s t -- n )              s centre-y  t ray.y-at - ;
+  : off-z ( s t -- n )              s centre-z  t - ;
+  : found? ( -- flag )              nearest ;
+
+  : trace ( -- )
+    : forget ( -- )                   nothing to nearest  farthest to nearest-t ;
+
+    : consider ( s -- )
+      : reachable? ( s -- flag )
+        : between? ( n span -- flag )     n span @ < 0=   n span cell+ @ > 0=   and ;
+
+        ray.dy s y-span between? if  ray.dx s x-span between?  else  0  then
+      ;
+
+      : hit ( s -- t )
+        \ How far along the ray the centre lies, and from that the place on
+        \ the ray closest to it: none, when the sphere is behind the eye.
+        : closest ( s -- t )
+          : toward ( s -- b )
+            s centre-x ray.dx *small
+            s centre-y ray.dy *small +
+            ray.÷depth
+            s centre-z +
+          ;
+
+          : placed ( b -- t )
+            : ahead? ( b -- flag )            positive? ;
+            : as-place ( b -- t )             ray.÷slant ;
+
+            b ahead? if  b as-place  else  miss  then
+          ;
+
+          s toward placed
+        ;
+
+        : pierce ( s t -- t )
+          : apart² ( s t -- n )
+            s t off-x ²
+            s t off-y ² +
+            s t off-z ² +
+          ;
+
+          \ The ray is closest to the centre at t, and passes it `apart²` away.
+          \ It enters the sphere half a chord before that.
+          : enter ( s t apart² -- t )
+            : clear? ( s apart² -- flag )     s radius²  apart²  u< ;
+
+            \ Half the chord the ray cuts, as far as it reaches along z, from its
+            \ square in space.
+            : half-chord ( n -- n )
+              ray.depth slack u/ *
+              ray.slant² slack u/ u/
+              √
+            ;
+
+            s apart² clear? if  miss exit  then
+            t  s radius² apart² - half-chord  -
+          ;
+
+          t miss = if  miss exit  then
+          s t  s t apart²  enter
+        ;
+
+        s  s closest  pierce
+      ; noinline
+
+      : offer ( s t -- )
+        : closer? ( t -- flag )           t positive?  t nearest-t u<  and ;
+        : keep ( s t -- )                 t to nearest-t  s to nearest ;
+
+        t closer? if  s t keep  then
+      ;
+
+      s reachable? if  s  s hit  offer  then
+    ;
+
+    forget
+    spheres for s by size
+      s consider
+    next
+  ; noinline
+
+  : glow ( s t -- lum )
+    \ How squarely the sphere's surface at t faces the light: the way out
+    \ from the centre is the way to it, turned round.
+    : facing ( s t -- n )
+      s t off-x scene.*light-x
+      s t off-y scene.*light-y +
+      s t off-z scene.*light-z +
+      negate
+    ;
+
+    s t facing
+    s radius /
+    scene.ambient max
+  ; noinline
+end

@@ -1,0 +1,80 @@
+\ Sums in whole numbers of 16 bits: squares and products out of a table,
+\ a division that rounds down, and a square root.
+
+module whole
+  public: ² *small ½ √ u≥ positive? bit floored ;
+
+  #8000 constant bias               \ lifts every signed cell into the unsigned ones, in order
+  #4000 constant highest-square     \ the largest power of four in a cell
+
+  : ½ ( n -- n )                    u2/ ;
+  : u≥ ( a b -- flag )              u< 0= ;
+
+  \ ⌊n²/4⌋ for every n under 640, which `tabulate` fills in. A square is
+  \ the quarter square of twice the number, and a product is what the
+  \ quarter square of a sum has over that of the difference. So a number
+  \ to be squared has to be under 320 either way, and the sum and the
+  \ difference of two to be multiplied under 640, as in this scene they are.
+  640 constant quarters-count
+  create quarters   1280 allot      \ a cell for each
+
+  : quarter-at ( n -- addr )        2* quarters + ;
+  : quarter² ( n -- n )             abs quarter-at @ ;
+  : ² ( n -- n )                    2* quarter² ;
+  : *small ( a b -- n )             a b + quarter²  a b - quarter²  - ;
+
+  : tabulate ( -- )
+    : tabulated ( q n -- q )
+      \ Each quarter square is the one before and half the number, rounded down.
+      : next-quarter ( q n -- q )       q  n 1+ ½  + ;
+
+      q n quarter-at !  q n next-quarter
+    ;
+
+    0
+    0 quarters-count for n
+      n tabulated
+    next
+    drop
+  ; noinline
+
+  : positive? ( n -- flag )         0 > ;
+  : bit ( flag -- n )               1 and ;
+
+  \ Signed division by a power of two, rounding down: the cell is made
+  \ unsigned first, since `/` would call the whole division routine.
+  : floored ( n d -- q )            n bias +  d u/  bias d u/  - ; inline
+
+  \ A square root is found a bit at a time, from the highest square down. The
+  \ steps are written out in halves so that each one's square is a constant.
+  : √ ( n -- root )
+    : ¼ ( n -- n )                    ½ ½ ;
+    : sixteenth ( n -- n )            ¼ ¼ ;
+    : middle-square ( -- n )          highest-square sixteenth sixteenth ;
+
+    : four-steps ( n root square -- n root )
+      : two-steps ( n root square -- n root )
+        : step ( n root square -- n root )
+          : trial ( root square -- n )      + ;
+
+          n  root square trial  u< if
+            n  root ½
+          else
+            n  root square trial -   root ½ square +
+          then
+        ;
+
+        n root square step
+        square ¼ step
+      ;
+
+      n root square two-steps
+      square sixteenth two-steps
+    ;
+
+    0
+    highest-square four-steps
+    middle-square four-steps
+    nip
+  ; noinline
+end

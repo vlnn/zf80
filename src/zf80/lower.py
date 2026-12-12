@@ -450,6 +450,12 @@ def _reads_index(nodes: Iterable[Node]) -> bool:
     return False
 
 
+def _scopes(definition: Definition) -> tuple[str, ...]:
+    """Where a word's body looks a name up, nearest first: among its own
+    subwords and those of the words it is written in, then in its module."""
+    return definition.scopes + ((definition.module,) if definition.module else ())
+
+
 def _plural(amount: int, noun: str) -> str:
     return f"{amount} {noun}" if amount == 1 else f"{amount} {noun}s"
 
@@ -490,10 +496,11 @@ class _Lowering:
     def is_value(self, name: str) -> bool:
         return name in self._values
 
-    def name_in(self, module: str | None, name: str) -> str:
-        """`module.name` where the module has something of that name, else the name."""
-        qualified = f"{module}.{name}"
-        return qualified if module and self._names_something(qualified) else name
+    def name_in(self, scopes: Iterable[str], name: str) -> str:
+        """`scope.name` for the first of the scopes that has something of
+        that name, else the name."""
+        inside = (f"{scope}.{name}" for scope in scopes)
+        return next(filter(self._names_something, inside), name)
 
     def unknown(self, name: str) -> str:
         """What to say of a name that means nothing where it is used."""
@@ -501,8 +508,9 @@ class _Lowering:
         inside = sorted(filter(self._names_something, self._qualified.get(name, ())))
         if not inside:
             return problem
-        module = inside[0].removesuffix(f".{name}")
-        return f"{problem}; module '{module}' has one, reached as {inside[0]}"
+        owner = inside[0].removesuffix(f".{name}")
+        kind = "word" if owner in self._definitions else "module"
+        return f"{problem}; {kind} '{owner}' has one, reached as {inside[0]}"
 
     def _names_something(self, name: str) -> bool:
         return name in self._definitions or name in self._data or name in self._vectors
@@ -787,10 +795,11 @@ class _WordLowering:
 
     def _resolved(self, name: str) -> str:
         """The full name of what a name means here: an index or an input
-        first, then a name of this word's module, then one from outside."""
+        first, then a subword of this word or of one it is written in,
+        then a name of its module, then one from outside."""
         if name in self._indices or name in self._names:
             return name
-        return self._lowering.name_in(self._definition.module, name)
+        return self._lowering.name_in(_scopes(self._definition), name)
 
     def _check_data_is_in_reach(self, name: str, token: Token) -> None:
         """Data in a RAM page is only there while a word that runs with

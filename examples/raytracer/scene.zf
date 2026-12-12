@@ -1,0 +1,30 @@
+\ Lengths are in units of which the big sphere's radius is 40.
+
+include whole.zf
+include ray.zf
+
+module scene
+  60 constant floor-drop            \ the floor lies this far under the eye
+
+  -32 constant light-x   45 constant light-y   -32 constant light-z
+  64 constant light-length          \ of the three above, as a vector
+  6 constant ambient
+
+  2 constant sky-fade               \ lines of the screen to one step of brightness
+
+  : floor-level ( -- y )            floor-drop negate ;
+  : ÷light ( n -- n )               light-length floored ;
+
+  \ How much of a vector points at the light, one axis and all three.
+  : *light-x ( n -- n )             light-x * ;
+  : *light-y ( n -- n )             light-y * ;
+  : *light-z ( n -- n )             light-z * ;
+  : *light ( x y z -- n )           x *light-x  y *light-y +  z *light-z + ;
+
+  \ The place `along` the way to the light, one axis at a time.
+  : x-along ( along -- x )          *light-x ÷light ;
+  : y-along ( along -- y )          *light-y ÷light ;
+  : z-along ( along -- z )          *light-z ÷light ;
+
+  : sky-brightness ( -- lum )       ray.dy sky-fade u/ ;
+end

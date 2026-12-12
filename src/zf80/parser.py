@@ -43,6 +43,7 @@ STORES_IN_A_VALUE = ("to", "+to")
 NAMES_A_NUMBER = ("constant", "value")
 LIBRARY = Path(__file__).parent / "lib"
 PUBLIC_OUTSIDE = "PUBLIC: belongs inside a module"
+SUBWORD_MISPLACED = "':' inside IF or a loop; a subword is defined straight in a word's body"
 ENDS_A_DEFINITION_EARLY = ("module", "end", "include")
 _Attributes = tuple[int | None, bool, int | None, str | None]
 BLOCK_ITEM_SIZES = {"bytes:": 1, "cells:": CELL_SIZE}
@@ -110,13 +111,16 @@ def _unfused(tokens: list[Token]) -> Iterator[Token]:
 
 @dataclass
 class _Read:
-    """What has been read so far: of a program, or of one module of it."""
+    """What has been read so far: of a program, of one module of it, or of
+    one word's body. `subwords` names the words of it that were defined
+    in the body of another."""
 
     definitions: list[Definition] = field(default_factory=list)
     data: list[Data] = field(default_factory=list)
     vectors: list[Vector] = field(default_factory=list)
     constants: MutableMapping[str, int] = field(default_factory=dict)
     included: set[Path] = field(default_factory=set)
+    subwords: set[str] = field(default_factory=set)
 
 
 def parse(source: str, path: Path | None = None) -> Program:
@@ -145,7 +149,8 @@ def _read_file(source: str, path: Path | None, shown_as: str | None, read: _Read
 
 
 def _item(tokens: _Tokens, read: _Read) -> None:
-    """Reads one definition, piece of data, vector, constant or value."""
+    """Reads one definition with its subwords, piece of data, vector,
+    constant or value."""
     constants = read.constants
     if tokens.next_is("create"):
         read.data.append(_data(tokens, constants))
@@ -159,7 +164,28 @@ def _item(tokens: _Tokens, read: _Read) -> None:
         named = _constant_or_value(tokens, constants)
         (read.data if isinstance(named, Data) else read.definitions).append(named)
     else:
-        read.definitions.append(_definition(tokens))
+        _word(tokens, read)
+
+
+def _word(tokens: _Tokens, read: _Read) -> None:
+    """Reads a definition. The definitions written in its body are its
+    subwords: each is named word.name, and its body means its own
+    subwords first, then those of the words it is written in, from the
+    nearest out."""
+    inside = _Read()
+    word = _definition(tokens, inside)
+    if not inside.definitions:
+        read.definitions.append(word)
+        return
+
+    def known_as(name: str) -> str:
+        return f"{word.name}.{name}"
+
+    read.definitions.append(replace(word, scopes=(word.name,)))
+    for subword in inside.definitions:
+        scopes = (*map(known_as, subword.scopes), word.name)
+        read.definitions.append(replace(subword, name=known_as(subword.name), scopes=scopes))
+        read.subwords.add(known_as(subword.name))
 
 
 def _include(tokens: _Tokens, includer: Path | None, read: _Read) -> None:
@@ -230,10 +256,7 @@ def _add_module(
 ) -> None:
     defined = {named.name for named in (*inside.definitions, *inside.data, *inside.vectors)}
     for name in public:
-        if name.word not in defined:
-            raise CompileError(
-                f"'{name.text}' is made public, but module '{module}' does not define it", name
-            )
+        _check_public(name, module, defined, inside.subwords)
     plain = {name.word for name in public}
     constants = inside.constants.maps[0]
 
@@ -242,10 +265,20 @@ def _add_module(
 
     for definition in inside.definitions:
         word = definition if definition.name in constants else _in_module(definition, attributes)
-        read.definitions.append(replace(word, name=known_as(word.name), module=module))
+        scopes = tuple(f"{module}.{scope}" for scope in word.scopes)
+        read.definitions.append(replace(word, name=known_as(word.name), module=module, scopes=scopes))
     read.data += [replace(data, name=known_as(data.name)) for data in inside.data]
     read.vectors += [replace(vector, name=known_as(vector.name)) for vector in inside.vectors]
     read.constants.update({known_as(name): number for name, number in constants.items()})
+
+
+def _check_public(name: Token, module: str, defined: set[str], subwords: set[str]) -> None:
+    if name.word in subwords:
+        raise CompileError(f"'{name.text}' is a subword and cannot be made public", name)
+    if name.word not in defined:
+        raise CompileError(
+            f"'{name.text}' is made public, but module '{module}' does not define it", name
+        )
 
 
 def _in_module(word: Definition, attributes: _Attributes) -> Definition:
@@ -379,7 +412,8 @@ def _value(starts_as: int, name: Token, tokens: _Tokens) -> Data:
     return Data(name.word, content, name, _data_page(tokens), value=True)
 
 
-def _definition(tokens: _Tokens) -> Definition:
+def _definition(tokens: _Tokens, inside: _Read) -> Definition:
+    """Reads a definition; the definitions in its body are read into `inside`."""
     colon = tokens.take()
     if colon.word != ":":
         raise CompileError(
@@ -390,7 +424,7 @@ def _definition(tokens: _Tokens) -> Definition:
     unclosed = CompileError(
         f"definition of '{name.text}' is not closed with ';'", colon
     )
-    body = _body(tokens, ";", unclosed)
+    body = _body_until(tokens, (";",), unclosed, inside)[0]
     page, resident, window, inlining = _attributes(tokens)
     return Definition(name.word, signature, body, name, page, resident, window, inlining)
 
@@ -478,10 +512,19 @@ def _body(tokens: _Tokens, closer: str, unclosed: CompileError) -> tuple[Node, .
 
 
 def _body_until(
-    tokens: _Tokens, closers: tuple[str, ...], unclosed: CompileError
+    tokens: _Tokens, closers: tuple[str, ...], unclosed: CompileError, inside: _Read | None = None
 ) -> tuple[tuple[Node, ...], str]:
+    """Reads nodes up to one of the closers. In the body of a word, which
+    has an `inside`, a definition is a subword: it is read into `inside`
+    and is no part of the body."""
     nodes = []
-    while (token := tokens.take_or_raise(unclosed)).word not in closers:
+    while True:
+        if inside is not None and tokens.next_is(":"):
+            _word(tokens, inside)
+            continue
+        token = tokens.take_or_raise(unclosed)
+        if token.word in closers:
+            break
         if token.word in BLOCK_CLOSERS:
             raise _misplaced_closer(token, unclosed)
         if token.word == "(":
@@ -510,7 +553,9 @@ def _skip_comment(tokens: _Tokens, opening: Token) -> None:
 
 
 def _node(token: Token, tokens: _Tokens) -> Node:
-    if token.word == ":" or token.word in ENDS_A_DEFINITION_EARLY:
+    if token.word == ":":
+        raise CompileError(SUBWORD_MISPLACED, token)
+    if token.word in ENDS_A_DEFINITION_EARLY:
         raise CompileError(f"'{token.word.upper()}' inside a definition; is a ';' missing?", token)
     if token.word == "public:":
         raise CompileError(PUBLIC_OUTSIDE, token)

@@ -245,6 +245,8 @@ over words that share one declared signature.
 
 - `MODULE name … END` groups words. `INCLUDE` pulls in files. Source files
   use the `.zf` extension.
+- A definition in the body of another is its subword: what that word
+  alone uses. It is named `word.name` outside it.
 - Attributes are postfix, written `; INLINE` or fused as `;INLINE`.
 
 | Attribute | Effect |
@@ -1886,6 +1888,17 @@ The other eight cost what they did. At `-Os` the suite is at 1.007× in
   2 146, Mined Out 16 274 where it was 16 466, the Tetris 6 217 where it
   was 6 412. Their T-states were not measured again; the tests that play
   them against their references pass.
+- **Subwords** (`parser.py`). A `:` in the body of a definition starts a
+  subword, which is read apart from the body and named `word.name`. A
+  definition carries its scopes: itself if it has subwords, then each
+  word it is written in. Lowering looks a name up in those from the
+  nearest out, before the module. Nothing after the parser knows of
+  them: a subword is a word with a longer name, inlined and placed as
+  any other. A `;` left out before a definition is no longer seen where
+  the next `:` stands: the open word takes the definitions after it for
+  subwords, and is reported as not closed where the file or the module
+  ends. The raytracer is a file for each module now, and each of its
+  words is written in the word that alone uses it.
 
 ### What comes next
 

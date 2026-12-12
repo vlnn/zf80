@@ -1,0 +1,40 @@
+\ `seen` tells the things apart: the sky, a sphere, or a kind of floor,
+\ which its brightness names.
+
+include ray.zf
+include scene.zf
+include ball.zf
+include ground.zf
+
+module view
+  0 constant sky
+  64 constant ground-ids            \ above every sphere's id
+
+  0 value seen
+
+  : brightness ( -- lum )
+    : sphere-brightness ( -- lum )
+      ball.nearest ball.id to seen
+      ball.nearest ball.nearest-t ball.glow
+    ;
+
+    : ground-brightness ( -- lum )
+      : note-ground ( lum -- lum )
+        : as-ground ( lum -- id )         ground-ids + ;
+
+        lum as-ground to seen  lum
+      ;
+
+      ground.brightness note-ground
+    ;
+
+    : sky-brightness ( -- lum )
+      sky to seen
+      scene.sky-brightness
+    ;
+
+    ball.trace
+    ball.found? if  sphere-brightness exit  then
+    ray.falling? if  ground-brightness  else  sky-brightness  then
+  ; noinline
+end

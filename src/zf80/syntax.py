@@ -132,7 +132,10 @@ class Definition:
     `resident` says it must stay in memory that is always there; `window`
     is the page it wants in the window while it runs there; `inlining` is
     "inline" or "noinline" when the word says which it is to be; `module`
-    is the module it was written in, whose names its body means first."""
+    is the module it was written in, whose names its body means first;
+    `scopes` are the words whose subwords its body means before those,
+    nearest first: itself if it has any, then each word it is written
+    in."""
 
     name: str
     signature: Signature | None
@@ -143,6 +146,7 @@ class Definition:
     window: int | None = None
     inlining: str | None = None
     module: str | None = None
+    scopes: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)

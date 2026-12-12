@@ -1,0 +1,10 @@
+\ The Spectrum's screen in pixels: how many across and down, and how
+\ many of them a byte and a cell of the screen hold.
+
+include screen.zf
+
+8 constant byte-pixels              \ pixels in a byte of the screen
+8 constant cell-lines               \ lines in a cell of the screen
+
+: screen-width ( -- n )             screen.columns byte-pixels * ;
+: screen-height ( -- n )            screen.rows cell-lines * ;

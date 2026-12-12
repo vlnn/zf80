@@ -1,0 +1,110 @@
+\ The chequered floor, and the shadows the spheres cast on it.
+
+include whole.zf
+include ray.zf
+include scene.zf
+include ball.zf
+
+module ground
+  64 constant tile-size
+  8192 constant shift               \ keeps x positive, by a whole number of tiles
+  60 constant light-tile   20 constant dark-tile
+  4 constant shadow-dimming
+  800 constant haze-from   40 constant haze
+  128 constant reach                \ a shadow is looked for this near a sphere, where squares fit a cell
+
+  0 value line-dy   0 value line-z  \ the dy of the line last noted, and the floor's depth along it
+
+  : brightness ( -- lum )
+    \ The floor is as deep all along a line of the screen, so its depth is
+    \ worked out when the line changes. A ray's dy is never 0 on the floor.
+    : floor-z ( -- z )
+      : new-line? ( -- flag )           ray.dy line-dy = 0= ;
+
+      : note-line ( -- )
+        : depth-now ( -- z )              scene.floor-drop ray.depth *  ray.dy negate u/ ;
+
+        ray.dy to line-dy  depth-now to line-z
+      ;
+
+      new-line? if  note-line  then  line-z
+    ;
+
+    : at-depth ( z -- lum )
+      : hazy? ( z -- flag )             haze-from u≥ ;
+
+      : shade ( x z -- lum )
+        : tile ( x z -- lum )
+          : light-tile? ( x z -- flag )
+            : tiles ( n -- n )                tile-size u/ ;
+
+            z tiles  x shift + tiles  xor bit
+          ;
+
+          x z light-tile? if  light-tile  else  dark-tile  then
+        ;
+
+        : shadowed ( lum x z -- lum )
+          : shadow? ( x z -- flag )
+            : shades? ( s x z -- flag )
+              \ From a place on the floor a sphere's centre lies `along` the way to
+              \ the light and some way beside it. It shades the place when that way
+              \ leads toward it and passes inside it.
+              : occludes? ( x y z r² -- flag )
+                : in-reach? ( x z -- flag )
+                  : near? ( n -- flag )             abs reach < ;
+
+                  near?  swap near?  and
+                ;
+
+                : along ( x y z -- n )            scene.*light scene.÷light ;
+                : toward? ( along -- flag )       positive? ;
+
+                : beside² ( along x y z -- n )
+                  x along scene.x-along - ²
+                  y along scene.y-along - ² +
+                  z along scene.z-along - ² +
+                ;
+
+                x z in-reach? 0= if  0 exit  then
+                x y z along
+                dup toward? 0= if  drop 0 exit  then
+                x y z beside²
+                r² u<
+              ;
+
+              \ The way from a place on the floor to a sphere's centre.
+              : over-x ( s x -- n )             s ball.centre-x  x - ;
+              : over-y ( s -- n )               ball.centre-y  scene.floor-level - ;
+              : over-z ( s z -- n )             s ball.centre-z  z - ;
+
+              s x over-x
+              s over-y
+              s z over-z
+              s ball.radius²
+              occludes?
+            ;
+
+            0
+            ball.spheres for s by ball.size
+              s x z shades?  or
+            next
+          ; noinline
+
+          : dimmed ( lum -- lum )           shadow-dimming u/ ;
+
+          x z shadow? if  lum dimmed  else  lum  then
+        ;
+
+        x z tile
+        x z shadowed
+      ;
+
+      : floor-x ( -- x )                scene.floor-drop ray.dx *  ray.dy negate / ;
+
+      z hazy? if  haze  else  floor-x z shade  then
+    ;
+
+    floor-z at-depth
+  ; noinline
+end

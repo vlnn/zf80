@@ -1,0 +1,180 @@
+\ What each block shows and how bright it is, with a rim of blocks round
+\ the picture that match nothing. A band is a row of blocks; the grid's
+\ rows are the bands and a row of rim over and under them. Four rows are
+\ kept at a time, each in the place of the row four before it, since a
+\ band is drawn from itself and the rows over and under it.
+
+include pixels.zf
+include whole.zf
+include ray.zf
+include view.zf
+
+module grid
+  2 constant block-pixels
+  1 constant rim
+  254 constant rim-across   253 constant rim-down   \ ids nothing else has
+  4 constant kept                   \ rows kept at a time
+  520 constant plane                \ stride kept *, which ALLOT cannot be told as such
+  4 constant spacing                \ a span's ends are this many blocks apart
+
+  create ids    plane allot
+  create lums   plane allot
+
+  0 value laid                      \ rows laid so far, under the rim at the top
+  0 value up   0 value down         \ from a block of the band being drawn to those over and under it
+
+  : width ( -- n )                  screen-width block-pixels u/ ;      \ blocks in a band
+  : height ( -- n )                 screen-height block-pixels u/ ;     \ bands
+  : stride ( -- n )                 width rim 2* + ;
+
+  : bands ( -- first count )        0 height ;
+  : blocks ( -- first count )       0 width ;
+
+  : row-start ( row -- a )
+    : place ( row -- n )              kept 1- and ;
+
+    place stride *  ids +
+  ;
+
+  : block ( across band -- a )      band rim + row-start  across rim +  + ;
+  : ↑ ( a -- a )                    up + ;
+  : ↓ ( a -- a )                    down + ;
+  : ← ( a -- a )                    1- ;
+  : → ( a -- a )                    1+ ;
+
+  : lum-of ( a -- addr )            lums ids - + ;
+  : brightness ( a -- n )           lum-of c@ ;
+
+  : rim-row ( row -- )
+    row row-start rim +  width walk
+      rim-across swap c!
+    next
+  ;
+
+  : frame ( -- )
+    : rim-ends ( row -- )
+      : row-end ( row -- a )            row-start  stride 1- + ;
+
+      rim-down row row-start c!
+      rim-down row row-end c!
+    ;
+
+    0 kept for row
+      row rim-ends
+    next
+    0 rim-row
+  ;
+
+  \ Makes ready what drawing a band looks at: the rows down to the one
+  \ under it, and the ways from it to those over and under.
+  : ready ( band -- )
+    : row-of ( band -- row )          rim + ;
+
+    \ The rows are laid from the top: each band is traced, and under the
+    \ last of them comes rim.
+    : lay-next ( -- )
+      \ A band is traced in spans. The blocks at a span's ends are traced.
+      \ Where both ends show the same thing the block halfway shows it too,
+      \ as bright as the two between them; where they differ it is traced.
+      \ Then each half is filled the same way.
+      : trace ( band -- )
+        : put ( lum id a -- )
+          lum a lum-of c!
+          id a c!
+        ;
+
+        : trace-block ( across band -- )
+          : aim ( across band -- )
+            \ A ray goes through the middle of a block.
+            : middle ( block -- pixel )       block-pixels *  block-pixels ½ + ;
+
+            across middle  band middle  ray.aim
+          ;
+
+          across band aim
+          view.brightness  view.seen  across band block  put
+        ;
+
+        : span-end ( left -- right )
+          : last ( -- across )              width 1- ;
+
+          spacing +  last min
+        ;
+
+        : spans ( -- first count )        0  width spacing u/ ;
+
+        : fill ( left right band -- )
+          : halfway ( left right -- across )   + ½ ;
+
+          : settle ( left right band -- )
+            : same-ends? ( left right band -- flag )   left band block  right band block  same? ;
+
+            : copy-between ( left right band -- )
+              : shown ( across band -- id )     block c@ ;
+
+              : average ( left right band -- lum )
+                : bright ( across band -- lum )   block brightness ;
+
+                left band bright  right band bright  + ½
+              ;
+
+              left right band average
+              left band shown
+              left right halfway  band block
+              put
+            ;
+
+            left right band same-ends? if
+              left right band copy-between
+            else
+              left right halfway  band  trace-block
+            then
+          ;
+
+          right left -  2 < if  exit  then
+          left right band settle
+          left  left right halfway  band  fill
+          left right halfway  right  band  fill
+        ;
+
+        0 band trace-block
+        spans for left by spacing
+          left span-end  band  trace-block
+          left  left span-end  band  fill
+        next
+      ; noinline
+
+      laid height < if  laid trace  else  laid row-of rim-row  then
+      1 +to laid
+    ;
+
+    : missing ( band -- n )
+      : wanted ( band -- n )            2 + ;
+
+      wanted laid -
+    ;
+
+    : look-from ( band -- )
+      band row-of 1- row-start  band row-of row-start  -  to up
+      band row-of 1+ row-start  band row-of row-start  -  to down
+    ;
+
+    band missing times
+      lay-next
+    next
+    band look-from
+  ; noinline
+
+  \ A block is on an edge when neither the two blocks over and under it
+  \ nor the two beside it show the same thing. Each of its corners then
+  \ shows the block over or under it, if the block beside the corner
+  \ shows the same as that one.
+  : same? ( a b -- flag )           c@ swap c@ = ;
+  : edge? ( a -- flag )             a ↑ a ↓ same?  a ← a → same?  or 0= ;
+  : corner ( a upright level -- a ) upright level same? if  upright  else  a  then ;
+
+  : ↖ ( a -- a )                    a  a ↑  a ←  corner ;
+  : ↗ ( a -- a )                    a  a ↑  a →  corner ;
+  : ↙ ( a -- a )                    a  a ↓  a ←  corner ;
+  : ↘ ( a -- a )                    a  a ↓  a →  corner ;
+end

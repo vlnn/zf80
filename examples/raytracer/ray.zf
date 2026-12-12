@@ -1,0 +1,71 @@
+\ The ray through a pixel is ( dx dy depth ). Its slant is how much
+\ longer it is than a ray straight ahead; `slant²` is that squared, in
+\ depths. A place on the ray is named by its z.
+
+include pixels.zf
+include whole.zf
+
+module ray
+  256 constant depth
+
+  \ A ray into a corner of the screen has the greatest slant there is.
+  99 constant slants
+  create reciprocals   99 allot     \ a byte for each slant, from `depth` up
+
+  : reciprocal-at ( slant² -- addr )   depth -  reciprocals + ;
+
+  : tabulate ( -- )
+    depth slants for s
+      -1 s u/  s reciprocal-at c!
+    next
+  ; noinline
+
+  0 value dx   0 value dy
+  0 value known-slant²               \ 0 until it is asked for
+
+  : ÷depth ( n -- n )               depth floored ;
+
+  : slant² ( -- n )
+    : slant-known? ( -- flag )        known-slant² ;
+
+    : learn-slant ( -- )
+      : current-slant² ( -- n )         dx ²  dy ² +  depth u/  depth + ;
+
+      current-slant² to known-slant²
+    ;
+
+    slant-known? 0= if  learn-slant  then  known-slant²
+  ;
+
+  : aim ( col line -- )
+    : right-of-middle ( col -- dx )   screen-width ½ - ;
+    : above-middle ( line -- dy )     screen-height ½ swap - ;
+    : forget-slant ( -- )             0 to known-slant² ;
+
+    line above-middle to dy
+    col right-of-middle to dx
+    forget-slant
+  ;
+
+  \ So many depths, divided by the slant. The product with the reciprocal
+  \ is never over and at most one short, which what is left over shows.
+  : ÷slant ( n -- q )
+    : short ( n -- q )
+      : reciprocal ( -- r )             slant² reciprocal-at c@ ;
+
+      reciprocal *small  depth u/
+    ;
+
+    : settled ( n q -- q )
+      : left-over ( n q -- r )          n depth *  q slant² *small  - ;
+
+      n q left-over slant² u≥ if  q 1+  else  q  then
+    ;
+
+    n  n short  settled
+  ;
+
+  : x-at ( t -- x )                 dx *small ÷depth ;
+  : y-at ( t -- y )                 dy *small ÷depth ;
+  : falling? ( -- flag )            dy 0 < ;
+end
