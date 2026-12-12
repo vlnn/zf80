@@ -1,0 +1,128 @@
+# Raytracer
+
+Two spheres over a chequered floor under one light, with their shadows,
+drawn once on the ZX Spectrum's screen in black and white. Every number
+in it is a whole one of 16 bits.
+
+![The picture the raytracer draws](raytracer.png)
+
+```sh
+uv run zf80 examples/raytracer/raytracer.zf -o raytracer.z80
+```
+
+The build takes about three and a half minutes and gives 8.5K of code and
+data. The program draws its picture in 72.7 million T-states, a little
+under 21 seconds, and then the machine stops with the picture on the
+screen. Built with `--machine 128k` it is the same program: it needs no
+page of RAM. The figures are of the program as it is now, built by the
+compiler at commit 616a81f.
+
+## How the picture is made
+
+The picture is made of blocks of two pixels by two, 128 across and 96
+down. A row of blocks is a band. A ray goes from the eye through the
+middle of a block, and the grid keeps two things for the block: what the
+ray met, and how bright that is, from 0 to 64.
+
+- A ray that meets a sphere is as bright as the sphere's surface faces
+  the light there, and never darker than the scene is lit all round.
+- A ray that falls meets the floor, in a light tile or a dark one. The
+  tile is a quarter as bright where the way from it to the light passes
+  inside a sphere. Beyond a certain depth the floor is one even haze.
+- Any other ray meets the sky, which is brighter the higher it is.
+
+A band is drawn when the band under it is traced. Each block becomes four
+pixels by an ordered dither of eight by eight, as wide as a byte of the
+screen and as tall as a cell of it, so a pixel's threshold is found from
+where it is in its byte and its cell. A block on an edge is drawn corner
+by corner: a corner takes the brightness of the block over or under it
+when that block and the one beside the corner show the same thing, which
+turns the steps of an edge into a slope.
+
+## The short cuts
+
+The program was first written with a ray for every block and every sum
+done in full, and then made faster a step at a time. Each step but the
+last leaves the picture as it was, bit for bit. The times are at `-O2`
+and were measured as each step went in; the versions between are not in
+this repository.
+
+| Step | Million T-states |
+|---|---|
+| A ray for every block, and every sum done in full | 230.1 |
+| A sphere is tried only for the rays that can reach it | 135.6 |
+| The floor's depth is worked out once for a line | 128.8 |
+| A ray's slant is worked out when a sphere asks for it | 123.5 |
+| The grid keeps four rows at a time | 125.7 |
+| Products and squares come out of a table | 107.0 |
+| The division by the slant is a multiplication | 103.3 |
+| A ray for every fourth block, and for those between where it matters | 72.7 |
+
+- **The rays that can reach a sphere.** `ball.survey` works out once, for
+  each sphere, the least and the greatest `dx` and `dy` a ray to it can
+  have. A ray outside those is not tried against the sphere. With a ray
+  for every block that leaves 5 288 tries of 24 576.
+- **Four rows.** Drawing a band looks at the rows over and under it and
+  at no other, so each row is kept in the place of the row four before
+  it. This costs a little time and takes 24K off the memory the program
+  needs, which is what lets it fit under the paged window of the 128K.
+- **A table of quarter squares.** `whole.quarters` holds ⌊n²/4⌋ for every
+  n under 640. The square of a number is the quarter square of twice the
+  number, and the product of two numbers is what the quarter square of
+  their sum has over that of their difference. So a number to be squared
+  has to be under 320 either way, and the sum and the difference of two
+  to be multiplied under 640. They are in this scene; a scene much
+  larger would need a longer table.
+- **A table of reciprocals.** A ray can have one of 99 slants, and
+  ⌊65535/slant⌋ fits a byte for each. The product of a distance and that
+  byte is never over the quotient and at most one short of it, and what
+  is left over says which. That is exact for every slant and every
+  distance under 256, which is as far as a place on a ray is named.
+- **Spans.** A band is traced at every fourth block. Where two traced
+  blocks show the same thing, the block halfway between shows it too, as
+  bright as the two together halved. Where they differ, the block
+  halfway is traced. Each half is then filled the same way. This casts
+  3 723 rays where there were 12 288. Three blocks show the wrong thing,
+  and 1 135 blocks on the spheres are not as bright as their own ray
+  would make them: all but 74 by 3 of 64 or less. After the dither 147 of
+  the 49 152 pixels differ.
+
+## How it is checked
+
+`tests/raytracer_model.py` is the program worked in Python, cell for cell
+as LANGUAGE.md defines the words, with none of the short cuts but the
+spans: a product is a product, a division a division, and both spheres
+are tried for every ray. `tests/test_example_raytracer.py` checks the
+program against it.
+
+- `*small` and `²` leave what `*` leaves, and `ray.÷slant` what a
+  division leaves, for a sample of numbers. The test builds the modules
+  `whole` and `ray` of the example with a `main` of its own. This runs
+  with the suite.
+- The picture above is the one the model draws, and 3 723 and 147 are
+  what the model counts. This runs with the suite.
+- The screen the program leaves is the model's, byte for byte. This needs
+  `ZF80_EXAMPLES=1` and takes about three and a half minutes:
+
+  ```sh
+  ZF80_EXAMPLES=1 uv run pytest tests/test_example_raytracer.py
+  ```
+
+Checked by hand and not by a test, at commit 616a81f: the same picture at
+`-Os` and at `-O3`, and built for the 128K, where no word is moved to a
+page. At `-Os` the program takes 72.8 million T-states and 8.1K, at `-O3`
+72.6 million and 8.9K. The reciprocals were tried against a division for
+every slant and every distance under 256.
+
+Not checked: the snapshot has not been loaded in a full Spectrum
+emulator. The times are those of the emulator the tests use, which does
+not slow a write to the screen's memory as the machine does, so on the
+machine the picture will take somewhat longer.
+
+## What to expect
+
+- The picture comes a band at a time from the top, each band when the one
+  under it has been traced. The bands with a sphere in them come slower.
+- The screen's colours are set to white on black before the first band.
+  The pixels are not cleared: what was on the screen stays until a band
+  is drawn over it.
