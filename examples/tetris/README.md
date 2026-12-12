@@ -13,6 +13,10 @@ The build takes about five and a half minutes and gives 6.2K of code and
 data. The figures under "Why the big words say NOINLINE" were measured at
 the commits named there; the others are of the program as it is now.
 
+`tetris.zf` is the game's own loop. It includes `data.zf`, the numbers
+and tables, `display.zf`, the screen, and `game.zf`, the pieces, the
+board and the machine's play.
+
 ## Where the game comes from
 
 The rules and the player are those of `tetris.c`, the Tetris in C for the

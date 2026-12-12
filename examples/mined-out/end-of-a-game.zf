@@ -1,0 +1,109 @@
+\ The end of a game                                       1002-1650, 4500-5200
+
+include screen.zf
+include io.zf
+include text.zf
+include state.zf
+include display.zf
+include messages.zf
+include random-sound-time-keys.zf
+include walk-shown-again.zf
+include title-and-instructions.zf
+
+: hi-line ( -- )                                                     \ 1200
+    bottom-row 29 at  border-colour contrasting colours  3 spaces
+    msg-highest-score-is say  hi-score number  z"  BY " type  hi-name 3 type-n ;
+
+: await-key ( -- )                                                   \ 1300-1650
+    : dancers ( left right -- )     score hi-score = if
+                                      border-colour contrasting colours
+                                      message  left show  bottom-row 31 at  right show
+                                    then ;
+
+    21 wait
+    at-over to stage
+    begin
+      g-damsel-a g-damsel-b dancers  sync  3 wait
+      g-damsel-b g-damsel-a dancers  sync  3 wait
+      io.pressed  dup to key-got
+    until
+    0 to stage  1 +to answers
+    key-got 'I' = if  instructions  then
+    2 1 at  plain  30 spaces ; noinline
+
+: new-high ( -- )
+    : fanfare ( -- )                12 times  45 -10 beep  i 3 and 1+ io.border  1 wait  next
+                                    1500 12 beep  1500 16 beep  1500 19 beep  1500 24 beep
+                                    1500 19 beep  1500 24 beep  1500 28 beep  3000 31 beep ;
+
+    : flash-border ( -- )
+        unhurried @ if
+          50 times  blue stripe  red stripe  magenta stripe  green stripe  next
+          50 times  yellow io.border  red io.border  blip  45 i 10 u/ -  beep  yellow io.border  4 wait  next
+        then ;
+
+    : flash-the-news ( -- )
+        4 times  8 times  10 7 at  paper i colours  s-new-high type  40  50 i -  beep  3 wait  next  next
+        10 7 at  plain  s-new-high type ;
+
+    : damsels-dance ( -- )
+        6 times
+          top-row 15 at  plain  g-damsel-a show  g-damsel-b show  5 wait  60 13 beep
+          top-row 15 at  g-damsel-b show  g-damsel-a show  5 wait  60 16 beep
+        next ;
+
+    : take-initials ( -- )
+        msg-enter-your-initials-now say  blue white colours  7 spaces
+        3 times
+          at-initials answer  2 i - hi-name +  c!
+          21  30 i 2* -  at  blue white colours  key-got emit
+          1200  35 i 5 * -  beep
+          1 wait
+        next ;
+
+    flash-border  flash-the-news  damsels-dance  take-initials
+    score to hi-score
+    msg-well-done say  hi-name 3 type-n  10 spaces
+    fanfare
+    border-colour io.border
+    10 7 at  plain  18 spaces  40 wait ; noinline
+
+: die ( -- )
+    : epitaph ( -- addr )           over-80? if  over-70? if  z"  BLOWN SKY HIGH  "  else  z"  ONE STEP TOO FAR"  then
+                                    else  z"  THAT WAS A MINE "  then ;
+
+    : box ( -- )                    14 times
+                                      #FF  9 i 9 + screen.pixels 1792 +  c!
+                                      #FF  11 i 9 + screen.pixels  c!
+                                    next ;
+
+    : explode ( -- )
+        plain
+        20 times
+          30  i 1+  beep  x y at  g-bang show
+          blip 10 beep      x y at  g-mine show
+          4 wait
+        next ;
+
+    : mark-the-spot ( -- )
+        x y at  white black colours  60 rnd* 65 + screen.letter xor-put ;
+
+    : ask-again ( -- )
+        top-row 28 at  black white colours  2 spaces
+        msg-try-again-level say  level number  space
+        msg-score say  score number
+        msg-press-any-key-i say
+        msg-game-over say ;
+
+    explode
+    status-line  black white colours  epitaph type
+    16000 -35 beep
+    replay
+    mark-the-spot
+    10000 -35 beep
+    hi-score score u< if  new-high  then
+    ask-again
+    box  90 wait
+    hi-line
+    await-key
+    dead to outcome ; noinline

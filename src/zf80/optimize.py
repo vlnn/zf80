@@ -66,6 +66,11 @@ FOLDED = {
     "borrow": lambda left, right: int(left < right),
 }
 
+FOLDED_OF_ONE = {
+    "shr1": lambda value: value >> 1,
+    "rol8": lambda value: ((value << 1) | ((value & 0xFF) >> 7)) & 0xFF,
+}
+
 Rename = Callable[[Value], Value]
 Affine = tuple[Value | None, int]
 
@@ -372,6 +377,8 @@ class _Simplifier:
                 return [instruction]
             case Binary():
                 return self._binary(instruction)
+            case Unary(op) if op in FOLDED_OF_ONE:
+                return self._unary(instruction)
             case Call(callee, returned, (left, right)) if is_routine(callee):
                 return [instruction] if ROUTINES[callee].acts else self._routine_call(instruction)
             case _:
@@ -402,6 +409,15 @@ class _Simplifier:
         if self._steps_on_from_a_value_in_use(binary, left, right):
             return [binary]
         return self._offset_from(binary.result, base, offset)
+
+    def _unary(self, unary: Unary) -> list[Instruction]:
+        """A constant halved or rotated is a constant."""
+        base, value = self._affine_of(unary.operand)
+        if base is not None:
+            return [unary]
+        folded = FOLDED_OF_ONE[unary.op](value)
+        self._affine[unary.result] = (None, folded)
+        return [Const(unary.result, folded)]
 
     def _steps_on_from_a_value_in_use(self, binary: Binary, left: Affine, right: Affine) -> bool:
         """Whether this adds a constant to a link that has another reader."""

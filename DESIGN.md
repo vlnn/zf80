@@ -1899,6 +1899,21 @@ The other eight cost what they did. At `-Os` the suite is at 1.007× in
   subwords, and is reported as not closed where the file or the module
   ends. The raytracer is a file for each module now, and each of its
   words is written in the word that alone uses it.
+- **A halved constant is a constant** (`optimize.py`). `U2/` and `ROL8`
+  of a constant are folded as the words of two inputs are. They were
+  left for the program to do when it ran. The raytracer showed it: its
+  square root tries eight squares, each a quarter of the one before, and
+  halved its way to every one of them at every root. A root over all of
+  16 bits takes 803 T-states where it took 1 378, and the raytracer 71.6
+  million where it took 72.7. No kernel uses either word on a constant,
+  so the baseline stands.
+- **The other examples in files.** Tetris, Mined Out and the plasma are
+  a file for each of their parts, as the raytracer is. What stood under
+  a heading is a file that includes the files it uses. None is a module,
+  so no word changed its name. Each word is written in the word of its
+  own part that alone uses it; in Tetris a part is what stands under one
+  of the plain headings inside a file. They build to the bytes they had:
+  6 217, 16 274 and 2 136.
 
 ### What comes next
 

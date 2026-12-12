@@ -1,0 +1,37 @@
+\ Steering
+
+include io.zf
+include plasma.zf
+
+\ A growing phase moves the picture toward column 0 or row 0, so left and
+\ up are +1.
+
+1 constant left
+1 constant up
+
+1 constant key-q
+1 constant key-a
+2 constant key-o
+1 constant key-p
+
+0 value heading-x
+0 value heading-y
+
+: head ( dx dy -- )                 to heading-y  to heading-x ;
+
+: steer ( -- )
+    : down? ( keys key -- 0|1 )         and 0= 1+ ;
+
+    : wanted-x ( -- dx )
+        io.row-poiuy io.keys  dup key-o down?  swap key-p down?  - ;
+
+    : wanted-y ( -- dy )
+        io.row-qwert io.keys key-q down?
+        io.row-asdfg io.keys key-a down?  - ;
+
+    wanted-x wanted-y
+    2dup or if head else 2drop then ;
+
+: step ( -- )
+    heading-x +to phase-x
+    heading-y +to phase-y ;

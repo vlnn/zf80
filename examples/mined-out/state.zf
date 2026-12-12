@@ -1,0 +1,23 @@
+\ The state of the game                                                 2-36
+
+0 value level          0 value score          0 value hi-score
+0 value bonus          0 value mines          0 value limit
+0 value paper          0 value border-colour  0 value pa
+0 value x              0 value y
+0 value oldx           0 value oldy
+0 value ti             0 value o
+0 value cc             0 value dd             0 value ee
+0 value rr             0 value oo             0 value pp
+0 value ss             0 value rn
+0 value xx             0 value yy
+0 value man            0 value outcome
+
+1 constant dead         2 constant cleared      3 constant won
+
+bytes: hi-name  'I' 'A' 'N' ;
+
+\ For whoever watches the game from outside: what it waits for, and how
+\ many keys it has taken at its prompts.
+0 value stage          0 value answers
+1 constant at-title     2 constant at-play      3 constant at-over
+4 constant at-select    5 constant at-initials

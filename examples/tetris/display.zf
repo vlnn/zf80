@@ -1,0 +1,136 @@
+\ The screen
+
+include screen.zf
+include text.zf
+include data.zf
+
+12 constant field-x
+2 constant field-y
+24 constant panel-x
+6912 constant screen-bytes          \ the pixels and the colours
+
+\ Rows of what is written beside the field. A number is a row below its label.
+0 constant margin
+2 constant title-x          2 constant title-y          6 constant title-length
+4 constant credit-row       21 constant demo-row
+2 constant next-row         4 constant preview-row      2 constant preview-rows
+8 constant score-row        11 constant lines-row       14 constant level-row
+10 constant over-row
+
+\ Colours are bright ink on black paper.
+#40 constant black
+#41 constant blue           #42 constant red            #43 constant magenta
+#44 constant green          #45 constant cyan           #46 constant yellow
+#47 constant white
+
+\ A cell holds its piece's kind and one, and these two bits.
+#07 constant kind-bits
+#80 constant ghostly
+#40 constant flashing
+
+bytes: solid   #FE #82 #BA #BA #BA #82 #FE #00 ;
+bytes: ghost   #AA #00 #82 #00 #82 #00 #AA #00 ;
+bytes: flash   #FE #FE #FE #FE #FE #FE #FE #00 ;
+bytes: empty   #00 #00 #00 #00 #00 #00 #00 #02 ;
+bytes: blank   #00 #00 #00 #00 #00 #00 #00 #00 ;
+bytes: wall-l  #1B #1B #1B #1B #1B #1B #1B #1B ;
+bytes: wall-r  #D8 #D8 #D8 #D8 #D8 #D8 #D8 #D8 ;
+bytes: top-l   #00 #00 #00 #00 #1B #1B #1B #1B ;
+bytes: top-r   #00 #00 #00 #00 #D8 #D8 #D8 #D8 ;
+bytes: cap     #00 #00 #00 #00 #FF #FF #00 #00 ;
+bytes: end-l   #1B #1B #1B #1B #00 #00 #00 #00 ;
+bytes: end-r   #D8 #D8 #D8 #D8 #00 #00 #00 #00 ;
+bytes: floor   #00 #FF #FF #FF #00 #00 #00 #00 ;
+
+bytes: piece-inks   black cyan yellow magenta green red blue white ;
+bytes: title-inks   red yellow green cyan blue magenta ;
+
+\ Letters are the text library's, and so is the colour things are drawn in.
+
+: paint ( attr -- )               to text.attr ;
+: glyph ( shape cx cy -- )        text.attr  cy cx screen.colour c!  shape cy cx screen.draw ; noinline
+: text ( addr cx cy -- )          cy cx at  addr type ; noinline
+
+: as-cell ( kind -- value )       1+ ;
+: colour ( value -- attr )        dup 0= if  drop blue exit  then
+                                  dup flashing and if  drop white exit  then
+                                  kind-bits and piece-inks + c@ ;
+
+: draw-cell ( value x y -- )
+  : picture ( value -- shape )      dup 0= if  drop empty exit  then
+                                    dup flashing and if  drop flash exit  then
+                                    ghostly and if  ghost exit  then  solid ;
+
+  value colour paint
+  value picture  x field-x +  y field-y +  glyph ; noinline
+
+: touch ( -- )                    true to dirty ;
+: touch-stats ( -- )              true to stats-dirty ;
+: show-piece ( -- )               true to piece-visible ;
+: hide-piece ( -- )               false to piece-visible ;
+
+: frame ( -- )
+  : walls ( -- )
+    : wall-left ( -- cx )             field-x 1- ;
+    : wall-right ( -- cx )            field-x width + ;
+    : wall-top ( -- cy )              field-y 1- ;
+    : wall-bottom ( -- cy )           field-y height + ;
+
+    : corners ( -- )                  top-l wall-left wall-top glyph     top-r wall-right wall-top glyph
+                                      end-l wall-left wall-bottom glyph  end-r wall-right wall-bottom glyph ;
+
+    : sides ( -- )                    field-y height for cy
+                                        wall-l wall-left cy glyph  wall-r wall-right cy glyph
+                                      next ;
+
+    : lid-and-floor ( -- )            field-x width for cx
+                                        cap cx wall-top glyph  floor cx wall-bottom glyph
+                                      next ;
+
+    magenta paint  corners sides lid-and-floor ;
+
+  : title ( -- )                    0 title-length for n
+                                      n title-inks + c@ paint
+                                      title-y  n title-x +  at  n z" TETRIS" + c@ emit
+                                    next ;
+
+  : credits ( -- )                  white paint  z" ZF80" margin credit-row text
+                                    red paint    z" DEMO" margin demo-row text ;
+
+  : panel-labels ( -- )
+    : panel-label ( addr cy -- )      panel-x swap text ;
+
+    cyan paint
+    z" NEXT" next-row panel-label    z" SCORE" score-row panel-label
+    z" LINES" lines-row panel-label  z" LEVEL" level-row panel-label ;
+
+  : clear-screen ( -- )             screen.start screen-bytes walk  0 swap c!  next ;
+  : forget-shown ( -- )             shown field-cells walk  unseen swap c!  next  none to next-shown ;
+
+  clear-screen walls title credits panel-labels forget-shown
+  touch touch-stats show-piece ; noinline
+
+\ Numbers, right-aligned
+
+: show-stats ( -- )
+  : show-number ( high low cy -- )
+    : spell ( high low -- )
+      : group ( n addr -- )
+        : digit ( n addr -- quotient )    swap ten u/mod  swap '0' +  rot c! ;
+
+        digit-group 1- +  digit-group times  tuck digit  swap 1-  next  2drop ;
+
+      : blank-zeros ( -- )              true  digits number-width 1- walk
+                                          over if
+                                            dup c@ '0' = if  text.blank swap c!  else  2drop false  then
+                                          else  drop  then
+                                        next  drop ;
+
+      digits digit-group + group  digits group  blank-zeros ;
+
+    high low spell  digits panel-x cy text ;
+
+  white paint
+  score-high score-low score-row 1+ show-number
+  0 lines lines-row 1+ show-number
+  0 level level-row 1+ show-number ; noinline

@@ -101,7 +101,7 @@ def test_tetris_tick_ends_with_the_frame_however_the_compiler_builds_it(count, l
 
 @PLAYED_IN_FULL
 def test_tetris_plays_the_demonstration_game_of_the_c_original():
-    assembly = compile_source(bounded_game(TETRIS.read_text()))
+    assembly = compile_source(bounded_game(TETRIS.read_text()), path=TETRIS)
     run = run_image(assembly.image, assembly.org, tick_budget=TICK_BUDGET)
 
     def variable(name: str) -> int:

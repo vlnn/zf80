@@ -5,136 +5,24 @@
 \
 \ Q, A, O and P steer it, and the AY plays Bach's Invention No. 4, BWV 775,
 \ with the score and the player of zt's examples/im2-bach.
+\
+\ The two screens are screens.zf, the picture plasma.zf, the keys
+\ steering.zf and the music music.zf.
 
-\ ---------------------------------------------------------------------------
-\ The two screens
-\ ---------------------------------------------------------------------------
-
--1 constant true        0 constant false
-
-#7FFD constant paging-port
-
-\ Bit 4 is set as in every write of zf80's own paging; zt writes #07 and #0F.
-#17 constant page-normal-visible
-#1F constant page-shadow-visible
-
-#5800 constant normal-attrs
-#D800 constant shadow-attrs
-
-32 constant scr-cols
-24 constant scr-rows
-
-0 value shadow-visible?
-
-
-: hidden-attrs ( -- attrs-base )
-    shadow-visible? if normal-attrs else shadow-attrs then ;
-
-: raw-bank! ( value -- )            paging-port p! ;
-
-: show-normal ( -- )                page-normal-visible raw-bank!  false to shadow-visible? ;
-: show-shadow ( -- )                page-shadow-visible raw-bank!  true to shadow-visible? ;
-
-: flip ( -- )                       shadow-visible? if show-normal else show-shadow then ;
-
-\ ---------------------------------------------------------------------------
-\ The plasma
-\ ---------------------------------------------------------------------------
-
-32 constant wave-length
-bytes: wave
-  0 1 2 3 4 5 6 7
-  7 6 5 4 3 2 1 0
-  0 1 2 3 4 5 6 7
-  7 6 5 4 3 2 1 0 ;
-
-#40 constant bright
-
-0 value phase-x
-0 value phase-y
-
-: wrapped ( n -- index )            wave-length 1- and ;
-: wave@ ( n -- height )             wrapped wave + c@ ;
-
-: as-paper ( height -- attr )       2* 2* 2* ;
-: row-paper ( row -- attr )         phase-y + wave@ as-paper ;
-
-\ A cell is the wave of its row against the wave of its column, as bright
-\ paper. Shifting and brightening go through the XOR, so the columns' half
-\ of every cell is worked out once a picture, and a row is its own half
-\ XORed into each.
-
-create column-papers scr-cols allot
-
-: note-columns ( -- )
-    phase-x  column-papers scr-cols walk  over wave@ as-paper bright or  swap c!  1+  next  drop ;
-
-: mix ( row-paper cell column -- row-paper cell' )
-    column c@ row-paper xor  cell c!
-    row-paper  cell 1+ ;
-
-: row-start ( attrs row -- addr )   scr-cols * + ;
-
-: draw-row ( attrs row -- )
-    row row-paper
-    attrs row row-start
-    column-papers scr-cols walk  mix  next
-    2drop ;
-
-\ ---------------------------------------------------------------------------
-\ Steering
-\ ---------------------------------------------------------------------------
-
-\ A growing phase moves the picture toward column 0 or row 0, so left and
-\ up are +1.
-
-1 constant left
-1 constant up
-
-include io.zf
-
-1 constant key-q
-1 constant key-a
-2 constant key-o
-1 constant key-p
-
-0 value heading-x
-0 value heading-y
-
-: down? ( keys key -- 0|1 )         and 0= 1+ ;
-
-: wanted-x ( -- dx )
-    io.row-poiuy io.keys  dup key-o down?  swap key-p down?  - ;
-
-: wanted-y ( -- dy )
-    io.row-qwert io.keys key-q down?
-    io.row-asdfg io.keys key-a down?  - ;
-
-: head ( dx dy -- )                 to heading-y  to heading-x ;
-
-: steer ( -- )
-    wanted-x wanted-y
-    2dup or if head else 2drop then ;
-
-: step ( -- )
-    heading-x +to phase-x
-    heading-y +to phase-y ;
-
+include screens.zf
+include plasma.zf
+include steering.zf
 include music.zf
 
-\ ---------------------------------------------------------------------------
-\ The program
-\ ---------------------------------------------------------------------------
-
-: draw-plasma ( -- )
-    note-columns
-    hidden-attrs
-    scr-rows times
-        dup i draw-row
-    next
-    drop ;
-
 : main ( -- )
+    : draw-plasma ( -- )
+        note-columns
+        hidden-attrs
+        scr-rows times
+            dup i draw-row
+        next
+        drop ;
+
     music.start
     left up head
     begin

@@ -1,0 +1,61 @@
+\ Waiting for a step, and the bug                                     505-549
+
+include io.zf
+include text.zf
+include state.zf
+include display.zf
+include random-sound-time-keys.zf
+include steps-kept.zf
+include after-a-step.zf
+include step-runs-into.zf
+
+\ 6 is left, 7 right, 8 up and 9 down, and only one of them at a time.
+\ These are their bits in their half row.
+
+2 constant down-key         4 constant up-key
+8 constant right-key        16 constant left-key
+
+: wander ( -- )
+    : steer ( -- )                                                        \ 520-522
+        io.row-09876 io.keys
+        dup down-key = if  1 +to x  then
+        dup up-key = if  -1 +to x  then
+        x bottom-row 1+ = if  bottom-row to x  then
+        dup right-key = if  1 +to y  then
+        left-key = if  y if  -1 +to y  then  then ; noinline
+
+    : bug-armed? ( -- flag )        bug-about? if  ti  paper 260 * 70 +  >  else  0  then ;
+    : bug-due? ( -- flag )          bug-armed? if  ti  paper 3 * 1+  umod 0=  else  0  then ;
+
+    \ The bug takes the player's own steps one by one. Whatever it finds on
+    \ its next cell that is not clear is the player's undoing.
+
+    : bug-move ( -- )                                                    \ 543-549
+        oo pp at  on-trail  space
+        level wind-level 1- >  paper pa = 0=  and  ti wind-time >  and if  blow-map  then
+        2 +to rr  18 60 beep
+        rr 1- 2 u/  trail-length umod
+        dup trail-row to oo  trail-col to pp
+        oo pp space? 0= if  hit  then
+        outcome if  exit  then
+        oo pp at  on-trail  g-bug show
+        6 wait ; noinline
+
+    : tick-pause ( -- )             sync  2 wait
+                                    bug-about? if  ti 3 umod 0= if  1 wait  then  then
+                                    bug-armed? if  ti 1 and 1+ wait  then ;
+
+    : moved? ( -- flag )            x oldx =  y oldy =  and 0= ;
+
+    x to oldx  y to oldy
+    begin
+      at-play to stage
+      tick-pause
+      steer
+      1 +to ti
+      0 to stage
+      bug-due? if  bug-move  then
+      outcome if  exit  then
+      moved?
+    until
+    30 -4 beep ; noinline

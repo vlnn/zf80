@@ -1,0 +1,15 @@
+\ The player's steps, kept for the bug and the replay                14, 537
+
+include state.zf
+
+2000 constant trail-room
+create trail 4000 allot
+0 value trail-length
+
+: trail-at ( n -- addr )        2* trail + ;
+: record ( -- )                  trail-length trail-room < if
+                                  trail-length trail-at  x over c!  y swap 1+ c!
+                                  1 +to trail-length
+                                then ; noinline
+: trail-row ( n -- row )        trail-at c@ ;
+: trail-col ( n -- col )        trail-at 1+ c@ ;

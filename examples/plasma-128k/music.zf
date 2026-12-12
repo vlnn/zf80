@@ -115,37 +115,39 @@ cells: song
 0 value song-step
 0 value music-frame
 
-: step-addr ( step -- addr )        2* cells song + ;
-: step-period-a ( step -- p )       step-addr @ ;
-: step-period-b ( step -- p )       step-addr cell+ @ ;
-
-: at-step-boundary? ( -- f )        music-frame 0= ;
-: bump-frame ( -- )                 music-frame 1+  frames-a-step 1- and  to music-frame ;
-
-: wrap-step ( s -- s' )             dup song-length = if drop 0 then ;
-: bump-step ( -- )                  song-step 1+ wrap-step to song-step ;
-
-: load-current-step ( -- )
-    song-step
-    dup step-period-a ay.voice-a play-or-mute
-        step-period-b ay.voice-b play-or-mute ;
-
-: play-frame ( -- )
-    at-step-boundary? if
-        load-current-step
-        bump-step
-    then
-    bump-frame ;
-
 \ zf80's interrupt handler counts frames and cannot run a word, so the
 \ frames it has counted are played by the program, once a picture, right
 \ after the frame it waits for.
 
 0 value frames-played
 
-: frames-due ( -- n )               frames frames-played - ;
-
 : play-due-frames ( -- )
+    : play-frame ( -- )
+        : at-step-boundary? ( -- f )        music-frame 0= ;
+        : bump-frame ( -- )                 music-frame 1+  frames-a-step 1- and  to music-frame ;
+
+        : bump-step ( -- )
+            : wrap-step ( s -- s' )             dup song-length = if drop 0 then ;
+
+            song-step 1+ wrap-step to song-step ;
+
+        : load-current-step ( -- )
+            : step-addr ( step -- addr )        2* cells song + ;
+            : step-period-a ( step -- p )       step-addr @ ;
+            : step-period-b ( step -- p )       step-addr cell+ @ ;
+
+            song-step
+            dup step-period-a ay.voice-a play-or-mute
+                step-period-b ay.voice-b play-or-mute ;
+
+        at-step-boundary? if
+            load-current-step
+            bump-step
+        then
+        bump-frame ;
+
+    : frames-due ( -- n )               frames frames-played - ;
+
     begin frames-due while
         play-frame
         1 +to frames-played

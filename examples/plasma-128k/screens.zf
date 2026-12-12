@@ -1,0 +1,28 @@
+\ The two screens
+
+-1 constant true        0 constant false
+
+#7FFD constant paging-port
+
+\ Bit 4 is set as in every write of zf80's own paging; zt writes #07 and #0F.
+#17 constant page-normal-visible
+#1F constant page-shadow-visible
+
+#5800 constant normal-attrs
+#D800 constant shadow-attrs
+
+32 constant scr-cols
+24 constant scr-rows
+
+0 value shadow-visible?
+
+: hidden-attrs ( -- attrs-base )
+    shadow-visible? if normal-attrs else shadow-attrs then ;
+
+: flip ( -- )
+    : raw-bank! ( value -- )            paging-port p! ;
+
+    : show-normal ( -- )                page-normal-visible raw-bank!  false to shadow-visible? ;
+    : show-shadow ( -- )                page-shadow-visible raw-bank!  true to shadow-visible? ;
+
+    shadow-visible? if show-normal else show-shadow then ;

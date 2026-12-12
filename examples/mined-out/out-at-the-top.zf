@@ -1,0 +1,60 @@
+\ Out at the top                                                     3000-3080
+
+include io.zf
+include text.zf
+include state.zf
+include display.zf
+include messages.zf
+include random-sound-time-keys.zf
+include new-field.zf
+include walk-shown-again.zf
+
+bytes: out-papers  blue blue red magenta magenta green cyan cyan ;
+
+: leave-level ( -- )
+    : speed-score ( -- n )
+        ti 2000 < if  2000 ti - 50 u/ 5 *  else  0  then
+        dup 50 < if  drop 50  then
+        level * ;
+
+    : stripes ( -- )                unhurried @ if
+                                      80 times  blue stripe red stripe magenta stripe green stripe cyan stripe yellow stripe  next
+                                    else  yellow io.border  then ;
+
+    : pay-bonus ( -- )                                                   \ 3015
+        : bonus-rise ( -- )             0 32 for n  250  n 3 * 5 u/ 6 +  beep  1 wait  next ;
+
+        bonus +to score
+        msg-initial-bonus say  bonus number
+        0 to bonus
+        bonus-rise
+        clear-message ;
+
+    : speed-line ( -- )
+        status-line  level 1- out-papers + c@  contrasting colours
+        z"   LEVEL " type  level number  z"    SPEED SCORE = " type  ss number  3 spaces
+        level first-level =  ss 100 <  and if  top-row 31 at  blue contrasting colours  space  then ;
+
+    : escape-rise ( -- )            15 36 for n  110  n 5 * 14 u/ 50 +  beep  red io.border  white io.border  black io.border  3 wait  next ;
+    : escape-chord ( -- )           28 4 for pitch by 6  50 pitch beep  next ;
+
+    speed-score to ss
+    speed-line
+    1 0 at  plain  g-fence show
+    escape-rise
+    border-colour io.border
+    bonus if  pay-bonus  then
+    replay
+    escape-chord
+    stripes
+    ss +to score
+    top-row 30 at  black white colours  2 spaces
+    status
+    43 wait
+    cleared to outcome ; noinline
+
+: next-level ( -- )                                                  \ 3060-3078
+    more-mines +to mines  -1 +to paper  1 +to level
+    paper black < if  red +to border-colour  yellow to paper  then
+    paper yellow = if  mines-at-first to mines  then
+    level sparse-level = if  mines-when-sparse to mines  then ;

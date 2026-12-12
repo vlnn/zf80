@@ -10,12 +10,12 @@ in it is a whole one of 16 bits.
 uv run zf80 examples/raytracer/raytracer.zf -o raytracer.z80
 ```
 
-The build takes about three and a half minutes and gives 8.5K of code and
-data. The program draws its picture in 72.7 million T-states, a little
-under 21 seconds, and then the machine stops with the picture on the
+The build takes about three and a half minutes and gives 8.4K of code and
+data. The program draws its picture in 71.6 million T-states, a little
+over 20 seconds, and then the machine stops with the picture on the
 screen. Built with `--machine 128k` it is the same program: it needs no
 page of RAM. The figures are of the program as it is now, built by the
-compiler at commit 616a81f.
+compiler at commit 869ef53.
 
 ## How the picture is made
 
@@ -81,6 +81,10 @@ this repository.
 | The division by the slant is a multiplication | 103.3 |
 | A ray for every fourth block, and for those between where it matters | 72.7 |
 
+The compiler has since come to halve a constant when it builds the
+program, where it left that for the program to do as it ran, and the
+program as it is now takes 71.6 million.
+
 - **The rays that can reach a sphere.** `ball.survey` works out once, for
   each sphere, the least and the greatest `dx` and `dy` a ray to it can
   have. A ray outside those is not tried against the sphere. With a ray
@@ -118,10 +122,10 @@ spans: a product is a product, a division a division, and both spheres
 are tried for every ray. `tests/test_example_raytracer.py` checks the
 program against it.
 
-- `*small` and `²` leave what `*` leaves, and `ray.÷slant` what a
-  division leaves, for a sample of numbers. The test includes `whole.zf`
-  and `ray.zf` of the example under a `main` of its own. This runs with
-  the suite.
+- `*small` and `²` leave what `*` leaves, `ray.÷slant` what a division
+  leaves, and `√` the whole root, for a sample of numbers. The test
+  includes `whole.zf` and `ray.zf` of the example under a `main` of its
+  own. This runs with the suite.
 - The picture above is the one the model draws, and 3 723 and 147 are
   what the model counts. This runs with the suite.
 - The screen the program leaves is the model's, byte for byte. This needs
@@ -133,8 +137,9 @@ program against it.
 
 Checked by hand and not by a test, at commit 616a81f: the same picture at
 `-Os` and at `-O3`, and built for the 128K, where no word is moved to a
-page. At `-Os` the program takes 72.8 million T-states and 8.1K, at `-O3`
-72.6 million and 8.9K. The reciprocals were tried against a division for
+page. As it is now, at commit 869ef53, the picture is the same at `-Os`,
+in 71.7 million T-states and 7.9K, and at `-O3`, in 71.5 million and
+8.7K. The reciprocals were tried against a division for
 every slant and every distance under 256.
 
 Not checked: the snapshot has not been loaded in a full Spectrum
