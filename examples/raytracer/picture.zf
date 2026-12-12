@@ -1,0 +1,121 @@
+\ A line is a row of pixels. A band is two lines, one under the other in
+\ the same cell of the screen, and a byte of a line shows four blocks.
+
+include screen.zf
+include io.zf
+include pixels.zf
+include whole.zf
+include grid.zf
+
+module picture
+  7 constant white-on-black         \ ink and paper of every cell
+  0 constant black
+
+  8 constant bayer-size
+  bytes: bayer    0 32  8 40  2 34 10 42
+                 48 16 56 24 50 18 58 26
+                 12 44  4 36 14 46  6 38
+                 60 28 52 20 62 30 54 22
+                  3 35 11 43  1 33  9 41
+                 51 19 59 27 49 17 57 25
+                 15 47  7 39 13 45  5 37
+                 63 31 55 23 61 29 53 21 ;
+
+  : colours ( -- addr count )       screen.colours screen.colour-bytes ;
+
+  : init ( -- )
+    colours walk
+      white-on-black swap c!
+    next
+    black io.border
+  ;
+
+  \ Where a line's leftmost byte is: the top of its cell, then down inside it.
+  : top-line ( band -- line )       grid.block-pixels * ;
+  : cell-row ( line -- row )        cell-lines u/ ;
+  : line-in-cell ( line -- n )      cell-lines 1- and ;
+  : cell-top ( line -- addr )       cell-row 0 screen.pixels ;
+  : down-in-cell ( line -- offset ) line-in-cell screen.row-below * ;
+
+  : line-address ( line -- addr )
+    line cell-top
+    line down-in-cell +
+  ;
+
+  : line-below ( addr -- addr )     screen.row-below + ;
+
+  \ The matrix is as wide as a byte and as tall as a cell, so a pixel's
+  \ threshold is found by its line in the cell and its place in the byte.
+  : thresholds ( band -- t )        top-line line-in-cell bayer-size *  bayer + ;
+  : beside ( t -- t )               1+ ;
+  : under ( t -- t )                bayer-size + ;
+  : lit? ( a t -- bit )             t c@  a grid.brightness  <  bit ;
+
+  \ A pair is two pixels side by side: the blocks they show, and the
+  \ threshold of the left one. A block is a pair on each line of its band.
+  : pair ( left right t -- bits )
+    left t lit?  2*
+    right t beside lit?  +
+  ;
+
+  : plain-pairs ( a t -- upper lower )
+    a a t pair
+    a a t under pair
+  ;
+
+  : edge-pairs ( a t -- upper lower )
+    a grid.↖  a grid.↗  t pair
+    a grid.↙  a grid.↘  t under pair
+  ;
+
+  : block-pairs ( a t -- upper lower )
+    a grid.edge? if  a t edge-pairs  else  a t plain-pairs  then
+  ;
+
+  \ A column is the two bytes, one on each line, that four blocks fill.
+  : byte-blocks ( -- n )            byte-pixels grid.block-pixels u/ ;
+  : blocks-of-byte ( -- first count )   0 byte-blocks ;
+  : block-at ( a k -- a )           + ;
+  : thresholds-at ( t k -- t )      grid.block-pixels * + ;
+  : room ( byte -- byte )           2* 2* ;         \ for a pair
+
+  : joined ( upper lower pair-above pair-below -- upper lower )
+    upper room pair-above +
+    lower room pair-below +
+  ;
+
+  : column-bytes ( a t -- upper lower )
+    0 0
+    blocks-of-byte for k
+      a k block-at  t k thresholds-at  block-pairs  joined
+    next
+  ;
+
+  : first-block ( band column -- a )   column byte-blocks *  band grid.block ;
+  : upper-byte ( band column -- addr ) band top-line line-address  column + ;
+
+  : column! ( upper lower addr -- )
+    lower addr line-below c!
+    upper addr c!
+  ;
+
+  : draw-column ( band column -- )
+    band column first-block  band thresholds  column-bytes
+    band column upper-byte
+    column!
+  ;
+
+  : columns ( -- first count )      0 screen.columns ;
+
+  : draw-columns ( band -- )
+    columns for column
+      band column draw-column
+    next
+  ; noinline
+
+  \ Drawing a band looks at the bands over and under it.
+  : draw ( band -- )
+    band grid.ready
+    band draw-columns
+  ;
+end

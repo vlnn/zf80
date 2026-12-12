@@ -3,7 +3,6 @@ that takes none of its short cuts. examples/raytracer/README.md says what
 each short cut is and what the figures here are."""
 
 import os
-import re
 from pathlib import Path
 
 import pytest
@@ -25,26 +24,15 @@ CELL = 0x10000
 SCREEN = slice(0x4000, 0x5B00)
 TICK_BUDGET = 200_000_000
 
-MODULE = r"^module {name}\n.*?^end\n"
 MIDDLE_COLUMN, MIDDLE_LINE, DEPTH = 128, 96, 256
 
 RAYS_THE_README_COUNTS = "3 723"
 PIXELS_THE_README_COUNTS = "147"
 
 
-def before_the_modules(source: str) -> str:
-    return source.partition("\nmodule ")[0]
-
-
-def module(source: str, name: str) -> str:
-    return re.search(MODULE.format(name=name), source, re.DOTALL | re.MULTILINE).group()
-
-
 def arithmetic_with(main: str) -> str:
     """The example's arithmetic and its ray, with a main of the test's own."""
-    source = SOURCE.read_text()
-    parts = [before_the_modules(source), module(source, "whole"), module(source, "ray"), main]
-    return "\n".join(parts)
+    return f"include whole.zf\ninclude ray.zf\n{main}"
 
 
 def left_by(main: str) -> int:

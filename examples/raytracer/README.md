@@ -39,6 +39,23 @@ by corner: a corner takes the brightness of the block over or under it
 when that block and the one beside the corner show the same thing, which
 turns the steps of an edge into a slope.
 
+## How the source is laid out
+
+`raytracer.zf` holds `main` and includes the rest. Each module is a file
+of its name, and each file includes the ones it uses.
+
+| File | What it holds |
+|---|---|
+| `pixels.zf` | the screen's size in pixels |
+| `whole.zf` | squares, products, a square root and a division in whole numbers |
+| `ray.zf` | the ray through a pixel |
+| `scene.zf` | the light, the floor's level and the sky |
+| `ball.zf` | the spheres, and where a ray meets the nearest of them |
+| `ground.zf` | the floor, and the shadows on it |
+| `view.zf` | what a ray shows, and how bright that is |
+| `grid.zf` | what each block shows, a band traced in spans |
+| `picture.zf` | the dither, and the bytes of the screen |
+
 ## The short cuts
 
 The program was first written with a ray for every block and every sum
@@ -96,9 +113,9 @@ are tried for every ray. `tests/test_example_raytracer.py` checks the
 program against it.
 
 - `*small` and `²` leave what `*` leaves, and `ray.÷slant` what a
-  division leaves, for a sample of numbers. The test builds the modules
-  `whole` and `ray` of the example with a `main` of its own. This runs
-  with the suite.
+  division leaves, for a sample of numbers. The test includes `whole.zf`
+  and `ray.zf` of the example under a `main` of its own. This runs with
+  the suite.
 - The picture above is the one the model draws, and 3 723 and 147 are
   what the model counts. This runs with the suite.
 - The screen the program leaves is the model's, byte for byte. This needs

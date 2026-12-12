@@ -692,6 +692,10 @@ times it is named, so a file can include what it needs without asking
 who else has. Definitions can still come in any order, across files too.
 An error in an included file is reported with that file's name.
 
+A program of several modules can keep each in a file of the module's
+name, as the library does, with every file including the ones it uses.
+`examples/raytracer` is laid out so.
+
 ### The library
 
 The library is zf80 source that comes with the compiler. Each file holds
