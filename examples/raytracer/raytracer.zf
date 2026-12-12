@@ -13,20 +13,20 @@ include grid.zf
 include picture.zf
 
 
-: render ( -- )
-  grid.bands for band
-    band picture.draw
-  next
-;
-
-\ What is worked out once, before the first ray.
-: prepare ( -- )
-  whole.tabulate
-  ray.tabulate
-  ball.survey
-;
-
 : main ( -- )
+  \ What is worked out once, before the first ray.
+  : prepare ( -- )
+    whole.tabulate
+    ray.tabulate
+    ball.survey
+  ;
+
+  : render ( -- )
+    grid.bands for band
+      band picture.draw
+    next
+  ;
+
   prepare
   picture.init
   grid.frame

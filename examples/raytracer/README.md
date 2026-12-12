@@ -56,6 +56,12 @@ of its name, and each file includes the ones it uses.
 | `grid.zf` | what each block shows, a band traced in spans |
 | `picture.zf` | the dither, and the bytes of the screen |
 
+A word is written in the body of another, as its subword, when that
+word and its subwords are all that use it. So the words at a module's
+own level are the ones another module uses, or more than one word of its
+own, and `ground` has one: `brightness`. A module's numbers, tables and
+values stay at its own level, whoever uses them.
+
 ## The short cuts
 
 The program was first written with a ray for every block and every sum

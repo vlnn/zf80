@@ -12,22 +12,27 @@ module view
 
   0 value seen
 
-  : as-ground ( lum -- id )         ground-ids + ;
-  : note-ground ( lum -- lum )      lum as-ground to seen  lum ;
-
-  : sphere-brightness ( -- lum )
-    ball.nearest ball.id to seen
-    ball.nearest ball.nearest-t ball.glow
-  ;
-
-  : ground-brightness ( -- lum )    ground.brightness note-ground ;
-
-  : sky-brightness ( -- lum )
-    sky to seen
-    scene.sky-brightness
-  ;
-
   : brightness ( -- lum )
+    : sphere-brightness ( -- lum )
+      ball.nearest ball.id to seen
+      ball.nearest ball.nearest-t ball.glow
+    ;
+
+    : ground-brightness ( -- lum )
+      : note-ground ( lum -- lum )
+        : as-ground ( lum -- id )         ground-ids + ;
+
+        lum as-ground to seen  lum
+      ;
+
+      ground.brightness note-ground
+    ;
+
+    : sky-brightness ( -- lum )
+      sky to seen
+      scene.sky-brightness
+    ;
+
     ball.trace
     ball.found? if  sphere-brightness exit  then
     ray.falling? if  ground-brightness  else  sky-brightness  then

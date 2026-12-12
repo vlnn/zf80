@@ -21,100 +21,112 @@ module picture
                  15 47  7 39 13 45  5 37
                  63 31 55 23 61 29 53 21 ;
 
-  : colours ( -- addr count )       screen.colours screen.colour-bytes ;
-
   : init ( -- )
+    : colours ( -- addr count )       screen.colours screen.colour-bytes ;
+
     colours walk
       white-on-black swap c!
     next
     black io.border
   ;
 
-  \ Where a line's leftmost byte is: the top of its cell, then down inside it.
-  : top-line ( band -- line )       grid.block-pixels * ;
-  : cell-row ( line -- row )        cell-lines u/ ;
-  : line-in-cell ( line -- n )      cell-lines 1- and ;
-  : cell-top ( line -- addr )       cell-row 0 screen.pixels ;
-  : down-in-cell ( line -- offset ) line-in-cell screen.row-below * ;
-
-  : line-address ( line -- addr )
-    line cell-top
-    line down-in-cell +
-  ;
-
-  : line-below ( addr -- addr )     screen.row-below + ;
-
-  \ The matrix is as wide as a byte and as tall as a cell, so a pixel's
-  \ threshold is found by its line in the cell and its place in the byte.
-  : thresholds ( band -- t )        top-line line-in-cell bayer-size *  bayer + ;
-  : beside ( t -- t )               1+ ;
-  : under ( t -- t )                bayer-size + ;
-  : lit? ( a t -- bit )             t c@  a grid.brightness  <  bit ;
-
-  \ A pair is two pixels side by side: the blocks they show, and the
-  \ threshold of the left one. A block is a pair on each line of its band.
-  : pair ( left right t -- bits )
-    left t lit?  2*
-    right t beside lit?  +
-  ;
-
-  : plain-pairs ( a t -- upper lower )
-    a a t pair
-    a a t under pair
-  ;
-
-  : edge-pairs ( a t -- upper lower )
-    a grid.↖  a grid.↗  t pair
-    a grid.↙  a grid.↘  t under pair
-  ;
-
-  : block-pairs ( a t -- upper lower )
-    a grid.edge? if  a t edge-pairs  else  a t plain-pairs  then
-  ;
-
-  \ A column is the two bytes, one on each line, that four blocks fill.
-  : byte-blocks ( -- n )            byte-pixels grid.block-pixels u/ ;
-  : blocks-of-byte ( -- first count )   0 byte-blocks ;
-  : block-at ( a k -- a )           + ;
-  : thresholds-at ( t k -- t )      grid.block-pixels * + ;
-  : room ( byte -- byte )           2* 2* ;         \ for a pair
-
-  : joined ( upper lower pair-above pair-below -- upper lower )
-    upper room pair-above +
-    lower room pair-below +
-  ;
-
-  : column-bytes ( a t -- upper lower )
-    0 0
-    blocks-of-byte for k
-      a k block-at  t k thresholds-at  block-pairs  joined
-    next
-  ;
-
-  : first-block ( band column -- a )   column byte-blocks *  band grid.block ;
-  : upper-byte ( band column -- addr ) band top-line line-address  column + ;
-
-  : column! ( upper lower addr -- )
-    lower addr line-below c!
-    upper addr c!
-  ;
-
-  : draw-column ( band column -- )
-    band column first-block  band thresholds  column-bytes
-    band column upper-byte
-    column!
-  ;
-
-  : columns ( -- first count )      0 screen.columns ;
-
-  : draw-columns ( band -- )
-    columns for column
-      band column draw-column
-    next
-  ; noinline
-
   \ Drawing a band looks at the bands over and under it.
   : draw ( band -- )
+    : draw-columns ( band -- )
+      \ A column is the two bytes, one on each line, that four blocks fill.
+      : draw-column ( band column -- )
+        : top-line ( band -- line )       grid.block-pixels * ;
+        : line-in-cell ( line -- n )      cell-lines 1- and ;
+
+        \ The matrix is as wide as a byte and as tall as a cell, so a pixel's
+        \ threshold is found by its line in the cell and its place in the byte.
+        : thresholds ( band -- t )        top-line line-in-cell bayer-size *  bayer + ;
+
+        : byte-blocks ( -- n )            byte-pixels grid.block-pixels u/ ;
+
+        : column-bytes ( a t -- upper lower )
+          : block-pairs ( a t -- upper lower )
+            : under ( t -- t )                bayer-size + ;
+
+            \ A pair is two pixels side by side: the blocks they show, and the
+            \ threshold of the left one. A block is a pair on each line of its band.
+            : pair ( left right t -- bits )
+              : beside ( t -- t )               1+ ;
+              : lit? ( a t -- bit )             t c@  a grid.brightness  <  bit ;
+
+              left t lit?  2*
+              right t beside lit?  +
+            ;
+
+            : plain-pairs ( a t -- upper lower )
+              a a t pair
+              a a t under pair
+            ;
+
+            : edge-pairs ( a t -- upper lower )
+              a grid.↖  a grid.↗  t pair
+              a grid.↙  a grid.↘  t under pair
+            ;
+
+            a grid.edge? if  a t edge-pairs  else  a t plain-pairs  then
+          ;
+
+          : blocks-of-byte ( -- first count )   0 byte-blocks ;
+          : block-at ( a k -- a )           + ;
+          : thresholds-at ( t k -- t )      grid.block-pixels * + ;
+
+          : joined ( upper lower pair-above pair-below -- upper lower )
+            : room ( byte -- byte )           2* 2* ;         \ for a pair
+
+            upper room pair-above +
+            lower room pair-below +
+          ;
+
+          0 0
+          blocks-of-byte for k
+            a k block-at  t k thresholds-at  block-pairs  joined
+          next
+        ;
+
+        : first-block ( band column -- a )   column byte-blocks *  band grid.block ;
+
+        : upper-byte ( band column -- addr )
+          \ Where a line's leftmost byte is: the top of its cell, then down inside it.
+          : line-address ( line -- addr )
+            : cell-top ( line -- addr )
+              : cell-row ( line -- row )        cell-lines u/ ;
+
+              cell-row 0 screen.pixels
+            ;
+
+            : down-in-cell ( line -- offset ) line-in-cell screen.row-below * ;
+
+            line cell-top
+            line down-in-cell +
+          ;
+
+          band top-line line-address  column +
+        ;
+
+        : column! ( upper lower addr -- )
+          : line-below ( addr -- addr )     screen.row-below + ;
+
+          lower addr line-below c!
+          upper addr c!
+        ;
+
+        band column first-block  band thresholds  column-bytes
+        band column upper-byte
+        column!
+      ;
+
+      : columns ( -- first count )      0 screen.columns ;
+
+      columns for column
+        band column draw-column
+      next
+    ; noinline
+
     band grid.ready
     band draw-columns
   ;

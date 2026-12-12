@@ -23,17 +23,21 @@ module whole
   : ² ( n -- n )                    2* quarter² ;
   : *small ( a b -- n )             a b + quarter²  a b - quarter²  - ;
 
-  \ Each quarter square is the one before and half the number, rounded down.
-  : next-quarter ( q n -- q )       q  n 1+ ½  + ;
-  : tabulated ( q n -- q )          q n quarter-at !  q n next-quarter ;
-
   : tabulate ( -- )
+    : tabulated ( q n -- q )
+      \ Each quarter square is the one before and half the number, rounded down.
+      : next-quarter ( q n -- q )       q  n 1+ ½  + ;
+
+      q n quarter-at !  q n next-quarter
+    ;
+
     0
     0 quarters-count for n
       n tabulated
     next
     drop
   ; noinline
+
   : positive? ( n -- flag )         0 > ;
   : bit ( flag -- n )               1 and ;
 
@@ -43,30 +47,31 @@ module whole
 
   \ A square root is found a bit at a time, from the highest square down. The
   \ steps are written out in halves so that each one's square is a constant.
-  : ¼ ( n -- n )                    ½ ½ ;
-  : sixteenth ( n -- n )            ¼ ¼ ;
-  : middle-square ( -- n )          highest-square sixteenth sixteenth ;
-  : trial ( root square -- n )      + ;
-
-  : step ( n root square -- n root )
-    n  root square trial  u< if
-      n  root ½
-    else
-      n  root square trial -   root ½ square +
-    then
-  ;
-
-  : two-steps ( n root square -- n root )
-    n root square step
-    square ¼ step
-  ;
-
-  : four-steps ( n root square -- n root )
-    n root square two-steps
-    square sixteenth two-steps
-  ;
-
   : √ ( n -- root )
+    : ¼ ( n -- n )                    ½ ½ ;
+    : sixteenth ( n -- n )            ¼ ¼ ;
+    : middle-square ( -- n )          highest-square sixteenth sixteenth ;
+
+    : four-steps ( n root square -- n root )
+      : two-steps ( n root square -- n root )
+        : step ( n root square -- n root )
+          : trial ( root square -- n )      + ;
+
+          n  root square trial  u< if
+            n  root ½
+          else
+            n  root square trial -   root ½ square +
+          then
+        ;
+
+        n root square step
+        square ¼ step
+      ;
+
+      n root square two-steps
+      square sixteenth two-steps
+    ;
+
     0
     highest-square four-steps
     middle-square four-steps

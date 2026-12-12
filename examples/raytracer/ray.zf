@@ -24,16 +24,24 @@ module ray
   0 value known-slant²               \ 0 until it is asked for
 
   : ÷depth ( n -- n )               depth floored ;
-  : right-of-middle ( col -- dx )   screen-width ½ - ;
-  : above-middle ( line -- dy )     screen-height ½ swap - ;
-  : current-slant² ( -- n )         dx ²  dy ² +  depth u/  depth + ;
 
-  : forget-slant ( -- )             0 to known-slant² ;
-  : slant-known? ( -- flag )        known-slant² ;
-  : learn-slant ( -- )              current-slant² to known-slant² ;
-  : slant² ( -- n )                 slant-known? 0= if  learn-slant  then  known-slant² ;
+  : slant² ( -- n )
+    : slant-known? ( -- flag )        known-slant² ;
+
+    : learn-slant ( -- )
+      : current-slant² ( -- n )         dx ²  dy ² +  depth u/  depth + ;
+
+      current-slant² to known-slant²
+    ;
+
+    slant-known? 0= if  learn-slant  then  known-slant²
+  ;
 
   : aim ( col line -- )
+    : right-of-middle ( col -- dx )   screen-width ½ - ;
+    : above-middle ( line -- dy )     screen-height ½ swap - ;
+    : forget-slant ( -- )             0 to known-slant² ;
+
     line above-middle to dy
     col right-of-middle to dx
     forget-slant
@@ -41,11 +49,21 @@ module ray
 
   \ So many depths, divided by the slant. The product with the reciprocal
   \ is never over and at most one short, which what is left over shows.
-  : reciprocal ( -- r )             slant² reciprocal-at c@ ;
-  : short ( n -- q )                reciprocal *small  depth u/ ;
-  : left-over ( n q -- r )          n depth *  q slant² *small  - ;
-  : settled ( n q -- q )            n q left-over slant² u≥ if  q 1+  else  q  then ;
-  : ÷slant ( n -- q )               n  n short  settled ;
+  : ÷slant ( n -- q )
+    : short ( n -- q )
+      : reciprocal ( -- r )             slant² reciprocal-at c@ ;
+
+      reciprocal *small  depth u/
+    ;
+
+    : settled ( n q -- q )
+      : left-over ( n q -- r )          n depth *  q slant² *small  - ;
+
+      n q left-over slant² u≥ if  q 1+  else  q  then
+    ;
+
+    n  n short  settled
+  ;
 
   : x-at ( t -- x )                 dx *small ÷depth ;
   : y-at ( t -- y )                 dy *small ÷depth ;

@@ -263,9 +263,15 @@ def test_parse_keeps_definitions_in_source_order():
         pytest.param(": ; ;", "cannot be used as a name", (1, 3), id="reserved-name"),
         pytest.param(
             ": a 1\n: b ;",
-            "is a ';' missing",
-            (2, 1),
-            id="definition-inside-definition",
+            "definition of 'a' is not closed with ';'",
+            (1, 1),
+            id="definition-left-open-before-another",
+        ),
+        pytest.param(
+            ": w 1 if : b ; then ;",
+            "':' inside IF or a loop",
+            (1, 10),
+            id="definition-inside-if",
         ),
         pytest.param(": w next ;", "without a matching 'TIMES'", (1, 5), id="stray-next"),
         pytest.param(": w 3 times ;", "not closed with 'NEXT'", (1, 7), id="open-times"),

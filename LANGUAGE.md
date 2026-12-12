@@ -396,6 +396,7 @@ create scores  30 ,  10 ,  20 ,
 | n `PAGED` word | in a definition: runs the word with RAM page n in the window, n being any value |
 | `MODULE` name … `END` | what is defined between them is named module.name outside, and by its plain name inside |
 | `PUBLIC:` name … `;` | in a module: these names stay plain everywhere |
+| `:` name … `;` in a definition | a subword: a word of that definition's own, named word.name outside it |
 | `END` attribute | `NOINLINE`, `INLINE`, `BANK` n, `RESIDENT` or `WINDOW` n for every word of the module that does not say otherwise |
 | `INCLUDE` file | reads the file here, once; it is looked for beside this file, then in the library |
 
@@ -674,6 +675,59 @@ end noinline
 \ main leaves 10 15
 ```
 
+### Subwords
+
+A definition written in the body of another is that word's subword. It
+is known by its plain name in the word and in the word's other subwords,
+and nowhere else. Outside it is `word.name`, or `module.word.name` in a
+module. So a word that one other word alone uses can be written in that
+word, and the module is left with what the rest of the program calls.
+
+```forth
+: outer ( -- n )
+  2
+  : internal1 ( -- x )   234 ;
+  : internal2 ( -- y )   543 ;
+  internal1 + internal2 -
+;
+
+: main ( -- a b )   outer  outer.internal2 ;
+\ main leaves -307 543
+```
+
+A subword is no part of the body it is written in: the body is what is
+left when the subwords are taken out, so it does not matter where among
+its words they stand. A subword is a word like any other, with its own
+signature and its own attributes after its `;`. It does not see the
+inputs of the word it is written in, and takes what it needs as inputs
+of its own.
+
+A subword can have subwords in turn. A name is looked for among the
+word's own subwords, then among those of each word it is written in,
+from the nearest out, then in the module, then outside. An input or an
+index still comes before all of these.
+
+```forth
+: mean ( a b -- n )
+  : total ( a b -- n )      + ;
+  : halved ( n -- n )
+    : rounded ( n -- n )    1+ ;
+    rounded u2/
+  ;
+  a b total halved
+;
+
+: main ( -- n )   3 6 mean ;
+\ main leaves 5
+```
+
+An attribute of a word is not its subwords'; an attribute after a
+module's `END` is, as for every word of the module. `PUBLIC:` cannot name
+a subword, and the subwords of a public word are still
+`module.word.name`. Only words can be written in a word: constants,
+values and data belong outside. A subword is written straight in the
+body, not inside `IF` or a loop.
+
 ### Files
 
 `INCLUDE` and a file name read that file as part of the program, where
@@ -865,6 +919,10 @@ as the machine is on ends its `main` in a loop with no way out, such as
 | `module m : a ;` | 'MODULE' is not closed with 'END' |
 | `module a module b end end` | a module cannot be inside another |
 | `: main ; end` | END without a MODULE |
+| `: b : a ; ; : main a ;` | unknown word 'a'; word 'b' has one, reached as b.a |
+| `: a 1 : b 2 ; : main a b ;` | definition of 'a' is not closed with ';' |
+| `: main 1 if : a ; then ;` | ':' inside IF or a loop; a subword is defined straight in a word's body |
+| `module m public: a.b ; : a : b ; ; end` | 'a.b' is a subword and cannot be made public |
 | `module m : a end` | 'END' inside a definition; is a ';' missing? |
 | `module m public: a ; end` | 'a' is made public, but module 'm' does not define it |
 | `public: main ; : main ;` | PUBLIC: belongs inside a module |
