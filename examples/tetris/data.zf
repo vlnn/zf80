@@ -1,0 +1,89 @@
+\ The numbers, the tables and the values of the game.
+
+10 constant width
+20 constant height
+200 constant field-cells            \ width times height
+
+7 constant kinds                    \ of piece: I O T S Z J L, numbered from 0
+4 constant turns                    \ a piece can face
+4 constant piece-blocks
+4 constant shape-side               \ a shape is a square of 4 by 4, one bit a cell
+16 constant shape-bits
+28 constant shape-count             \ kinds times turns
+112 constant block-count            \ and four blocks in each
+
+-1 constant true        0 constant false
+-1 constant none
+0 constant vacant                   \ a cell with no block in it
+
+\ A tick is a fiftieth of a second: the wait for the next frame.
+4 constant blink-ticks              \ a full line is shown each way this long
+4 constant think-ticks              \ between two moves of the machine
+150 constant over-ticks             \ GAME OVER stays three seconds
+
+create board field-cells allot
+create want field-cells allot
+create shown field-cells allot
+#FF constant unseen                 \ in SHOWN: nothing a cell can want
+
+\ A shape is four rows of four cells, a hex digit a row, the top row first;
+\ four shapes are a piece's four turns.
+cells: shapes
+  #0F00 #2222 #00F0 #4444
+  #6600 #6600 #6600 #6600
+  #4E00 #4640 #0E40 #4C40
+  #6C00 #4620 #06C0 #8C40
+  #C600 #2640 #0C60 #4C80
+  #8E00 #6440 #0E20 #44C0
+  #2E00 #4460 #0E80 #C440 ;
+
+create block-x block-count allot
+create block-y block-count allot
+
+\ Ticks between two rows of a fall, for each level.
+bytes: gravity  40 36 32 27 23 19 15 11
+                7 6 5 5 4 4 3 3 ;
+15 constant top-level
+10 constant lines-per-level
+\ Points for no line to four at once, taken times the level and one.
+cells: points   0 40 100 300 1200 ;
+\ Columns to move by when a piece cannot turn where it is, tried in order.
+5 constant kick-count
+cells: kicks    0 -1 1 -2 2 ;
+\ How many of its turns look different, for each kind of piece.
+bytes: distinct-turns  2 1 4 2 2 4 4 ;
+3 constant spawn-x
+create bag kinds allot
+create full-list shape-side allot
+
+\ A number is shown as eight digits in two groups of four, the score's
+\ high group counting ten thousands.
+8 constant number-width
+4 constant digit-group
+10 constant ten
+10000 constant score-unit
+create digits  number-width allot  0 c,
+
+\ El-Tetris weighs a board by these, in hundredths.
+76 constant lines-weight            51 constant height-weight
+36 constant holes-weight            18 constant bumps-weight
+-32767 constant worst
+-2 constant leftmost-try            \ a shape may have two empty columns on its left
+12 constant columns-tried           \ so the width and two more
+
+#2C4D constant first-seed
+
+0 value cur        0 value turn       0 value px         0 value py
+0 value next-piece 0 value pieces     0 value lines      0 value level
+0 value score-low  0 value score-high
+0 value bag-left   0 value seed
+0 value fall       0 value pace
+0 value slot       0 value ink
+0 value heights    0 value holes      0 value bumps      0 value prev
+0 value ai-turn    0 value ai-x       0 value best
+0 value try-turn   0 value try-x
+0 value full-count
+0 value dirty      0 value stats-dirty
+0 value piece-visible
+0 value stamp      0 value stamp-y    0 value only-empty
+0 value next-shown 0 value next-top

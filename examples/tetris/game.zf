@@ -1,0 +1,253 @@
+\ The game
+
+include data.zf
+include display.zf
+
+\ Random pieces
+
+: take ( -- piece )
+  : refill ( -- )
+    : shuffle ( -- )
+      : rnd ( -- n )
+        \ A xorshift of 16 bits: left by 7, right by 9, left by 8.
+        : stir ( -- )               seed  dup 128 * xor  dup 512 u/ xor  dup 256 * xor  to seed ;
+
+        stir seed ;
+
+      : bag-swap ( a b -- )       a c@  b c@  a c!  b c! ;
+
+      kinds 1- times  bag i 1+ +  rnd i 2 + umod bag +  bag-swap  next ;
+
+    : fill-bag ( -- )           kinds times  i  bag i + c!  next ;
+
+    fill-bag shuffle  kinds to bag-left ;
+
+  bag-left 0= if refill then
+  bag-left 1-  dup to bag-left  bag + c@ ; noinline
+
+\ Shapes as four blocks each
+
+: make-blocks ( -- )
+  : scan ( m -- )
+    : note-block ( n -- )       dup shape-side 1- and  slot block-x + c!
+                                shape-side u/          slot block-y + c!
+                                1 +to slot ;
+
+    0 shape-bits for bit  dup 0 < if  bit note-block  then  2*  next  drop ;
+
+  0 to slot  shapes shape-count for entry by 2  entry @ scan  next ;
+
+: shape ( t r -- m )        swap turns * + cells shapes + @ ;
+: blocks ( t r -- offset )  swap turns * + piece-blocks * ;
+: top-row ( m -- r )        m #F000 and if 0 exit then
+                            m #0F00 and if 1 exit then
+                            m #00F0 and if 2 exit then  3 ;
+
+\ The board
+
+: row ( y -- addr )         width * board + ;
+: cell ( x y -- addr )      row + ;
+
+: above? ( cy -- flag )     0 < ;
+
+\ A piece is four blocks; B is the place of one in the two tables.
+
+: block-dx ( b -- dx )      block-x + c@ ;
+: block-dy ( b -- dy )      block-y + c@ ;
+
+: fits ( offset x y -- flag )
+  : free? ( cx cy -- flag )
+    \ One unsigned test finds a column left of the field as well as one right of it.
+    : beside? ( cx -- flag )    width u< 0= ;
+    : below? ( cy -- flag )     height 1- > ;
+
+    cx beside? if false exit then
+    cy below? if false exit then
+    cy above? if true exit then
+    cx cy cell c@ 0= ;
+
+  offset piece-blocks for b
+    b block-dx x +  b block-dy y +  free? 0= if  false exit  then
+  next  true ; noinline
+
+: place ( offset x y -- )
+  : put-block ( cx cy -- )    cy above? if exit then  ink  cx cy cell  c! ;
+
+  offset piece-blocks for b
+    b block-dx x +  b block-dy y +  put-block
+  next ; noinline
+
+: full? ( y -- flag )       true  swap row width walk  c@ 0= if drop false then  next ;
+
+: collapse ( y -- )
+  : shift-down ( y -- )       y row 1-  y width * times  dup c@ over width + c!  1-  next  drop ;
+  : clear-top ( -- )          board width walk  vacant swap c!  next ;
+
+  shift-down clear-top ;
+
+\ Lines that are full flash, then go
+
+: clear-lines ( -- n )
+  : find-full ( -- )
+    : note-full ( y -- )        full-list full-count + c!  1 +to full-count ;
+
+    0 to full-count  0 height for y  y full? if  y note-full  then  next ;
+
+  : flash-rows ( -- )
+    : blink ( value -- )
+      : paint-rows ( value -- )   full-count times
+                                    i full-list + c@ row width walk  over swap c!  next
+                                  next  drop ;
+
+      paint-rows  render  blink-ticks times  pause  next ;
+
+    hide-piece  flashing blink  vacant blink  flashing blink  show-piece ;
+
+  : collapse-full ( -- )      full-list full-count for listed  listed c@ collapse  next ;
+
+  find-full  full-count 0= if  0 exit  then
+  flash-rows  collapse-full  full-count ; noinline
+
+\ The falling piece
+
+: piece-fits ( dx dy -- flag )   cur turn blocks  px dx +  py dy +  fits ;
+: drop-distance ( -- d )    0  begin  0 over 1+ piece-fits  while  1+  repeat ; noinline
+
+: spawn ( -- fits )
+  : next-up ( -- )            next-piece to cur  take to next-piece ;
+  : to-the-top ( -- )         0 to turn  spawn-x to px  cur 0 shape top-row negate to py ;
+
+  next-up to-the-top  1 +to pieces  0 0 piece-fits ;
+
+: lock ( -- )
+  : settle ( -- )             cur as-cell to ink  cur turn blocks  px py  place ;
+
+  : reward ( cleared -- )
+    : add-score ( n -- )        score-low +  score-unit u/mod  +to score-high  to score-low ;
+
+    cells points + @  level 1+ *  add-score ;
+
+  : count-lines ( n -- )
+    : level-of ( lines -- n )   lines-per-level u/  top-level min ;
+
+    +to lines  lines level-of to level ;
+
+  settle  clear-lines  dup reward  count-lines  touch-stats ; noinline
+
+: try-rotate ( -- done )
+  : turned ( -- r )           turn 1+ turns 1- and ;
+  : kick ( k -- dx )          cells kicks + @ ;
+  : kick-fits ( dx -- flag )  cur turned blocks  px dx +  py  fits ;
+  : apply-kick ( dx -- )      turned to turn  +to px ;
+
+  0 kick-count for try
+    try kick  dup kick-fits if  apply-kick  true exit  then  drop
+  next  false ; noinline
+
+\ What the field should show: the board, the ghost where it is empty, the piece
+
+: render ( -- )
+  : overlay ( -- )
+    : stamp-block ( b -- )
+      : want-cell ( x y -- addr ) width * + want + ;
+      : stamp-at ( addr -- )      only-empty if  dup c@ if  drop exit  then  then  stamp swap c! ;
+
+      b block-dy stamp-y +  dup above? if  drop exit  then
+      b block-dx px +  swap want-cell  stamp-at ;
+
+    cur turn blocks piece-blocks for b  b stamp-block  next ;
+
+  : want-ghost ( -- )         cur as-cell ghostly or to stamp  py drop-distance + to stamp-y
+                              true to only-empty  overlay ;
+
+  : want-piece ( -- )         cur as-cell to stamp  py to stamp-y  false to only-empty  overlay ;
+  : want-board ( -- )         board  want field-cells walk  over c@ swap c!  1+  next  drop ;
+
+  : show-cell ( n -- )
+    : wanted ( n -- value )     want + c@ ;
+    : as-shown? ( n -- flag )   dup wanted  swap shown + c@  = ;
+    : remember ( n -- )         dup wanted  swap shown + c! ;
+
+    dup as-shown? if  drop exit  then
+    dup remember  dup wanted  swap width u/mod  draw-cell ;
+
+  want-board  piece-visible if  want-ghost want-piece  then
+  field-cells times  i show-cell  next ; noinline
+
+: show-next ( -- )
+  : clear-next ( -- )         0 paint
+                              0 preview-rows for r  0 shape-side for c
+                                blank  c panel-x +  r preview-row +  glyph
+                              next  next ;
+
+  : draw-next ( -- )          next-piece as-cell colour paint
+                              next-piece 0 shape top-row to next-top
+                              next-piece 0 blocks piece-blocks for b
+                                solid  b block-dx panel-x +  b block-dy next-top - preview-row +  glyph
+                              next ;
+
+  next-piece next-shown = if exit then
+  next-piece to next-shown  clear-next draw-next ; noinline
+
+\ The demonstration: El-Tetris
+
+: ai-plan ( -- )
+  : rotations ( -- n )        cur distinct-turns + c@ ;
+
+  : consider-columns ( -- )
+    : consider ( -- )
+      : try-fits ( y -- flag )    cur try-turn blocks  try-x y fits ;
+      : landing ( -- y )          py  begin  dup 1+ try-fits  while  1+  repeat ;
+      : keep-best ( s -- )        dup best > if  to best  try-turn to ai-turn  try-x to ai-x  else  drop  then ;
+
+      : judged ( y -- s )
+        : evaluate ( -- s )
+          : forget-notes ( -- )       0 to heights  0 to holes  0 to bumps  none to prev ;
+
+          : note-columns ( -- )
+            : note-column ( x -- )
+              : top-of ( x -- y )
+                : open? ( addr y -- flag )  height < if  c@ 0=  else  drop false  then ;
+
+                board x +  0  begin  2dup open?  while  1+  swap width + swap  repeat  nip ;
+
+              : count-holes ( x top -- )  x top cell  height top -  for spot by width
+                                            spot c@ 0= if  1 +to holes  then
+                                          next ;
+
+              : note-bump ( h -- )        prev 0 < if  drop exit  then  prev - abs +to bumps ;
+
+              x top-of  x over count-holes
+              height swap -  dup +to heights  dup note-bump  to prev ;
+
+            0 width for column  column note-column  next ;
+
+          : verdict ( -- s )
+            : full-rows ( -- n )        0  height times  i full? if 1+ then  next ;
+
+            full-rows lines-weight *  heights height-weight * -
+            holes holes-weight * -  bumps bumps-weight * - ;
+
+          forget-notes note-columns verdict ; noinline
+
+        : try-place ( y value -- )  value to ink  cur try-turn blocks  try-x y place ;
+
+        dup cur as-cell try-place  evaluate  swap vacant try-place ;
+
+      py try-fits if  landing judged keep-best  then ;
+
+    leftmost-try columns-tried for column  column to try-x  consider  next ;
+
+  worst to best  turn to ai-turn  px to ai-x
+  0 rotations for rotation  rotation to try-turn  consider-columns  next ; noinline
+
+: ai-step ( -- )
+  : slide ( dx -- )           dup 0 piece-fits if  +to px  else  drop  px to ai-x  then ;
+  : turning? ( -- flag )      turn ai-turn = 0= ;
+  : turn-or-settle ( -- )     try-rotate 0= if  turn to ai-turn  then ;
+  : hard-drop ( -- )          drop-distance +to py ;
+
+  turning? if  turn-or-settle  exit  then
+  px ai-x < if  1 slide  exit  then
+  px ai-x > if  -1 slide  exit  then
+  hard-drop ; noinline
