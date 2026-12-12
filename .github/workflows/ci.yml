@@ -54,11 +54,13 @@ jobs:
           mkdir snapshots
           uv run zf80 examples/tetris/tetris.zf -o snapshots/tetris.sna
           uv run zf80 examples/mined-out/mined-out.zf -o snapshots/mined-out.sna
+          uv run zf80 examples/raytracer/raytracer.zf -o snapshots/raytracer.sna
           uv run zf80 examples/plasma-128k/plasma-128k.zf --machine 128k -o snapshots/plasma-128k.sna
       - name: Check that each snapshot is a whole 48K or 128K .sna
         run: |
           test "$(stat -c %s snapshots/tetris.sna)" = 49179
           test "$(stat -c %s snapshots/mined-out.sna)" = 49179
+          test "$(stat -c %s snapshots/raytracer.sna)" = 49179
           test "$(stat -c %s snapshots/plasma-128k.sna)" = 131103
       - name: Note the version of the package for the release
         run: grep -m1 '^version = ' pyproject.toml | cut -d'"' -f2 > version
@@ -95,7 +97,7 @@ jobs:
             --repo "$GITHUB_REPOSITORY" \
             --target "$GITHUB_SHA" \
             --title "zf80 $version" \
-            --notes "The compiler, as a wheel and a source distribution, and its three examples as .sna snapshots: tetris.sna and mined-out.sna for the 48K, plasma-128k.sna for the 128K. A snapshot loads in any Spectrum emulator." \
+            --notes "The compiler, as a wheel and a source distribution, and its four examples as .sna snapshots: tetris.sna, mined-out.sna and raytracer.sna for the 48K, plasma-128k.sna for the 128K. A snapshot loads in any Spectrum emulator." \
             --generate-notes
         env:
           GH_TOKEN: ${{ github.token }}
