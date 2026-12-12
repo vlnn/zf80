@@ -1,0 +1,135 @@
+\ The screen
+
+include screen.zf
+include text.zf
+include state.zf
+
+\ The screen is the board, as in the BASIC: a cell with no pixel set is
+\ clear to walk on, and anything else is a mine to the player.
+
+\ The Spectrum's colours, and INK 9: black or white, whichever shows on the paper.
+0 constant black            1 constant blue             2 constant red
+3 constant magenta          4 constant green            5 constant cyan
+6 constant yellow           7 constant white
+9 constant contrasting
+#40 constant bright-bit     #80 constant flash-bit
+
+32 constant columns
+0 constant top-row          \ the count of mines, the level and the score
+21 constant bottom-row      \ messages, and where a level starts
+22 constant edge-row        \ the two rows below, in the border's colour
+6144 constant pixel-bytes
+704 constant field-cells    \ the 22 rows above the edge
+64 constant edge-cells
+8 constant glyph-rows
+256 constant row-below      \ from a row of a cell's pixels to the next
+
+bottom-row constant start-row
+15 constant start-col
+
+1 constant first-level      8 constant gap-level        9 constant last-level
+3 constant spreader-level   4 constant bug-level        5 constant wind-level
+7 constant sparse-level
+3 constant choice-level          \ a game lost from here on may start again further in
+
+\ The rules in numbers.
+250 constant first-high-score
+10 constant more-mines          \ on each level after the first
+50 constant mines-at-first      20 constant mines-when-sparse
+3 constant mines-to-open        \ the gap of the level before the last
+5 constant damsel-step          \ a rescue pays this 24 times: 120
+2000 constant rescue-points     \ for the worm
+50 constant spreader-time       \ steps before the spreader may come
+2000 constant wind-time         \ steps before the bug brings the wind
+35 constant rescue-time         \ steps a rescue costs
+
+0 value key-got        0 value chosen         0 value reach
+
+\ The cursor, the colours and the letters are the text library's. A picture
+\ of the game's own goes where the cursor is, in the same colours.
+
+: colour-here ( -- )            text.attr  text.colour-here  c! ;
+: xor-put ( shape -- )
+    colour-here
+    text.pixels-here  swap glyph-rows walk  c@ over c@ xor over c!  row-below +  next  drop
+    text.advance ; noinline
+
+: type-n ( addr n -- )           walk  c@ emit  next ; noinline
+: number ( n -- )                text.spelled type ; noinline
+
+: colours ( p ink -- )
+    \ INK 9 is the ink that shows on the paper: white on the dark four, black
+    \ on the light four.
+
+    : contrast ( p -- ink )         green < if  white  else  black  then ;
+    : as-paper ( p -- text.attr )        8 * ;
+
+    dup contrasting = if  drop dup contrast  then  swap as-paper +  to text.attr ; noinline
+
+: plain ( -- )                   paper contrasting colours ; noinline
+: unseen ( -- )                  paper dup colours ; noinline
+: on-trail ( -- )                pa contrasting colours ; noinline
+: bright ( -- )                 text.attr bright-bit or to text.attr ;
+: flashing ( -- )               text.attr flash-bit or to text.attr ;
+: inverse ( -- )                text.attr  dup #C0 and  over 7 and 8 * or  swap 8 u/ 7 and or  to text.attr ;
+
+: recolour ( row col n -- )     row col screen.colour  n walk  text.attr swap c!  next ; noinline
+
+: clear-screen ( -- )
+    : colour-field ( -- )            top-row 0 field-cells recolour ;
+
+    : colour-edge ( -- )             text.attr  border-colour contrasting colours
+                                     edge-row 0 edge-cells recolour  to text.attr ;
+
+    text.wipe colour-field colour-edge ; noinline
+
+: message ( -- )                 bottom-row 0 at ;
+: status-line ( -- )             top-row 0 at ;
+: clear-message ( -- )           message  plain  columns spaces ;
+
+: space? ( row col -- flag )    screen.pixels  0  glyph-rows times  over c@ or  swap row-below + swap  next  nip 0= ; noinline
+: mined ( row col -- 0|1 )       space? 1+ ; noinline
+
+\ This program's own pictures, eight rows each, and the Spectrum's block
+\ graphics for the walls of the last level.
+
+0 constant g-mine           1 constant g-man            2 constant g-saved
+3 constant g-bang           4 constant g-damsel-a       5 constant g-damsel-b
+6 constant g-fence          7 constant g-carry          8 constant g-bug
+9 constant g-spreader       10 constant g-worm
+11 constant g-right         12 constant g-left          13 constant g-low
+14 constant g-low-right     15 constant g-low-left      16 constant g-high
+17 constant g-high-right    18 constant g-high-left
+
+bytes: glyphs
+  #00 #00 #00 #18 #3C #7E #FF #00
+  #18 #3C #18 #7E #18 #18 #24 #66
+  #99 #BD #5A #3C #18 #18 #24 #66
+  #91 #52 #34 #C3 #C3 #2C #4A #89
+  #18 #18 #3C #5A #18 #3C #7E #00
+  #18 #5A #3C #18 #18 #3C #7E #00
+  #FF #88 #88 #FF #22 #22 #FF #00
+  #5A #5A #3C #18 #3C #7E #24 #66
+  #42 #24 #7E #DB #FF #7E #A5 #81
+  #00 #E0 #F8 #FF #FF #F8 #66 #66
+  #00 #60 #90 #96 #69 #09 #06 #00
+  #0F #0F #0F #0F #0F #0F #0F #0F
+  #F0 #F0 #F0 #F0 #F0 #F0 #F0 #F0
+  #00 #00 #00 #00 #FF #FF #FF #FF
+  #0F #0F #0F #0F #FF #FF #FF #FF
+  #F0 #F0 #F0 #F0 #FF #FF #FF #FF
+  #FF #FF #FF #FF #00 #00 #00 #00
+  #FF #FF #FF #FF #0F #0F #0F #0F
+  #FF #FF #FF #FF #F0 #F0 #F0 #F0 ;
+
+: show ( n -- )
+    : put ( shape -- )               colour-here  text.draw  text.advance ; noinline
+
+    glyph-rows * glyphs + put ; noinline
+
+: fences ( n -- )                times  g-fence show  next ; noinline
+
+create s-near       z" MINES NEAR "
+create s-score      z"  SCORE "
+create s-safe       z"                                   < SAFE AREA >                                  "
+create s-new-high   z" A NEW HIGH SCORE !"

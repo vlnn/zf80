@@ -1,0 +1,49 @@
+\ Random numbers, sound, time and keys
+
+include io.zf
+include sound.zf
+include state.zf
+include display.zf
+
+\ The ROM's RND: the seed becomes (seed+1)*75 mod 65537, less 1, and starts
+\ at 0, so the mines fall where the game's own fall. 65536 is -1 mod 65537,
+\ which is why the high cell of the product is taken from the low one.
+
+0 value seed
+75 constant rom-multiplier
+#FFB5 constant after-the-last     \ what follows a seed of 65535
+
+\ A chance is a share of 65536.
+64226 constant 98-in-100         52429 constant 80-in-100         45876 constant 70-in-100
+
+: rnd ( -- seed )
+    seed -1 = if  after-the-last to seed  after-the-last exit  then
+    seed 1+ rom-multiplier um*
+    2dup u< if  - 1+  else  -  then
+    1-  dup to seed ; noinline
+: rnd* ( n -- r )                rnd um* nip ; noinline
+: over-98? ( -- flag )          rnd 98-in-100 u< 0= ;
+: over-80? ( -- flag )          rnd 80-in-100 u< 0= ;
+: over-70? ( -- flag )          rnd 70-in-100 u< 0= ;
+
+\ For whoever listens from outside. While the beeper is silent the beeps
+\ asked for are counted, and summed by length and pitch in their order.
+0 value beeps          0 value beep-sum
+20 constant blip                 \ two thousandths of a second, the length of most notes
+31 constant sum-step
+
+: beep ( duration pitch -- )
+    : overheard ( duration pitch -- )
+        swap  beep-sum sum-step * +  sum-step * +  to beep-sum
+        1 +to beeps ;
+
+    unhurried @ if  sound.beep  else  overheard  then ; noinline
+
+: wait ( n -- )                  unhurried @ if  times  sync  next  else  drop  then ; noinline
+: stripe ( colour -- )           io.border  130 lines pause ; noinline
+
+: answer ( prompt -- char )      to stage  begin  sync  io.pressed  dup to key-got  until
+                                0 to stage  1 +to answers  key-got ; noinline
+2 constant s-key                4 constant e-key
+: s-down? ( -- flag )           io.row-asdfg io.keys s-key and ;
+: e-down? ( -- flag )           io.row-qwert io.keys e-key and ;

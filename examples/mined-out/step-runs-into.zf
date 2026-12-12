@@ -1,0 +1,47 @@
+\ What a step can run into                                    1000, 6000, 8000
+
+include text.zf
+include state.zf
+include display.zf
+include messages.zf
+include random-sound-time-keys.zf
+include end-of-a-game.zf
+include rescue.zf
+
+: hit ( -- )                                                         \ 1000-1001
+    : rescue ( -- )                                                      \ 6000-6200
+        : rescue-score ( -- )           top-row 21 at  black white colours  s-score type  score number ;
+
+        x y at  plain  g-saved show
+        g-saved to man
+        6 times
+          50 i 5 * -
+          x y at  white contrasting colours  g-carry show
+          1 4 for rise by 2  blip  over rise +  beep  damsel-step +to score  rescue-score  3 wait  next
+          x y at  white contrasting colours  g-damsel-a show
+          1 4 for rise by 2  blip  over rise +  beep  3 wait  next
+          drop  4 wait
+        next
+        rescue-time +to ti ; noinline
+
+    x cc =  y dd =  y ee =  or  and if  rescue exit  then
+    level last-level = if  x 8 =  y ss 5 + =  and if  win exit  then  then
+    die ; noinline
+
+\ From here on the trail is the colour of the field, and what could be
+\ seen on the field is not seen any more.
+
+: blow-map ( -- )                                                    \ 8000-8020
+    paper to pa
+    msg-the-wind-has-taken say
+    20 14 at  plain  3 spaces
+    35 times
+      34 i -
+      500  over 2 u/ 9 swap -  beep
+      level last-level <  over 10 <  or if  unseen  19 over 2 u/ -  1 30 recolour  2 wait  then
+      drop
+      x y at  on-trail  man show
+      4 wait
+    next
+    20 14 at  on-trail  3 spaces
+    clear-message ; noinline

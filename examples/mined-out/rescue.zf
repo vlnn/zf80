@@ -1,0 +1,70 @@
+\ The rescue                                                         8444-8980
+
+include io.zf
+include text.zf
+include state.zf
+include display.zf
+include messages.zf
+include random-sound-time-keys.zf
+include new-field.zf
+include end-of-a-game.zf
+
+: win ( -- )
+    : worm-crawls-out ( -- )
+        : worm-at ( col -- )            top-row swap at  white black colours  g-worm show  space ;
+
+        30  15 times
+          dup worm-at  1-
+          i 100 * 150 +  dup 8 beep  dup 12 beep  16 beep
+          7 rnd* io.border  10 wait
+        next
+        16 times
+          dup worm-at  dup if  1-  then
+          100 8 beep  7 rnd* io.border  100 12 beep  50 16 beep  12 wait
+        next  drop ;
+
+    : celebrate ( -- )
+        : burst ( -- )                                                       \ 8450-8685
+            : mark ( char dx dy -- )        y +  swap x +  swap at  emit ;
+
+            5 times
+              i 1+ to reach
+              '*' reach reach mark             '*' reach negate reach mark
+              '*' reach reach negate mark      '*' reach negate dup mark
+              '>' 0 reach mark                   '<' 0 reach negate mark
+              '#' reach 0 mark                   '#' reach negate 0 mark
+            next ; noinline
+
+        status-line  white contrasting colours  space
+        3 times  paper black colours  burst  45 wait  paper white colours  burst  45 wait  next ;
+
+    : pay-the-rescue ( -- )
+        msg-2000-points-for-the say
+        rescue-points +to score
+        8 times
+          x y at  7 i - contrasting colours  man show
+          14 times  blip  57 i - beep  i 7 and io.border  4 wait  next
+        next ;
+
+    : well-done-page ( -- )
+        : long-rise ( -- )              1 60 for n  80  n 2 u/ beep  next ;
+
+        black io.border
+        black white colours  clear-screen
+        long-rise
+        msg-well-done-page say
+        6 4 at   black white colours  z" THE WORM IS FREE AT LAST" type
+        msg-your-score say  score number ;
+
+    paper black colours  walls  30 wait
+    worm-crawls-out
+    celebrate
+    paper black colours  walls  30 wait
+    pay-the-rescue
+    well-done-page
+    190 wait
+    hi-score score u< if  new-high  then
+    hi-line
+    await-key
+    first-level to level
+    won to outcome ; noinline

@@ -1,0 +1,71 @@
+\ What the game says
+
+include text.zf
+include state.zf
+include display.zf
+
+\ A message is a row and a column, a paper, an ink and a style, and its
+\ text. FIELD-PAPER is the paper of the level with the ink that shows on
+\ it; SAME-COLOURS leaves the colours as they are.
+
+8 constant field-paper
+255 constant same-colours           0 constant n/a
+5 constant message-head             \ the bytes before a message's text
+
+\ A style is the bright and the flash bit of a colour, and 1 for inverse.
+0 constant steady                   1 constant inverse-style
+#40 constant bright-style           #41 constant bright-inverse-style
+#80 constant flashing-style         #81 constant flashing-inverse-style
+#C0 constant bright-flashing-style
+
+: say ( addr -- )
+    : dressed ( addr -- )
+        : styled ( style -- )           dup bright-bit and if  bright  then
+                                        dup flash-bit and if  flashing  then
+                                        inverse-style and if  inverse  then ;
+
+        : paper-of ( code -- p )        dup field-paper = if  drop paper  then ;
+
+        dup c@ same-colours = if  drop exit  then
+        dup c@ paper-of  over 1+ c@  colours
+        2 + c@ styled ;
+
+    dup c@  over 1+ c@  at
+    dup 2 + dressed
+    message-head + type ; noinline
+
+bytes: msg-level-no                        top-row 17  same-colours n/a n/a  z" NO." ;
+bytes: msg-hiding-mines              bottom-row 19  red white flashing-style  z" HIDING MINES" ;
+bytes: msg-level                     bottom-row 3  red white flashing-inverse-style  z" LEVEL " ;
+bytes: msg-a-damsel-saved-is         bottom-row 0  field-paper contrasting bright-inverse-style  z"  A DAMSEL SAVED IS WORTH 120 !  " ;
+bytes: msg-stand-among-3-mines       bottom-row 0  black white bright-flashing-style  z"  STAND AMONG 3 MINES TO OPEN IT " ;
+bytes: msg-gap-closed                8 11  white blue bright-style  z" GAP CLOSED" ;
+bytes: msg-go                        bottom-row 10  field-paper contrasting inverse-style  z" GO!" ;
+bytes: msg-gap-open                  8 12  field-paper contrasting flashing-style  z" GAP OPEN" ;
+bytes: msg-more-mines                bottom-row 19  field-paper contrasting steady  z" MORE MINES" ;
+bytes: msg-the-wind-has-taken        bottom-row 0  blue white bright-flashing-style  z" THE WIND HAS TAKEN YOUR MAP !   " ;
+bytes: msg-hold-s-for-speed          bottom-row 0  black white steady  z" HOLD S FOR SPEED OR E TO END    " ;
+bytes: msg-action-replay             bottom-row 1  white black flashing-style  z" ACTION REPLAY" ;
+bytes: msg-initial-bonus             bottom-row 0  white contrasting bright-style  z" INITIAL BONUS = " ;
+bytes: msg-highest-score-is          bottom-row 0  same-colours n/a n/a  z"   HIGHEST SCORE IS " ;
+bytes: msg-enter-your-initials-now   bottom-row 0  blue white flashing-style  z"  ENTER YOUR INITIALS NOW " ;
+bytes: msg-well-done                 bottom-row 0  white black steady  z"          WELL DONE " ;
+bytes: msg-try-again-level           top-row 0  same-colours n/a n/a  z"  TRY AGAIN ?  LEVEL " ;
+bytes: msg-score                     top-row 22  black white flashing-style  z" SCORE " ;
+bytes: msg-press-any-key-i           2 1  black white steady  z"  PRESS ANY KEY - I FOR INFO   " ;
+bytes: msg-game-over                 10 9  red white bright-style  z"   GAME  OVER  " ;
+bytes: msg-to                        13 14  field-paper contrasting steady  z"  TO " ;
+bytes: msg-2000-points-for-the       top-row 0  black white steady  z"   2000 POINTS FOR THE RESCUE !  " ;
+bytes: msg-well-done-page               3 11  yellow red bright-flashing-style  z" WELL DONE !" ;
+bytes: msg-your-score                12 4  same-colours n/a n/a  z" YOUR SCORE = " ;
+bytes: msg-cross-the-field-to        2 1  same-colours n/a n/a  z" CROSS THE FIELD TO THE GAP AT" ;
+bytes: msg-the-top-without-touching  3 1  same-colours n/a n/a  z" THE TOP WITHOUT TOUCHING A MINE" ;
+bytes: msg-6-left-7-right            6 1  same-colours n/a n/a  z" 6 LEFT  7 RIGHT  8 UP  9 DOWN" ;
+bytes: msg-the-count-at-the          9 1  same-colours n/a n/a  z" THE COUNT AT THE TOP LEFT IS OF" ;
+bytes: msg-mines-above-below-and     10 1  same-colours n/a n/a  z" MINES ABOVE, BELOW AND BESIDE" ;
+bytes: msg-you-the-fence-counts      11 1  same-colours n/a n/a  z" YOU. THE FENCE COUNTS AS A MINE" ;
+bytes: msg-and-so-does-a             12 1  same-colours n/a n/a  z" AND SO DOES A DAMSEL" ;
+bytes: msg-you-have-one-life         15 1  same-colours n/a n/a  z" YOU HAVE ONE LIFE" ;
+bytes: msg-mined-out                 6 11  white black flashing-style  z" MINED OUT" ;
+bytes: msg-press-i-for-instructions  10 4  black white steady  z" PRESS I FOR INSTRUCTIONS" ;
+bytes: msg-any-other-key-to          11 5  same-colours n/a n/a  z" ANY OTHER KEY TO BEGIN" ;

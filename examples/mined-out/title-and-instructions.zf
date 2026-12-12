@@ -1,0 +1,33 @@
+\ The title and the instructions, which are this program's own words
+
+include io.zf
+include text.zf
+include state.zf
+include display.zf
+include messages.zf
+include random-sound-time-keys.zf
+
+: page ( p -- )                 dup io.border  white colours  clear-screen ;
+
+: instructions ( -- )
+    blue page
+    msg-cross-the-field-to say   msg-the-top-without-touching say
+    msg-6-left-7-right say
+    msg-the-count-at-the say   msg-mines-above-below-and say
+    msg-you-the-fence-counts say  msg-and-so-does-a say
+    msg-you-have-one-life say
+    bottom-row 21 at  inverse  z" PRESS A KEY" type
+    10 wait
+    begin  sync  io.pressed 0=  until
+    begin  sync  io.pressed  until ; noinline
+
+: title ( -- )
+    begin
+      magenta page
+      msg-mined-out say
+      msg-press-i-for-instructions say
+      msg-any-other-key-to say
+      at-title answer  'I' =
+    while
+      instructions
+    repeat ; noinline

@@ -1,0 +1,31 @@
+\ The walk shown again                                               2000-2080
+
+include text.zf
+include state.zf
+include display.zf
+include messages.zf
+include random-sound-time-keys.zf
+include steps-kept.zf
+
+: replay ( -- )
+    : walk-again ( -- )
+        : replay-step ( n -- )
+            5 times  s-down? 0= if  1 wait  then  next
+            xx yy at  white contrasting colours  space
+            level first-level >  n 10 =  and if  msg-hold-s-for-speed say  then
+            n trail-row to xx  n trail-col to yy
+            xx yy at  white contrasting colours  man show
+            50  n 40 * trail-length u/ 5 +  beep
+            8 wait ;
+
+        trail-length times
+          trail-length 1- i - replay-step
+          e-down? if  exit  then
+        next ;
+
+    4 wait
+    plain  21 times  i 1+ 0 columns recolour  4 wait  next
+    msg-action-replay say
+    21 wait
+    walk-again
+    clear-message ; noinline

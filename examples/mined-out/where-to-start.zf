@@ -1,0 +1,51 @@
+\ Where to start                                                  6-9, 5700-5900
+
+include screen.zf
+include text.zf
+include state.zf
+include display.zf
+include messages.zf
+include random-sound-time-keys.zf
+
+bytes: start-papers   yellow cyan green magenta red blue black yellow ;
+bytes: start-mines    50 60 70 80 90 100 20 50 ;
+cells: start-bonuses  0 250 750 1500 2200 2700 3500 4200 ;
+
+: begin-game ( -- )
+    : start-at ( n -- )
+        dup to level  1-
+        dup start-papers + c@ to paper
+        dup start-mines + c@ to mines
+        dup 2* start-bonuses + @ to bonus
+        gap-level 1- = if  red  else  black  then  to border-colour ;
+
+    : select ( -- )
+        : ask-level ( -- )                                                   \ 5703-5751
+            : hide-column ( col -- )        22 times  text.attr  i col screen.colour  c!  next ;
+
+            plain  0 22 for row  blip  row 5 + beep  row 0 columns recolour  1 wait  next
+            4 wait
+            32 times
+              unseen  31 i - hide-column
+              15 64 beep  15 59 beep
+              10 31 i - at  6 rnd* contrasting colours  31 i - z"     WHICH LEVEL TO START AT ?   " + c@ emit
+              11 wait
+            next
+            13 13 at  plain flashing  '1' emit
+            msg-to say
+            13 18 at  plain flashing  limit number
+            1000 30 beep  5 wait
+            at-select answer  '0' -
+            dup 1 <  over limit >  or if  drop 0  then
+            to chosen ; noinline
+
+        : chosen-chime ( -- )           30 5 for pitch  60 pitch beep  next ;
+
+        level 1- to limit
+        begin  ask-level  chosen 0=  while  10000 -15 beep  repeat
+        0 to score
+        chosen start-at
+        chosen-chime
+        1 to limit ; noinline
+
+    level choice-level 1- > if  select  else  first-level start-at  0 to score  then ;

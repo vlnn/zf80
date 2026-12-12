@@ -1,0 +1,79 @@
+\ After a step                                                        535-900
+
+include screen.zf
+include io.zf
+include text.zf
+include state.zf
+include display.zf
+include messages.zf
+include random-sound-time-keys.zf
+include steps-kept.zf
+include step-runs-into.zf
+include out-at-the-top.zf
+
+\ The spreader crosses one row. It clears the cell it is on, hidden mine
+\ or not, and lays a mine that shows behind it, a row up or down or on its
+\ own. Paper 7 with ink 0 is the trail, which it leaves alone.
+
+56 constant trail-attr
+
+: bug-about? ( -- flag )         level bug-level 1- > ;
+
+: settle ( -- )
+    : count-mines ( -- )                                                 \ 570-574
+        x 1- abs  y  mined
+        x 1+  y  mined +
+        x  y 1- abs  mined +
+        x  y 1+  mined +
+        to o ; noinline
+
+    : readout ( -- )                                                     \ 580-599
+        o if  400  o 10 *  beep  then
+        status-line  4 o - contrasting colours  s-near type  o number ; noinline
+
+    : open-gap ( -- )                                                    \ 604
+        : opening-trill ( -- )          1 40 for n  10  n 4 u/ 30 +  beep  black io.border  white io.border  2 wait  n 1 and wait  next ;
+
+        msg-gap-open say
+        opening-trill
+        1 15 at  plain  2 spaces
+        8 12 at  8 spaces
+        red io.border ; noinline
+
+    : spread ( -- )                                                      \ 100-200
+        : spread-column ( a -- )                                             \ 105-140
+            msg-more-mines say
+            rn a screen.colour c@ trail-attr = 0= if  rn a at  g-spreader show  then
+            rn 1-  3 rnd* +
+            dup a 1- screen.colour c@ trail-attr = 0= if  dup a 1- at  g-mine show  then  drop
+            blip 55 beep
+            bottom-row 19 at  10 spaces
+            rn a screen.colour c@ trail-attr = 0= if  rn a at  space  then
+            8 wait  a 1 and wait ; noinline
+
+        13 rnd* 4 + to rn
+        3 28 for col  col 10 =  col 20 =  or 0= if  col spread-column  then  next ; noinline
+
+    : spreader-about? ( -- flag )    level spreader-level 1- >  level last-level <  and ;
+
+    : spread-due? ( -- flag )                                            \ 800
+        spreader-about?  ti spreader-time >  and if  over-98?  else  0  then ;
+
+    : step-pause ( -- )             13 wait  spreader-about? if  1 wait  then
+                                    o if  2 wait  then ;
+
+    oldx oldy at  on-trail  space                         \ 535
+    record                                                           \ 537
+    x y space? 0= if  hit  then                                  \ 540
+    outcome if  exit  then
+    level last-level =  pa paper = 0=  and  x 17 <  and if  blow-map  then
+    x y at  on-trail  man show                                 \ 550
+    begin
+      count-mines  readout
+      x 0= if  leave-level exit  then                              \ 600
+      o mines-to-open =  level gap-level =  and if  open-gap  then
+      spread-due?
+    while
+      spread
+    repeat
+    step-pause ; noinline

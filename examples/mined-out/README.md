@@ -22,9 +22,9 @@ speeds it up and E ends it.
 
 ## What is ported
 
-The program follows the listing section by section; a comment at the right
-of each heading in the source names the BASIC lines it does. Ported as
-they are:
+The program follows the listing section by section, a file for each, which
+`mined-out.zf` includes; a comment at the right of each file's first line
+names the BASIC lines it does. Ported as they are:
 
 - the field and how its mines are laid, by the ROM's own random numbers
   from the ROM's own seed, so the mines fall where the original's fall;

@@ -80,7 +80,7 @@ def stand_in_font() -> bytes:
 
 @cache
 def assembly() -> Assembly:
-    return compile_source(SOURCE.read_text())
+    return compile_source(SOURCE.read_text(), path=SOURCE)
 
 
 @cache

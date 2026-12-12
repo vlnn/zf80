@@ -1,0 +1,136 @@
+\ A new field                                                          10-495
+
+include io.zf
+include text.zf
+include state.zf
+include display.zf
+include messages.zf
+include random-sound-time-keys.zf
+include steps-kept.zf
+
+: status ( -- )                                                      \ 302
+    status-line  black white colours  s-near type  '0' emit
+    msg-level-no say  level number  s-score type  score number ; noinline
+
+: fresh-level ( -- )                                                 \ 10-36
+    : player-to-start ( -- )         start-row to x  start-col to y  0 to trail-length  record
+                                    start-row to oldx  start-col to oldy  g-man to man ;
+
+    : replay-to-start ( -- )         start-row to xx  start-col to yy ;
+    : bug-to-start ( -- )            1 to rr  start-row to oo  start-col to pp ;
+    : forget-level ( -- )            0 to ti  0 to cc  0 to dd  0 to ee  white to pa  0 to ss  0 to outcome ;
+
+    border-colour io.border  plain clear-screen  9 wait
+    player-to-start replay-to-start bug-to-start forget-level ; noinline
+
+: draw-field ( -- )                                                  \ 300-349
+    top-row 28 at  black white colours  4 spaces
+    status
+    plain
+    1 0 at  15 fences  2 spaces  15 fences
+    2 18 for row  row 0 at  g-fence show  30 spaces  g-fence show  next
+    20 0 at  14 fences  3 spaces  15 fences
+    x y at  man show
+    36 wait ; noinline
+
+: hide-mines ( -- )                                                  \ 400-442
+    : safe-scroll ( w -- )                                               \ 430-432
+        plain
+        19 1 at  w 1- s-safe +  30 type-n
+        2 1 at  50 w - s-safe +  30 type-n ; noinline
+
+    \ A mine is drawn in the paper's own colour. Two can fall on one cell.
+
+    : announce-hiding ( -- )
+        msg-hiding-mines say ;
+
+    : announce-level ( -- )
+        msg-level say  level number ;
+
+    : hide-a-mine ( -- )             16 rnd* 3 +  30 rnd* 1+  at  unseen  g-mine show ;
+
+    : fixed-mines ( -- )
+        unseen
+        10 1 at  g-mine show
+        11 15 at  g-mine show  g-mine show
+        10 30 at  g-mine show ;
+
+    announce-hiding
+    level last-level = if  42 score 1000 u/ -  +to mines  then
+    announce-level
+    mines times
+      hide-a-mine
+      15 35 beep
+      level first-level = if  mines i - safe-scroll  6 wait  i 1 and wait  else  4 wait  then
+    next
+    fixed-mines
+    message  plain  31 spaces ; noinline
+
+: walls ( -- )                                                       \ 9305-9324
+    \ The worm's cross of walls on the last level: a way in along its row and
+    \ down or up its column, and a mine in the way up.
+
+    : upright ( row -- )            dup ss 4 + at  g-right show  ss 6 + at  g-left show ;
+
+    4 upright  5 upright  6 upright
+    7 ss 1+ at   g-low show  g-low show  g-low show  g-low-right show
+    7 ss 6 + at  g-low-left show  g-low show  g-low show  g-low show
+    9 ss 1+ at   g-high show  g-high show  g-high show  g-high-right show
+    9 ss 6 + at  g-high-left show  g-high show  g-high show  g-high show
+    10 upright  11 upright  12 upright ; noinline
+
+: extras ( -- )                                                      \ 445-480
+    : damsels ( -- )                                                     \ 448-475
+        msg-a-damsel-saved-is say
+        12 rnd* 4 + to cc  6 rnd* 6 + to dd  6 rnd* 19 + to ee
+        plain
+        7 times
+          cc dd at  g-damsel-a show  cc ee at  g-damsel-a show
+          9 wait  blip 58 beep
+          cc dd at  g-damsel-b show  cc ee at  g-damsel-b show
+          10 wait  blip 58 beep
+        next ; noinline
+
+    : close-gap ( -- )                                                   \ 482-488
+        : closing-knell ( -- )          21 times  1250  i 5 * 2 u/ 10 +  beep  6 wait  next ;
+
+        msg-stand-among-3-mines say
+        1 15 at  plain  2 fences
+        msg-gap-closed say
+        closing-knell
+        clear-message
+        8 11 at  10 spaces ; noinline
+
+    : last-field ( -- )                                                  \ 9900-9490
+        : alarm ( -- )                  14 times  i 2 u/ io.border  30 i beep  blip 30 i + beep  2 wait  next ;
+
+        11 rnd* 6 + to ss
+        3000 -12 beep
+        top-row 15 at  plain  g-bug show  g-bug show
+        1 15 at  2 fences
+        3000 -12 beep
+        alarm
+        red io.border
+        3 10 for row  row ss 1+ at  unseen flashing  9 spaces  next
+        paper red colours  walls  30 wait
+        paper blue colours  walls  30 wait
+        paper black colours  walls  30 wait
+        paper black colours flashing  walls  30 wait
+        11 ss 5 + at  unseen flashing  g-mine show
+        8 ss 5 + at  paper black colours  g-worm show ; noinline
+
+    level first-level = if  exit  then
+    level last-level = if  last-field exit  then
+    damsels
+    level gap-level = if  close-gap  then ;
+
+: set-off ( -- )                                                     \ 490-493
+    : count-in ( -- )               21 20 for pitch  blip pitch beep  2 wait  next ;
+
+    875 10 beep
+    message  plain  15 spaces  g-man show  16 spaces
+    bottom-row 31 at  unseen  g-bug show
+    msg-go say
+    count-in
+    bottom-row 10 at  plain  3 spaces
+    500 37 beep ; noinline
