@@ -1,0 +1,32 @@
+\ How the cube is turned as time goes by. About each of its three axes
+\ it swings four radians one way and four the other. About y and z the
+\ swing goes on at an even pace; about x it runs on and back again.
+
+include angle.zf
+
+module motion
+  \ Time is in frames, fifty to a second. A pace is the angle gone in a
+  \ frame and a lead the angle at the start. A sine is in 256ths, so so
+  \ many 256ths of a turn times a sine are an angle.
+  \
+  \ The original draws a number from 0 to 1.25 by chance for each axis
+  \ as it starts, and makes the paces and the leads from the three. Here
+  \ they are 0.4, 0.75 and 1.1 for ever, and what is below was worked out
+  \ from them by hand: the lead is twice the number, in radians, and the
+  \ pace, and the sway about x, a half more than the number.
+  163 constant swing                \ four radians, in 256ths of a turn
+  10 constant sway-pace
+  37 constant sway                  \ how far the swing about x runs on, in 256ths of a turn
+  8344 constant lead-x
+  13 constant pace-y   15646 constant lead-y
+  17 constant pace-z   22947 constant lead-z
+
+  : angles ( frame -- about-x about-y about-z )
+    : swung ( angle -- angle )        angle.sine swing * ;
+    : swaying ( frame -- angle )      sway-pace * angle.sine  sway * ;
+
+    frame swaying lead-x +  swung
+    frame pace-y * lead-y +  swung
+    frame pace-z * lead-z +  swung
+  ; noinline
+end

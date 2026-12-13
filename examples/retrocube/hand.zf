@@ -1,0 +1,32 @@
+\ The cube turned by hand, on top of its own swinging: Q tips its front
+\ up and A down, P swivels it to the right and O to the left.
+
+include io.zf
+
+module hand
+  \ A key is its bit in its half row of the keyboard.
+  1 constant key-q   1 constant key-a
+  2 constant key-o   1 constant key-p
+
+  320 constant pace                 \ of angle to a frame: a full turn in four seconds
+
+  0 value tip                       \ how far it is tipped up, an angle
+  0 value swivel                    \ and swivelled to the right
+  0 value looked-at                 \ the frame at which the keys were last looked at
+
+  \ A key held now counts as held since the keys were last looked at,
+  \ so the cube turns as fast however long a picture takes.
+  : steer ( frame -- )
+    : held ( row key -- 0|1 )         row io.keys  key and  0= 1+ ;
+    : up ( -- n )                     io.row-qwert key-q held  io.row-asdfg key-a held  - ;
+    : right ( -- n )                  io.row-poiuy key-p held  io.row-poiuy key-o held  - ;
+
+    : turn ( angle -- )
+      angle up *     +to tip
+      angle right *  +to swivel
+    ;
+
+    frame looked-at -  pace *  turn
+    frame to looked-at
+  ; noinline
+end

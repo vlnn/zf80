@@ -1,0 +1,94 @@
+\ The picture is what each cell of the screen shows: the character of a
+\ face, or a blank. Only a cell that is to show something else is drawn.
+
+include screen.zf
+include io.zf
+include cells.zf
+include cube.zf
+include ray.zf
+
+module picture
+  7 constant white-on-black         \ ink and paper of every cell
+  0 constant black
+
+  \ The character each cell shows, row after row. It starts as noughts,
+  \ which are no character, so the first picture draws every cell and
+  \ wipes what was on the screen.
+  create shown   768 allot
+
+  \ The stage is the rows from `top` and the columns from `left`, to as
+  \ far from the opposite edges: the whole screen to begin with.
+  0 value top   0 value left
+
+  : init ( -- )
+    : colours ( -- addr count )       screen.colours screen.colour-bytes ;
+
+    colours walk
+      white-on-black swap c!
+    next
+    black io.border
+  ;
+
+  : show ( -- )
+    \ The cube's centre is the middle of the screen, and a cell holds
+    \ some of the cube only if its own middle is within the cube's reach.
+    \ So as many rows over the cube as under it hold none, and as many
+    \ columns to one side as to the other.
+    : outside ( middle reach -- n )   middle cell-pixels u2/ +  reach -  cell-pixels u/ ;
+    : rows-outside ( -- n )           middle-y cube.reach-down outside ;
+    : columns-outside ( -- n )        middle-x cube.reach-across outside ;
+
+    \ What is looked at is where the cube is, and where it was in the
+    \ last picture.
+    : widen-stage ( -- )
+      rows-outside top min to top
+      columns-outside left min to left
+    ;
+
+    : narrow-stage ( -- )
+      rows-outside to top
+      columns-outside to left
+    ;
+
+    : scan ( -- )
+      : stage-rows ( -- first count )   top  screen.rows top 2* - ;
+
+      : scan-row ( row -- )
+        : stage-cells ( row -- addr count )
+          : first ( row -- a )              screen.columns *  left +  shown + ;
+          : width ( -- n )                  screen.columns left 2* - ;
+
+          row first  width
+        ;
+
+        : put ( char a -- )
+          : draw ( char a -- )
+            : row-and-column ( a -- row col )   shown -  screen.columns u/mod  swap ;
+
+            char a c!
+            char screen.letter  a row-and-column  screen.draw
+          ; noinline
+
+          char a c@ = if  exit  then
+          char a draw
+        ;
+
+        row stage-cells walk
+          ray.met swap put
+          ray.right
+        next
+        ray.return
+      ;
+
+      left top ray.aim
+      stage-rows for row
+        row scan-row
+      next
+    ; noinline
+
+    widen-stage
+    ray.survey
+    scan
+    narrow-stage
+  ;
+end

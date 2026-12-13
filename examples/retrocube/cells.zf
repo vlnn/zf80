@@ -1,0 +1,10 @@
+\ The Spectrum's screen in character cells, of eight pixels each way,
+\ and where its middle is in pixels.
+
+include screen.zf
+
+8 constant cell-pixels
+32 constant blank                   \ the character of a cell that shows nothing
+
+: middle-x ( -- n )                 screen.columns cell-pixels *  u2/ ;
+: middle-y ( -- n )                 screen.rows cell-pixels *  u2/ ;

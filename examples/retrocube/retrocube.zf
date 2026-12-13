@@ -1,0 +1,27 @@
+\ A cube turning in space, drawn in the characters of the Spectrum's
+\ screen: a port of retrocube, which draws it on a terminal in C. A ray
+\ goes straight into the screen through the middle of every cell, and
+\ the cell shows the character of the face of the cube that the ray
+\ meets first. The cube swings by itself, and Q, A, O and P turn it by
+\ hand as well.
+
+include motion.zf
+include hand.zf
+include cube.zf
+include picture.zf
+
+: main ( -- )
+  \ Where the cube is at a frame: as the keys have leant it and as it
+  \ swings.
+  : pose ( frame -- )
+    frame hand.steer
+    hand.tip hand.swivel cube.lean
+    frame motion.angles cube.turn
+  ;
+
+  picture.init
+  begin
+    frames pose
+    picture.show
+  again
+;

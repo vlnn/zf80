@@ -1,0 +1,159 @@
+\ A ray goes straight into the screen through the middle of a cell. The
+\ first face of the cube it can meet is one of the three turned toward
+\ the eye. Those three meet in the corner of the cube nearest the eye,
+\ and three edges run from that corner, one back along each arm. The
+\ seen face at the end of an arm lies between the edges along the other
+\ two arms. A ray that passes exactly along one of the three edges meets
+\ one of the two faces beside it; one that passes along the cube's
+\ outline meets nothing.
+\
+\ How far `beside` an edge a point of the screen lies is the area that
+\ the edge and the way from the corner to the point span: nothing on the
+\ edge's own line, more with every pixel to one side of it and less to
+\ the other. Where the ray is, is kept as that for each edge, since a
+\ step to the next cell adds the same to it wherever the ray is.
+
+include cells.zf
+include cube.zf
+
+module ray
+  \ For each arm, eight numbers: its edge, x y; what a step to the next
+  \ cell across and to the next row down adds beside its edge; how far
+  \ beside its edge the ray is, and was in the first cell of its row;
+  \ the character of its seen face and that face's area on the screen,
+  \ which is more than a ray inside the face is beside either edge of it.
+  create table   48 allot
+  16 constant size                  \ of an arm's eight, in bytes
+
+  : record ( arm -- addr )          size * table + ;
+  : edge-x ( arm -- addr )          record ;
+  : edge-y ( arm -- addr )          record cell+ ;
+  : across ( arm -- addr )          record 2 cells + ;
+  : down ( arm -- addr )            record 3 cells + ;
+  : beside ( arm -- addr )          record 4 cells + ;
+  : row-beside ( arm -- addr )      record 5 cells + ;
+  : char ( arm -- addr )            record 6 cells + ;
+  : area ( arm -- addr )            record 7 cells + ;
+
+  \ Takes in the cube as it is turned now.
+  : survey ( -- )
+    : learn ( arm -- )
+      \ An edge is as long as two arms. The three are taken all from the
+      \ corner or all toward it: whichever puts the seen face of an arm
+      \ beside the edge before it by more than nothing, and beside the
+      \ edge after it by less. Which that is turns on how many arms point
+      \ away from the eye, so an edge is turned round when one of the
+      \ other two arms does and one does not.
+      : note-edge ( arm -- )
+        : turned-round? ( arm -- flag )
+          arm cube.after cube.away?  arm cube.before cube.away?  xor
+        ;
+
+        : along ( n arm -- n )            arm turned-round? if  n 2* negate  else  n 2*  then ;
+
+        arm cube.x @  arm along   arm edge-x !
+        arm cube.y @  arm along   arm edge-y !
+      ;
+
+      : note-steps ( arm -- )
+        arm edge-y @ cell-pixels * negate   arm across !
+        arm edge-x @ cell-pixels *          arm down !
+      ;
+
+      : note-face ( arm -- )
+        arm cube.seen-char                arm char !
+        arm cube.seen-area                arm area !
+      ;
+
+      arm note-edge
+      arm note-steps
+      arm note-face
+    ; noinline
+
+    cube.arms for arm
+      arm learn
+    next
+  ; noinline
+
+  : aim ( col row -- )
+    : corner-x ( -- n )
+      0
+      cube.arms for arm
+        arm cube.near-x +
+      next
+    ;
+
+    : corner-y ( -- n )
+      0
+      cube.arms for arm
+        arm cube.near-y +
+      next
+    ;
+
+    : middle ( cell -- pixel )        cell-pixels *  cell-pixels u2/ + ;
+    : from-corner-x ( col -- n )      middle  middle-x -  corner-x - ;
+    : from-corner-y ( row -- n )      middle  middle-y -  corner-y - ;
+
+    : place ( x y -- )
+      : place-beside ( arm x y -- )
+        : enter ( n arm -- )              n arm beside !  n arm row-beside ! ;
+
+        arm edge-x @ y *  arm edge-y @ x *  -   arm enter
+      ; noinline
+
+      cube.arms for arm
+        arm x y place-beside
+      next
+    ;
+
+    col from-corner-x  row from-corner-y  place
+  ; noinline
+
+  \ The three words below are run for every cell, so each names the
+  \ arms by their numbers: where an arm's eight are kept is then worked
+  \ out when the program is built. A loop over the arms did that sum
+  \ for every arm of every cell, and a picture took three times as long.
+  \ What each does for an arm says INLINE, or `-Os` would keep it a call
+  \ and do the sum again.
+
+  \ To the next cell of the row.
+  : right ( -- )
+    : step ( arm -- )                 arm beside @  arm across @  +  arm beside ! ; inline
+
+    0 step  1 step  2 step
+  ;
+
+  \ To the first cell of the next row.
+  : return ( -- )
+    : lower ( arm -- )
+      : enter ( n arm -- )              n arm row-beside !  n arm beside ! ;
+
+      arm row-beside @  arm down @  +  arm enter
+    ; inline
+
+    0 lower  1 lower  2 lower
+  ;
+
+  \ The character of the face the ray meets, or a blank.
+  : met ( -- char )
+    : meets? ( arm -- flag )
+      \ Nothing or more and less than the area, one way and the other:
+      \ taken as unsigned, a number under nothing is over every area.
+      \ `behind?` adds the area where it could turn the number's sign
+      \ round, which came to some 20 thousand T-states a picture more.
+      : ahead? ( n area -- flag )       n  area u< ;
+      : behind? ( n area -- flag )      n area + 1-  area u< ;
+
+      arm cube.before beside @  arm area @  ahead? if
+        arm cube.after beside @  arm area @  behind?
+      else
+        0
+      then
+    ; inline
+
+    0 meets? if  0 char @ exit  then
+    1 meets? if  1 char @ exit  then
+    2 meets? if  2 char @ exit  then
+    blank
+  ;
+end
