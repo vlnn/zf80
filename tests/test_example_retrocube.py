@@ -3,8 +3,10 @@ takes none of its short cuts. examples/retrocube/README.md says what each
 short cut is."""
 
 import os
+from functools import cache
 from math import pi, sin
 from pathlib import Path
+from random import Random
 
 import pytest
 
@@ -15,6 +17,7 @@ from zf80.instructions import Assembly
 from zf80.machines import SPECTRUM_48K
 
 SOURCE = Path(__file__).parent.parent / "examples" / "retrocube" / "retrocube.zf"
+PICTURE = SOURCE.with_suffix(".gif")
 
 BUILT_IN_FULL = pytest.mark.skipif(
     not os.environ.get("ZF80_EXAMPLES"),
@@ -37,6 +40,7 @@ KEYS = {"Q": (0xFB, 0x01), "A": (0xFD, 0x01), "O": (0xDF, 0x02), "P": (0xDF, 0x0
 NO_KEY = 0xFF
 FRAMES_WATCHED = 100
 FACE_CHARACTERS = {character for _, _, character in model.FACES}
+EVERY_TENTH = range(0, model.PICTURES_BY_CHANCE, 10)
 
 
 def stand_in_font() -> bytes:
@@ -112,6 +116,73 @@ def characters_on(run: Run) -> list[str]:
         return shapes.get(shape, "?")
 
     return ["".join(character(row, col) for col in range(model.COLUMNS)) for row in range(model.ROWS)]
+
+
+@cache
+def pictures_in_the_readme() -> list[tuple[int, int, bytes]]:
+    return model.gif_pictures(PICTURE.read_bytes())
+
+
+def noise(length: int) -> bytes:
+    chance = Random(length)
+    return bytes(chance.random() < 0.5 for _ in range(length))
+
+
+@pytest.mark.parametrize(
+    "pixels",
+    [
+        bytes(1),
+        bytes([1]),
+        bytes(100_000),
+        bytes([0, 1]) * 5_000,
+        noise(10),
+        noise(100_000),
+        model.gif_frame(model.picture_turned(0, 0, 0)),
+    ],
+    ids=["one of paper", "one of ink", "paper", "stripes", "a little noise", "noise past 4096 codes", "a picture"],
+)
+def test_the_model_unpacks_the_pixels_it_packs(pixels):
+    unpacked = model.gif_unpacked(model.gif_packed(pixels))
+
+    assert unpacked == pixels, (
+        f"{len(pixels)} pixels packed as a GIF packs them should unpack to the same pixels; "
+        f"{len(unpacked)} came back"
+    )
+
+
+def test_the_picture_in_the_readme_has_a_picture_for_every_moment_by_chance():
+    sizes = {(across, down) for across, down, _ in pictures_in_the_readme()}
+    side = model.CELL_PIXELS * model.GIF_SCALE
+
+    assert len(pictures_in_the_readme()) == model.PICTURES_BY_CHANCE, (
+        f"retrocube.gif should hold {model.PICTURES_BY_CHANCE} pictures, one for each of the "
+        "model's moments drawn by chance"
+    )
+    assert sizes == {(model.COLUMNS * side, model.ROWS * side)}, (
+        f"and each should be the whole screen, each pixel {model.GIF_SCALE} across and down"
+    )
+
+
+def picture_in_the_readme_is_the_models(n: int) -> None:
+    _, _, packed = pictures_in_the_readme()[n]
+    frame, tip, swivel = model.moments_by_chance()[n]
+
+    assert model.gif_unpacked(packed) == model.gif_frame(model.picture(frame, tip, swivel)), (
+        f"picture {n} of retrocube.gif should be the cube as the model draws it at frame "
+        f"{frame}, tipped {tip} and swivelled {swivel} by hand, in the shapes the model "
+        "has for the six characters"
+    )
+
+
+@pytest.mark.parametrize("n", EVERY_TENTH)
+def test_every_tenth_picture_in_the_readme_is_the_one_the_model_draws(n):
+    picture_in_the_readme_is_the_models(n)
+
+
+@BUILT_IN_FULL
+@pytest.mark.parametrize("n", sorted(set(range(model.PICTURES_BY_CHANCE)) - set(EVERY_TENTH)))
+def test_every_other_picture_in_the_readme_is_the_one_the_model_draws(n):
+    picture_in_the_readme_is_the_models(n)
 
 
 @pytest.mark.parametrize("angle", range(0, model.TURN, model.TURN // 64))

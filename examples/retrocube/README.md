@@ -8,6 +8,15 @@ bits. The cube swings by itself, as the original's does, and four keys
 turn it by hand as well: Q tips its front up and A down, P swivels it to
 the right and O to the left.
 
+![The cube at 300 moments drawn by chance](retrocube.gif)
+
+The picture is the cube at 300 moments drawn by chance, three tenths of
+a second each, in every other one turned by hand as well. On the machine
+it does not jump so: it turns a little from each picture to the next.
+The six characters are in shapes drawn for the picture, since the ROM's
+are not in this repository. The cube a minute after the program starts,
+as characters:
+
 ```
                   ===
                ======
@@ -205,7 +214,11 @@ worked out as a fraction, and the nearest wins.
   picture is drawn row by row over the last, so that is all that can be
   said of a moment.
 
-The last two need `ZF80_EXAMPLES=1` and take some minutes:
+- `retrocube.gif` holds, picture for picture, the cube as the model
+  draws it at its 300 moments by chance: every tenth is checked with the
+  suite, and the rest with the two tests below.
+
+Those two need `ZF80_EXAMPLES=1` and take some minutes:
 
 ```sh
 ZF80_EXAMPLES=1 uv run pytest tests/test_example_retrocube.py
@@ -213,10 +226,10 @@ ZF80_EXAMPLES=1 uv run pytest tests/test_example_retrocube.py
 
 Checked by hand and not by a test:
 
-- 300 pictures of moments drawn by chance, every other one with the
-  cube turned by hand by angles drawn by chance, each drawn over the
-  picture of three frames before, are the model's byte for byte at
-  `-O2`, at `-Os` and at `-O3`; and 1 000 more with the program built
+- The 300 moments of `retrocube.gif`, each drawn by the program over
+  the picture of three frames before, are the model's byte for byte at
+  `-O2`, at `-Os` and at `-O3`. So are 1 000 others, every other one
+  with the cube turned by hand, with the program built
   without the compiler's cost tuning, which takes seconds. Before the
   keys were added, of the first 400 tried, 71 had a ray exactly along an
   edge between two faces, where the program showed a blank and the model
@@ -225,6 +238,8 @@ Checked by hand and not by a test:
 - At `-Os` a picture takes 304 thousand T-states, 11 a second, in 4 864
   bytes; at `-O3` 244 thousand in 5 227.
 - Built for the 128K, no word is moved to a page.
+- `retrocube.gif` read by Pillow, which had no part in writing it, is
+  the model's 300 pictures.
 - Against the original itself: its own `draw.c`, `objects.c` and
   `vector.c`, built with a stand-in for curses, with a pixel for each
   character and a cube as large as this one, then read at the middle of
