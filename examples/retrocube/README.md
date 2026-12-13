@@ -4,7 +4,9 @@ A cube turning in space, drawn in the characters of the ZX Spectrum's
 screen, each face in a character of its own. It is a port of
 [retrocube](https://github.com/mitosu-me/retrocube), which draws the
 same cube on a terminal in C. Every number in it is a whole one of 16
-bits.
+bits. The cube swings by itself, as the original's does, and four keys
+turn it by hand as well: Q tips its front up and A down, P swivels it to
+the right and O to the left.
 
 ```
                   ===
@@ -31,9 +33,9 @@ bits.
 uv run zf80 examples/retrocube/retrocube.zf -o retrocube.z80
 ```
 
-The build takes about a minute and gives 4.4K of code and data. Over
-its first 500 pictures the program takes 229 thousand T-states a
-picture, which is 15 pictures a second; the original draws at most 20.
+The build takes about a minute and gives 5 105 bytes of code and data.
+Over its first 500 pictures the program takes 245 thousand T-states a
+picture, which is 14 pictures a second; the original draws at most 20.
 Built with `--machine 128k` it is the same program: it needs no page of
 RAM. The figures are of the program as it is now, built by the compiler
 at commit bbb7a60.
@@ -86,6 +88,13 @@ What is different here:
   is given, is not ported.
 - Only a cell that is to show another character is drawn. For the
   original, curses does that.
+- **The keys.** The original is not steered. Here Q, A, O and P turn
+  the cube by hand, after its own three turns: it is swivelled about y,
+  then tipped about x, so the keys turn it up, down, left and right on
+  the screen however it has swung. A key turns it a full turn in four
+  seconds, however long a picture takes. That is two more turns of each
+  arm for every picture, held or not: it took a picture from 229
+  thousand T-states to 245 and the program from 4 413 bytes to 5 105.
 
 ## How a picture is made
 
@@ -119,6 +128,7 @@ of its name, and each file includes the ones it uses.
 | `cells.zf` | the size of a cell, the middle of the screen | 1 |
 | `angle.zf` | the sine of an angle, and 256ths rounded | 4 |
 | `motion.zf` | the three angles of a moment | 2 |
+| `hand.zf` | the keys, and how far they have turned the cube | 2 |
 | `cube.zf` | the arms, turned, and how each face faces the eye | 3 |
 | `ray.zf` | where the ray is, and the face it meets | 4 |
 | `picture.zf` | what each cell shows, and the part of the screen looked at | 6 |
@@ -145,11 +155,12 @@ not in this repository.
 | Only the part of the screen the cube is in | 201 | 17.4 |
 | Each edge worked out once a picture | 195 | 17.9 |
 
-The program as it is now, which shows an edge between two faces as one
-of them where those versions showed a blank, takes 193 thousand over the
-same pictures. Left to turn from its start it takes more, the 229
-thousand above: how long a picture takes goes with how much of the
-screen the cube covers and how many cells change.
+The program as it is now takes 213 thousand over the same pictures. It
+shows an edge between two faces as one of them where those versions
+showed a blank, which took it to 193 thousand, and it turns the cube by
+hand as well, which is the rest. Left to turn from its start it takes
+more, the 245 thousand above: how long a picture takes goes with how
+much of the screen the cube covers and how many cells change.
 
 - **Moving the ray.** `ray.aim` works out the three numbers of a ray
   from six products. `ray.right` adds to each what a step to the next
@@ -176,13 +187,18 @@ is tried against all six faces, the depth at which it meets each is
 worked out as a fraction, and the nearest wins.
 `tests/test_example_retrocube.py` checks the program against it.
 
-- A sine, the three angles of a moment and the arms as they are turned
-  are the model's, for a sample of each. The test includes the example's
-  modules under a `main` of its own. This runs with the suite.
-- After seven pictures of the cube turned many ways, each drawn over
+- A sine, the three angles of a moment and the arms as they are turned,
+  by themselves and by hand, are the model's, for a sample of each. The
+  test includes the example's modules under a `main` of its own. This
+  runs with the suite.
+- Each of the four keys, held, turns the cube its own way by 320 of the
+  65 536 in a turn for every frame gone, and two keys that turn it
+  opposite ways leave it. The keys are those of the test's own keyboard
+  port. This runs with the suite too.
+- After eight pictures of the cube turned many ways, each drawn over
   the last, the screen is the model's picture of the last, byte for
-  byte. One of the seven has a ray exactly along an edge, and one a face
-  seen edge on.
+  byte. One of the eight has a ray exactly along an edge, one a face
+  seen edge on, and the last the cube turned by hand.
 - Two seconds after the program starts, every row of the screen is that
   row of the model's picture for one of the frames so far. Which frame
   a picture is of depends on how long the ones before it took, and a
@@ -197,16 +213,17 @@ ZF80_EXAMPLES=1 uv run pytest tests/test_example_retrocube.py
 
 Checked by hand and not by a test:
 
-- 300 pictures of moments drawn by chance, each drawn over the picture
-  of three frames before, are the model's byte for byte at `-O2`, at
-  `-Os` and at `-O3`; and 1 500 more with the program built without the
-  compiler's cost tuning, which takes seconds. Of the first 400 tried,
-  71 had a ray exactly along an edge between two faces, where the
-  program showed a blank and the model the face behind; of the next
-  2 000, one had a face seen edge on. Both are settled since, and each
-  is one of the seven pictures of the test.
-- At `-Os` a picture takes 264 thousand T-states, 13 a second, in 4.2K;
-  at `-O3` 228 thousand in 4.5K.
+- 300 pictures of moments drawn by chance, every other one with the
+  cube turned by hand by angles drawn by chance, each drawn over the
+  picture of three frames before, are the model's byte for byte at
+  `-O2`, at `-Os` and at `-O3`; and 1 000 more with the program built
+  without the compiler's cost tuning, which takes seconds. Before the
+  keys were added, of the first 400 tried, 71 had a ray exactly along an
+  edge between two faces, where the program showed a blank and the model
+  the face behind; of the next 2 000, one had a face seen edge on. Both
+  are settled since, and each is one of the eight pictures of the test.
+- At `-Os` a picture takes 304 thousand T-states, 11 a second, in 4 864
+  bytes; at `-O3` 244 thousand in 5 227.
 - Built for the 128K, no word is moved to a page.
 - Against the original itself: its own `draw.c`, `objects.c` and
   `vector.c`, built with a stand-in for curses, with a pixel for each
@@ -218,15 +235,20 @@ Checked by hand and not by a test:
   and the arms here are rounded as often, differently.
 
 Not checked: the snapshot has not been loaded in a full Spectrum
-emulator, and the tests draw with a made-up font where the machine has
-the ROM's. The times are those of the emulator the tests use, which does
+emulator, so no key has been pressed on one, and the tests draw with a
+made-up font where the machine has the ROM's. The times are those of the emulator the tests use, which does
 not slow a write to the screen's memory as the machine does.
 
 ## What to expect
 
 - The first picture takes over a quarter of a second: it draws every
   cell of the screen, blank or not, which wipes what was there.
-- The cube turns the same way every time the program starts. Its
-  turning comes round after 65 536 frames, a little under 22 minutes.
+- Left alone, the cube turns the same way every time the program
+  starts. Its turning comes round after 65 536 frames, a little under
+  22 minutes.
+- A key is looked at once a picture, 14 times a second, and counts as
+  held since the last look: a tap shorter than a picture can be missed,
+  and one that is seen turns the cube by a picture's worth, about six
+  degrees.
 - An edge can jump by a whole cell from one picture to the next, as in
   the original: a character is all or nothing.

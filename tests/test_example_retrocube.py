@@ -30,6 +30,11 @@ ARM_CELLS = 8
 X_NOW, Y_NOW, FACING = 5, 6, 7
 
 FRAMES_APART = (0, 400, 1500, 3000, 1542, 54615, 58510)
+LEANT = (1542, 9000, 52000)
+
+# A key is the high byte of its half row's port and its bit there.
+KEYS = {"Q": (0xFB, 0x01), "A": (0xFD, 0x01), "O": (0xDF, 0x02), "P": (0xDF, 0x01)}
+NO_KEY = 0xFF
 FRAMES_WATCHED = 100
 FACE_CHARACTERS = {character for _, _, character in model.FACES}
 
@@ -46,7 +51,17 @@ def stand_in_font() -> bytes:
 
 def program_with(main: str) -> str:
     """The example's modules, with a main of the test's own."""
-    return f"include motion.zf\ninclude cube.zf\ninclude picture.zf\n{main}"
+    return f"include motion.zf\ninclude hand.zf\ninclude cube.zf\ninclude picture.zf\n{main}"
+
+
+def keyboard(held: str):
+    """The port of a keyboard with those keys held down: a held key's bit is 0."""
+
+    def read(port: int) -> int:
+        down = sum(bit for row, bit in map(KEYS.get, held) if row == port >> 8)
+        return NO_KEY & ~down
+
+    return read
 
 
 def built(main: str) -> Assembly:
@@ -69,14 +84,16 @@ def shown_after(main: str) -> bytes:
     return run.memory[SCREEN]
 
 
-def showing(frames: tuple[int, ...]) -> str:
-    """A main that shows the cube as it is at each of the frames. The word
-    that shows one is kept a call: written out for every frame, it makes a
-    main that the compiler takes many minutes over."""
+def showing(frames: tuple[int, ...], leant: tuple[int, int, int]) -> str:
+    """A main that shows the cube as it is at each of the frames, and then
+    at a frame with the cube turned by hand as well. The word that shows
+    one is kept a call: written out for every frame, it makes a main that
+    the compiler takes many minutes over."""
     shows = "  ".join(f"{frame} shown-at" for frame in frames)
+    frame, tip, swivel = leant
     return (
         ": shown-at ( frame -- ) motion.angles cube.turn picture.show ; noinline\n"
-        f": main ( -- ) picture.init  {shows} ;"
+        f": main ( -- ) picture.init  {shows}  {tip} {swivel} cube.lean  {frame} shown-at ;"
     )
 
 
@@ -142,22 +159,57 @@ def test_the_cube_swings_as_the_model_says(frame, axis, kept):
     )
 
 
-@pytest.mark.parametrize("frame", [0, 400, 1542, 30000])
-def test_the_arms_turn_as_the_model_says(frame):
-    assembly = built(f": main ( -- ) {frame} motion.angles cube.turn ;")
+@pytest.mark.parametrize(
+    "held, tip, swivel",
+    [
+        ("", 0, 0),
+        ("Q", 1, 0),
+        ("A", -1, 0),
+        ("P", 0, 1),
+        ("O", 0, -1),
+        ("QP", 1, 1),
+        ("AO", -1, -1),
+        ("QA", 0, 0),
+        ("OP", 0, 0),
+    ],
+    ids=["no key", "Q", "A", "P", "O", "Q and P", "A and O", "Q and A", "O and P"],
+)
+@pytest.mark.parametrize("which", ["tip", "swivel"])
+def test_a_key_held_turns_the_cube_by_hand_for_as_long_as_it_is_held(held, tip, swivel, which):
+    frames_gone = 7
+    assembly = built(f": main ( -- angle ) 100 hand.steer  {100 + frames_gone} hand.steer  hand.{which} ;")
+
+    left = run_image(assembly.image, assembly.org, port_input=keyboard(held)).registers.hl
+
+    way = {"tip": tip, "swivel": swivel}[which]
+    since_the_first_look = model.steered(model.steered(0, 100, way), frames_gone, way)
+    assert left == since_the_first_look, (
+        f"with {held or 'no key'} held, hand.{which} should be {since_the_first_look}: "
+        f"{model.HAND_PACE} of the 65536 in a turn for every frame gone, Q and P turning "
+        f"one way and A and O the other; it is {left}"
+    )
+
+
+@pytest.mark.parametrize(
+    "frame, tip, swivel",
+    [(0, 0, 0), (400, 0, 0), (1542, 0, 0), (30000, 0, 0), (0, 16384, 0), (0, 0, 16384), (1542, 9000, 52000)],
+)
+def test_the_arms_turn_as_the_model_says(frame, tip, swivel):
+    assembly = built(f": main ( -- ) {tip} {swivel} cube.lean  {frame} motion.angles cube.turn ;")
     run = run_image(assembly.image, assembly.org)
     table = assembly.symbols["data:cube.table"]
 
     def kept(arm: int, which: int) -> int:
         return model.signed(run.word(table + (arm * ARM_CELLS + which) * 2))
 
-    arms = model.arms(*model.angles_at(frame))
+    arms = model.arms(*model.angles_at(frame), tip, swivel)
     turned = [(kept(arm, X_NOW), kept(arm, Y_NOW)) for arm in range(3)]
     facings = [kept(arm, FACING) for arm in range(3)]
 
     assert turned == [(x, y) for x, y, _ in arms], (
-        f"at frame {frame} the arms should point where the model turns them, "
-        "each turned from rest about x, then y, then z and rounded to a pixel each time"
+        f"at frame {frame}, tipped {tip} and swivelled {swivel} by hand, the arms should "
+        "point where the model turns them: each from rest about x, then y, then z, then "
+        "swivelled about y and tipped about x, and rounded to a pixel each time"
     )
     assert facings == [model.cross(arms[(arm + 1) % 3], arms[(arm + 2) % 3]) for arm in range(3)], (
         "the face at an arm's end should face the eye by what the other two arms span on the screen"
@@ -173,14 +225,30 @@ def test_the_model_shows_a_square_face_when_the_cube_is_at_rest():
     )
 
 
+@pytest.mark.parametrize(
+    "tip, swivel, face",
+    [(model.QUARTER, 0, "%"), (0, model.QUARTER, "."), (-model.QUARTER, 0, "|"), (0, -model.QUARTER, "@")],
+    ids=["Q brings up the face below", "P brings round the face on the left", "A", "O"],
+)
+def test_the_model_turns_a_face_to_the_front_in_a_quarter_turn_by_hand(tip, swivel, face):
+    square = [row.strip() for row in model.picture_turned(0, 0, 0, model.cell(tip), model.cell(swivel)) if row.strip()]
+
+    assert square == [face * 12] * 12, (
+        f"a cube at rest, tipped {tip} and swivelled {swivel} of the 65536 in a turn, "
+        f"should show the face of {face} square on: Q tips the front of the cube up and "
+        "A down, P swivels it to the right and O to the left"
+    )
+
+
 @BUILT_IN_FULL
 def test_the_cube_is_drawn_as_the_model_draws_it():
-    screen = shown_after(showing(FRAMES_APART))
+    screen = shown_after(showing(FRAMES_APART, LEANT))
 
-    assert screen == model.screen(model.picture(FRAMES_APART[-1]), stand_in_font()), (
+    assert screen == model.screen(model.picture(*LEANT), stand_in_font()), (
         "after pictures of the cube turned many ways, each drawn over the last, "
-        "the screen should hold, byte for byte, the picture the model draws of "
-        "the last, with its six faces and the depth of each"
+        "and one with it turned by hand as well, the screen should hold, byte "
+        "for byte, the picture the model draws of the last, with its six faces "
+        "and the depth of each"
     )
 
 

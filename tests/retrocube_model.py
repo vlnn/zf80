@@ -25,6 +25,7 @@ SWAY_RATE = 10
 REACH_X, LEAD_X = 37, 8344
 RATE_Y, LEAD_Y = 13, 15646
 RATE_Z, LEAD_Z = 17, 22947
+HAND_PACE = 320
 
 COLUMNS, ROWS = 32, 24
 CELL_PIXELS = 8
@@ -80,18 +81,27 @@ def turned(u, v, angle):
     return whole(u * c - v * s), whole(u * s + v * c)
 
 
-def arm_turned(arm, about_x, about_y, about_z):
+def steered(angle, frames_gone, way):
+    """An angle turned by hand: a key held for so many frames turns it one way."""
+    return cell(angle + frames_gone * HAND_PACE * way)
+
+
+def arm_turned(arm, about_x, about_y, about_z, tip, swivel):
+    """Swung about x, y and z, then turned by hand: swivelled about y and
+    tipped about x."""
     x, y, z = arm
     y, z = turned(y, z, about_x)
     z, x = turned(z, x, about_y)
     x, y = turned(x, y, about_z)
+    z, x = turned(z, x, swivel)
+    y, z = turned(y, z, tip)
     return x, y, z
 
 
 @cache
-def arms(about_x, about_y, about_z):
+def arms(about_x, about_y, about_z, tip=0, swivel=0):
     """The ways from the cube's centre to the middles of three of its faces."""
-    return tuple(arm_turned(arm, about_x, about_y, about_z) for arm in AT_REST)
+    return tuple(arm_turned(arm, about_x, about_y, about_z, tip, swivel) for arm in AT_REST)
 
 
 def cross(a, b):
@@ -148,14 +158,15 @@ def cast(col, row, the_arms):
 
 
 @cache
-def picture_turned(about_x, about_y, about_z):
-    the_arms = arms(about_x, about_y, about_z)
+def picture_turned(about_x, about_y, about_z, tip=0, swivel=0):
+    the_arms = arms(about_x, about_y, about_z, tip, swivel)
     return tuple("".join(cast(col, row, the_arms) for col in range(COLUMNS)) for row in range(ROWS))
 
 
-def picture(frame):
-    """The 24 rows of 32 characters shown for a moment."""
-    return picture_turned(*angles_at(frame))
+def picture(frame, tip=0, swivel=0):
+    """The 24 rows of 32 characters shown for a moment, with the cube
+    turned so far by hand."""
+    return picture_turned(*angles_at(frame), tip, swivel)
 
 
 def cell_top(row, col):

@@ -89,10 +89,11 @@ uv run zf80 examples/raytracer/raytracer.zf -o raytracer.z80
 ```
 
 [examples/retrocube](examples/retrocube) is a cube turning in space, drawn
-in the characters of the 48K's screen at 15 pictures a second. It is
-ported from [retrocube](https://github.com/mitosu-me/retrocube), which
-draws it on a terminal in C, and checked byte for byte against a model of
-it in Python.
+in the characters of the 48K's screen at 14 pictures a second; Q, A, O
+and P turn it by hand as well. It is ported from
+[retrocube](https://github.com/mitosu-me/retrocube), which draws it on a
+terminal in C, and checked byte for byte against a model of it in
+Python.
 
 ```sh
 uv run zf80 examples/retrocube/retrocube.zf -o retrocube.z80

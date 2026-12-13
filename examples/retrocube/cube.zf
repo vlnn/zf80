@@ -46,7 +46,18 @@ module cube
   0 value sine-y   0 value cosine-y
   0 value sine-z   0 value cosine-z
 
-  \ Turns the cube from rest about x, then y, then z, as the original does.
+  \ And how far it is turned by hand after that: swivelled about y, then
+  \ tipped about x. To begin with it is not: the cosine of nothing is one.
+  0 value sine-swivel   256 value cosine-swivel
+  0 value sine-tip      256 value cosine-tip
+
+  : lean ( tip swivel -- )
+    tip angle.sine to sine-tip   tip angle.cosine to cosine-tip
+    swivel angle.sine to sine-swivel   swivel angle.cosine to cosine-swivel
+  ; noinline
+
+  \ Turns the cube from rest about x, then y, then z, as the original
+  \ does, and then as it leans.
   : turn ( angle-x angle-y angle-z -- )
     : note-angles ( angle-x angle-y angle-z -- )
       angle-x angle.sine to sine-x   angle-x angle.cosine to cosine-x
@@ -64,9 +75,12 @@ module cube
       : about-x ( x y z -- x y z )      x  y z sine-x cosine-x turned ; noinline
       : about-y ( x y z -- x y z )      z x sine-y cosine-y turned  swap  y swap ; noinline
       : about-z ( x y z -- x y z )      x y sine-z cosine-z turned  z ; noinline
+      : swivelled ( x y z -- x y z )    z x sine-swivel cosine-swivel turned  swap  y swap ; noinline
+      : tipped ( x y z -- x y z )       x  y z sine-tip cosine-tip turned ; noinline
 
       arm rest-x  arm rest-y  arm rest-z
       about-x about-y about-z
+      swivelled tipped
       drop  arm y !  arm x !
     ; noinline
 
