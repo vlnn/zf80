@@ -1,0 +1,53 @@
+\ An angle is a number of 16 bits, and all 65 536 of them are a full
+\ turn, so angles add up and wrap round as turning does. A sine is in
+\ 256ths.
+
+module angle
+  #4000 constant quarter
+  #8000 constant half
+  256 constant one                  \ the sine of a quarter turn
+  256 constant step                 \ of angle from one sine of the table to the next
+  #8000 constant bias               \ lifts every signed number into the unsigned ones, in order
+
+  \ The sine of every 64th of a quarter turn, both ends counted, and the
+  \ last of them once more, for a step on from it to lead somewhere.
+  cells: sines
+      0   6  13  19  25  31  38  44  50  56  62  68  74  80  86  92
+     98 104 109 115 121 126 132 137 142 147 152 157 162 167 172 177
+    181 185 190 194 198 202 206 209 213 216 220 223 226 229 231 234
+    237 239 241 243 245 247 248 250 251 252 253 254 255 255 256 256
+    256 256 ;
+
+  \ So many 256ths, to the nearest whole. The number is made unsigned
+  \ first, since `/` rounds toward nothing, and what is under nothing
+  \ has to be rounded the same way as what is over.
+  : whole ( n -- n )                one u2/ +  bias +  one u/  bias one u/  - ;
+
+  : sine ( angle -- n )
+    \ Up to a quarter turn the sine rises as the table has it. An angle
+    \ between two entries is so many 256ths of the way from one to the
+    \ next, and its sine as far between theirs.
+    : rising ( angle -- n )
+      : entry ( angle -- addr )         step u/ cells  sines + ;
+      : past ( angle -- n )             step 1- and ;
+
+      : between ( addr past -- n )
+        : rise ( addr -- n )              addr cell+ @  addr @ - ;
+
+        addr @   addr rise past * whole   +
+      ;
+
+      angle entry  angle past  between
+    ;
+
+    \ Past the quarter it falls as it rose.
+    : arched ( angle -- n )
+      quarter angle u< if  half angle - rising  else  angle rising  then
+    ;
+
+    \ Turned the other way, a sine is the same with its sign changed.
+    angle 0 < if  angle negate arched negate  else  angle arched  then
+  ; noinline
+
+  : cosine ( angle -- n )           quarter + sine ;
+end

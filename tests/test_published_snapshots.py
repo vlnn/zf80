@@ -13,7 +13,7 @@ from zf80.machines import SPECTRUM_128K
 EXAMPLES = Path(__file__).parent.parent / "examples"
 PLAYED_IN_FULL = pytest.mark.skipif(
     not os.environ.get("ZF80_EXAMPLES"),
-    reason="set ZF80_EXAMPLES=1 to build the Tetris, which takes minutes",
+    reason="set ZF80_EXAMPLES=1 to build the Tetris and the cube, which take minutes",
 )
 
 HEADER = 27
@@ -32,6 +32,8 @@ NORMAL_SCREEN, SHADOW_SCREEN = 0x17, 0x1F
 MAGENTA_WALL = 0x43
 CYAN_LABEL = 0x45
 SCORE_LABEL_ROW, SCORE_LABEL_COL = 8, 24
+WHITE_ON_BLACK = 0x07
+LEAST_OF_THE_CUBE = 100
 
 
 def word(data: bytes, offset: int) -> int:
@@ -128,4 +130,20 @@ def test_tetris_is_published_as_a_48k_sna_that_draws_its_field(tmp_path):
     )
     assert memory[0x5800 + SCORE_LABEL_ROW * 32 + SCORE_LABEL_COL] == CYAN_LABEL, (
         "and it should be in the cyan of the labels"
+    )
+
+
+@PLAYED_IN_FULL
+def test_retrocube_is_published_as_a_48k_sna_that_draws_its_cube(tmp_path):
+    snapshot = published(tmp_path, "retrocube")
+    assert len(snapshot) == SNA_48K, "a 48K .sna is 27 bytes of registers and 49152 of RAM"
+
+    memory = loaded_on_a_48k(snapshot, frames=100).memory
+    assert set(memory[COLOURS]) == {WHITE_ON_BLACK}, (
+        "two seconds after loading, every cell should be white on black, as the cube is drawn"
+    )
+    drawn = sum(1 for row in range(24) for col in range(32) if memory[cell_top(row, col) + 256])
+    assert drawn >= LEAST_OF_THE_CUBE, (
+        "and the cube should be on the screen: seen face on it covers 144 cells, and "
+        f"turned any other way more; {drawn} cells have a character in them"
     )

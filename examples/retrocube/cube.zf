@@ -1,0 +1,111 @@
+\ The cube is kept as three arms: the ways from its centre to the
+\ middles of three faces that meet in a corner. The other three faces
+\ are at the arms' other ends. Lengths are in pixels; x goes across the
+\ screen, y down it and z out of it, toward the eye.
+
+include angle.zf
+
+module cube
+  48 constant half-side             \ half an edge of the cube
+
+  \ An arm is eight numbers: x y z as it points when the cube is at
+  \ rest; the characters of the faces at its end and at its other end;
+  \ and what `turn` works out: x y as it points now, and how the face at
+  \ its end faces the eye. Its z now is not kept: nothing asks for it.
+  create table
+    half-side , 0 , 0 ,   '@' , '.' ,   0 , 0 , 0 ,
+    0 , half-side , 0 ,   '%' , '|' ,   0 , 0 , 0 ,
+    0 , 0 , half-side ,   '=' , '~' ,   0 , 0 , 0 ,
+  3 constant count
+  16 constant size                  \ of an arm, in bytes
+
+  : arms ( -- first count )         0 count ;
+  : record ( arm -- addr )          size * table + ;
+  : rest-x ( arm -- n )             record @ ;
+  : rest-y ( arm -- n )             record cell+ @ ;
+  : rest-z ( arm -- n )             record 2 cells + @ ;
+  : end-char ( arm -- char )        record 3 cells + @ ;
+  : other-end-char ( arm -- char )  record 4 cells + @ ;
+  : x ( arm -- addr )               record 5 cells + ;
+  : y ( arm -- addr )               record 6 cells + ;
+
+  \ How much of the screen the face at the arm's end covers, in pixels: a
+  \ quarter of that, and less than nothing when it is the face at the
+  \ other end that is turned toward the eye.
+  : facing ( arm -- addr )          record 7 cells + ;
+
+  \ The arms go round: after the last comes the first. There is no IF in
+  \ this, so that for an arm given as a number it is worked out when the
+  \ program is built.
+  : after ( arm -- arm )            1+  dup count =  count and  - ;
+  : before ( arm -- arm )           after after ;
+
+  \ How far the cube is turned about each axis, as the sine and the
+  \ cosine of the angle.
+  0 value sine-x   0 value cosine-x
+  0 value sine-y   0 value cosine-y
+  0 value sine-z   0 value cosine-z
+
+  \ Turns the cube from rest about x, then y, then z, as the original does.
+  : turn ( angle-x angle-y angle-z -- )
+    : note-angles ( angle-x angle-y angle-z -- )
+      angle-x angle.sine to sine-x   angle-x angle.cosine to cosine-x
+      angle-y angle.sine to sine-y   angle-y angle.cosine to cosine-y
+      angle-z angle.sine to sine-z   angle-z angle.cosine to cosine-z
+    ;
+
+    : turn-arm ( arm -- )
+      : turned ( u v sine cosine -- u v )
+        u cosine *  v sine *    -  angle.whole
+        u sine *    v cosine *  +  angle.whole
+      ;
+
+      \ About an axis, each of the other two turns toward the next.
+      : about-x ( x y z -- x y z )      x  y z sine-x cosine-x turned ; noinline
+      : about-y ( x y z -- x y z )      z x sine-y cosine-y turned  swap  y swap ; noinline
+      : about-z ( x y z -- x y z )      x y sine-z cosine-z turned  z ; noinline
+
+      arm rest-x  arm rest-y  arm rest-z
+      about-x about-y about-z
+      drop  arm y !  arm x !
+    ; noinline
+
+    \ The face at an arm's end is spanned by the other two arms.
+    : face ( arm -- )
+      : cross ( a b -- n )              a x @ b y @ *  a y @ b x @ *  - ;
+
+      arm after  arm before  cross   arm facing !
+    ; noinline
+
+    angle-x angle-y angle-z note-angles
+    arms for arm
+      arm turn-arm
+    next
+    arms for arm
+      arm face
+    next
+  ; noinline
+
+  : away? ( arm -- flag )           facing @ 0 < ;
+  : seen-char ( arm -- char )       arm away? if  arm other-end-char  else  arm end-char  then ;
+  : seen-area ( arm -- n )          facing @ abs  2* 2* ;
+
+  \ An arm as it points from the centre toward the eye.
+  : near-x ( arm -- n )             arm away? if  arm x @ negate  else  arm x @  then ;
+  : near-y ( arm -- n )             arm away? if  arm y @ negate  else  arm y @  then ;
+
+  \ How far from its centre the cube reaches on the screen, each way.
+  : reach-across ( -- n )
+    0
+    arms for arm
+      arm x @ abs +
+    next
+  ;
+
+  : reach-down ( -- n )
+    0
+    arms for arm
+      arm y @ abs +
+    next
+  ;
+end

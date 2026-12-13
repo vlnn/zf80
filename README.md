@@ -88,6 +88,16 @@ byte for byte against a model of it in Python.
 uv run zf80 examples/raytracer/raytracer.zf -o raytracer.z80
 ```
 
+[examples/retrocube](examples/retrocube) is a cube turning in space, drawn
+in the characters of the 48K's screen at 15 pictures a second. It is
+ported from [retrocube](https://github.com/mitosu-me/retrocube), which
+draws it on a terminal in C, and checked byte for byte against a model of
+it in Python.
+
+```sh
+uv run zf80 examples/retrocube/retrocube.zf -o retrocube.z80
+```
+
 ## Tests
 
 ```sh
@@ -103,7 +113,7 @@ ZF80_EXAMPLES=1 uv run pytest tests/test_examples.py
 
 Every pull request and every push to `main` runs the whole suite that
 way, then builds the package and compiles the examples to `.sna`
-snapshots; the wheel and the four snapshots are kept with the run.
+snapshots; the wheel and the five snapshots are kept with the run.
 A push to `main` also publishes them as a release, named after the
 version in `pyproject.toml`, when that version has no release yet: to
 release again, change the version.
@@ -113,8 +123,8 @@ release again, change the version.
 Each [release](https://github.com/vlnn/zf80/releases) has the compiler
 as a wheel and a source distribution, and beside it the examples as
 snapshots that load in any Spectrum emulator: `tetris.sna`,
-`mined-out.sna` and `raytracer.sna` for the 48K, `plasma-128k.sna` for
-the 128K.
+`mined-out.sna`, `raytracer.sna` and `retrocube.sna` for the 48K,
+`plasma-128k.sna` for the 128K.
 
 ## Reproducing x80cc's published figures
 
